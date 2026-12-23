@@ -4,6 +4,7 @@ usage: python3 -I bench/census.py ARCHIVES OUT [SHARE/SHARES] [LIMIT]
 
 Archives are named ecosystem__name@version.tgz. Packages whose names start with the same
 word count as one family, so forty @babel packages do not make a name look common.
+Packages listed in held-out.txt are left out.
 """
 import os, re, struct, subprocess, sys, tarfile, zipfile, zlib
 
@@ -12,6 +13,13 @@ share, shares = map(int, (sys.argv[3] if len(sys.argv) > 3 else "0/1").split("/"
 limit = int(sys.argv[4]) if len(sys.argv) > 4 else 10**9
 tool = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "target/release/examples/census")
 SKIP = re.compile(r"\.(png|jpe?g|gif|svg|ico|pdf|zip|gz|tgz|bz2|xz|jar|exe|dll|so|a|lib|dylib|node|wasm|map|woff2?|ttf|otf|eot|mp[34]|webp|bin|dat|db|json|ya?ml|lock|csv|xml|snap)$", re.I)
+
+
+def held_out():
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "held-out.txt")) as f:
+        names = [re.escape(x.strip()).replace(r"\*", ".*") for x in f if x.strip() and not x.startswith("#")]
+    return re.compile(r"[a-z]+__(%s)(@[^@]*)?\.(tgz|zip)" % "|".join(names), re.I)
 
 
 def family(name):
@@ -32,9 +40,10 @@ def members(path):
                 yield m.name, t.extractfile(m).read()
 
 
-groups = {}
+groups, hidden = {}, held_out()
 for f in sorted(os.listdir(archives)):
-    groups.setdefault(family(f), []).append(f)
+    if not hidden.fullmatch(f):
+        groups.setdefault(family(f), []).append(f)
 mine = [g for g in sorted(groups) if zlib.crc32(g.encode()) % shares == share][:limit]
 files = failed = 0
 with open(out, "wb") as sink:

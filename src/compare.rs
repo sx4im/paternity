@@ -1,56 +1,886 @@
-//! Compares two projects marker by marker.
+//! Compares two projects: what they share, which functions correspond, and what must not count.
 
-use crate::marks::{Kind, TOP};
+use crate::marks::{self, Kind, TOP};
 use crate::project::Project;
-use std::collections::HashMap;
+use crate::rarity::Table;
+use crate::words;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashSet};
 
-/// How rare a marker is, in bits. 10 bits: one project family in a thousand has it.
-pub trait Rarity: Sync {
-    fn bits(&self, kind: Kind, hash: u64) -> f32;
+/// What the comparison is allowed to know besides the two projects.
+pub struct Rules<'a> {
+    pub table: &'a Table,
+    /// Independent projects that do the same job. What they also have proves nothing.
+    pub controls: &'a [Project],
+    /// Specifications and other documents that both authors could read.
+    pub specs: &'a [Project],
 }
 
-/// A function, or the code outside functions, with its markers.
-#[derive(Debug, Clone)]
-pub struct Unit {
+/// Why a shared marker does not count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Reason {
+    /// Popular projects use it too.
+    Common,
+    /// Both projects have it only inside strings, as in a list of keywords.
+    Data,
+    /// The original's own documentation mentions it.
+    Documented,
+    /// A specification mentions it.
+    Specified,
+    /// An independent project has it too.
+    Control,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Place {
     pub file: u32,
     /// Index into the functions of the file, or [`TOP`].
     pub func: u32,
-    pub ops: u32,
-    /// Hash, kind and rarity, sorted by hash.
-    pub marks: Vec<(u64, Kind, f32)>,
+    pub line: u32,
+    /// Byte range in the file.
+    pub start: u32,
+    pub end: u32,
+}
+
+/// A marker that both projects have.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shared {
+    pub kind: Kind,
+    pub hash: u64,
+    /// How surprising it is, in bits.
+    pub bits: f32,
+    /// Where it is first found in the original and in the rewrite.
+    pub at: [Place; 2],
+    pub aside: Option<Reason>,
+}
+
+/// So many shared, of so many that could have been.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Count {
+    pub shared: u32,
+    pub of: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Locus {
+    Names,
+    Functions,
+    Messages,
+    Comments,
+    Flow,
+    Twins,
+    Order,
+}
+
+/// One kind of evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Finding {
+    pub locus: Locus,
+    pub all: Count,
+    /// Without the file that matches best, so that one borrowed file can't decide the result.
+    pub trimmed: Count,
+}
+
+/// A function in the original and its counterpart in the rewrite.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Twin {
+    pub at: [Place; 2],
+    pub bits: f32,
+    /// 1 when everything about the two functions matches.
+    pub likeness: f32,
+}
+
+/// Two files that share more than their projects do.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pair {
+    pub files: [u32; 2],
+    pub count: Count,
+    pub bits: f32,
+}
+
+#[derive(Debug, Default)]
+pub struct Comparison {
+    pub findings: Vec<Finding>,
+    /// Rarest first.
+    pub shared: Vec<Shared>,
+    /// In the order of the original.
+    pub twins: Vec<Twin>,
+    /// Best first.
+    pub pairs: Vec<Pair>,
+}
+
+impl Comparison {
+    pub fn finding(&self, locus: Locus) -> Option<&Finding> {
+        self.findings.iter().find(|f| f.locus == locus)
+    }
+}
+
+/// Bits a marker needs to count: fewer than one family in 250 has it. Shapes need more, because
+/// six operations in a row can come out the same by chance.
+fn least_bits(kind: Kind) -> f32 {
+    if kind == Kind::Shape { 9.0 } else { 8.0 }
+}
+
+/// Functions need this much in common, in bits and as a share, to be twins.
+const TWIN_BITS: f32 = 30.0;
+const TWIN_LIKENESS: f32 = 0.25;
+/// A marker found in more functions than this says nothing about which ones correspond.
+const CROWD: usize = 40;
+/// Candidates looked at for each function.
+const CANDIDATES: usize = 8;
+/// Twins in the same two files that it takes to speak of an order.
+const RUN: usize = 3;
+/// Shared markers that make two files worth reporting.
+const PAIR: u32 = 6;
+
+/// One occurrence of a marker, once per function.
+struct Entry {
+    hash: u64,
+    unit: u32,
+    kind: Kind,
+    /// For the name of a function, the same words as a plain name. Else the hash itself.
+    alias: u64,
+    line: u32,
+    start: u32,
+    end: u32,
+    quoted: bool,
+}
+
+/// A marker of one project, with all its occurrences.
+struct Marker {
+    hash: u64,
+    kind: Kind,
+    bits: f32,
+    aside: Option<Reason>,
+    /// Where its entries start and end.
+    first: u32,
+    last: u32,
+    /// The file, if there is only one.
+    sole: Option<u32>,
+    /// Only found inside strings, in both projects if both have it.
+    quoted: bool,
+}
+
+impl Marker {
+    /// Can it be shared in a way that counts?
+    fn counts(&self) -> bool {
+        self.aside.is_none() && !(self.kind == Kind::Name && self.quoted)
+    }
 }
 
 /// One project prepared for comparison.
-pub struct Side<'a> {
-    pub project: &'a Project,
-    pub units: Vec<Unit>,
-    /// Which units hold a marker.
-    pub index: HashMap<u64, Vec<u32>>,
+struct Side<'a> {
+    project: &'a Project,
+    /// Lines of code in each file, zero for tests.
+    lines: Vec<u32>,
+    /// File and function of each unit. The top level of a file is a unit too.
+    units: Vec<(u32, u32)>,
+    /// Sorted by hash, then by unit.
+    entries: Vec<Entry>,
+    /// Sorted by hash.
+    markers: Vec<Marker>,
 }
 
 impl<'a> Side<'a> {
-    pub fn new(project: &'a Project, rarity: &dyn Rarity) -> Self {
+    fn new(project: &'a Project, judge: &Judge) -> Self {
         let mut units = Vec::new();
+        let mut entries = Vec::new();
         for (f, file) in project.files.iter().enumerate().filter(|(_, f)| !f.test) {
-            let base = units.len();
-            let n = file.reading.funcs.len();
-            for g in 0..=n {
-                let func = if g == n { TOP } else { g as u32 };
-                let ops = file.reading.sizes.get(g).copied().unwrap_or(0);
-                units.push(Unit { file: f as u32, func, ops, marks: Vec::new() });
-            }
+            let base = units.len() as u32;
+            let top = file.reading.funcs.len() as u32;
+            units.extend((0..top).map(|g| (f as u32, g)));
+            units.push((f as u32, TOP));
             for m in &file.reading.marks {
-                let at = base + if m.func == TOP { n } else { m.func as usize };
-                units[at].marks.push((m.hash, m.kind, rarity.bits(m.kind, m.hash)));
+                let title = |f: &crate::segment::Func| words::canonical(&f.name).map(|n| marks::hash(Kind::Name, &n));
+                let alias = match m.kind {
+                    Kind::Title => file.reading.funcs.get(m.func as usize).and_then(title).unwrap_or(m.hash),
+                    _ => m.hash,
+                };
+                let unit = base + if m.func == TOP { top } else { m.func };
+                entries.push(Entry { hash: m.hash, unit, kind: m.kind, alias, line: m.line, start: m.start, end: m.end, quoted: m.quoted });
             }
         }
-        let mut index: HashMap<u64, Vec<u32>> = HashMap::new();
-        for (i, u) in units.iter_mut().enumerate() {
-            u.marks.sort_by_key(|m| m.0);
-            for m in &u.marks {
-                index.entry(m.0).or_default().push(i as u32);
+        entries.sort_unstable_by_key(|e| (e.hash, e.unit, e.start));
+        let mut markers: Vec<Marker> = Vec::new();
+        for (i, e) in entries.iter().enumerate() {
+            let file = units[e.unit as usize].0;
+            match markers.last_mut() {
+                Some(m) if m.hash == e.hash => {
+                    m.last = i as u32 + 1;
+                    m.sole = m.sole.filter(|f| *f == file);
+                    m.quoted &= e.quoted;
+                }
+                _ => {
+                    let bits = judge.table.bits(e.hash);
+                    let aside = judge.reason(e, bits);
+                    let (first, last) = (i as u32, i as u32 + 1);
+                    markers.push(Marker { hash: e.hash, kind: e.kind, bits, aside, first, last, sole: Some(file), quoted: e.quoted });
+                }
             }
         }
-        Side { project, units, index }
+        let lines = project.files.iter().map(|f| if f.test { 0 } else { f.text.lines().count() as u32 }).collect();
+        Side { project, lines, units, entries, markers }
+    }
+
+    fn entries(&self, m: &Marker) -> &[Entry] {
+        &self.entries[m.first as usize..m.last as usize]
+    }
+
+    fn place(&self, e: &Entry) -> Place {
+        let (file, func) = self.units[e.unit as usize];
+        Place { file, func, line: e.line, start: e.start, end: e.end }
+    }
+
+    fn unit_place(&self, unit: u32) -> Place {
+        let (file, func) = self.units[unit as usize];
+        let reading = &self.project.files[file as usize].reading;
+        let line = reading.funcs.get(func as usize).map_or(1, |f| f.line);
+        Place { file, func, line, start: 0, end: 0 }
+    }
+
+    /// Files that have a marker, unless there are many.
+    fn files(&self, m: &Marker) -> Vec<u32> {
+        let mut files: Vec<u32> = self.entries(m).iter().take(CROWD).map(|e| self.units[e.unit as usize].0).collect();
+        files.dedup();
+        files
+    }
+}
+
+/// Decides which markers do not count.
+struct Judge<'a> {
+    table: &'a Table,
+    original: &'a Project,
+    specs: &'a [Project],
+    spec_marks: HashSet<u64>,
+    control_marks: HashSet<u64>,
+}
+
+impl<'a> Judge<'a> {
+    fn new(original: &'a Project, rules: &Rules<'a>) -> Self {
+        let marks = |projects: &[Project]| -> HashSet<u64> {
+            projects.iter().flat_map(|p| &p.files).flat_map(|f| &f.reading.marks).map(|m| m.hash).collect()
+        };
+        Judge { table: rules.table, original, specs: rules.specs, spec_marks: marks(rules.specs), control_marks: marks(rules.controls) }
+    }
+
+    fn reason(&self, e: &Entry, bits: f32) -> Option<Reason> {
+        if bits < least_bits(e.kind) {
+            Some(Reason::Common)
+        } else if self.original.public_names.contains(&e.alias) {
+            Some(Reason::Documented)
+        } else if self.spec_marks.contains(&e.hash) || self.specs.iter().any(|s| s.public_names.contains(&e.alias)) {
+            Some(Reason::Specified)
+        } else if self.control_marks.contains(&e.hash) {
+            Some(Reason::Control)
+        } else {
+            None
+        }
+    }
+
+    /// Sets phrases aside that a document contains word for word.
+    fn check_phrases(&self, shared: &mut [Shared]) {
+        let wanted: HashSet<u64> =
+            shared.iter().filter(|s| s.aside.is_none() && matches!(s.kind, Kind::Text | Kind::Comment)).map(|s| s.hash).collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let documented = self.original.mentions(&wanted);
+        let specified: HashSet<u64> = self.specs.iter().flat_map(|s| s.mentions(&wanted)).collect();
+        for s in shared.iter_mut().filter(|s| s.aside.is_none()) {
+            if documented.contains(&s.hash) {
+                s.aside = Some(Reason::Documented);
+            } else if specified.contains(&s.hash) {
+                s.aside = Some(Reason::Specified);
+            }
+        }
+    }
+}
+
+/// Counts what is shared, by file, on the side that has less to share.
+struct Tally {
+    all: Count,
+    /// Markers that only this file has, and how many of them are shared.
+    files: BTreeMap<u32, Count>,
+}
+
+impl Tally {
+    fn new() -> Self {
+        Tally { all: Count::default(), files: BTreeMap::new() }
+    }
+
+    fn add(&mut self, sole: Option<u32>, shared: bool) {
+        let add = |c: &mut Count| {
+            c.of += 1;
+            c.shared += u32::from(shared);
+        };
+        add(&mut self.all);
+        if let Some(f) = sole {
+            add(self.files.entry(f).or_default());
+        }
+    }
+
+    /// Leaves out the file that matches best, unless it is a large part of the project.
+    fn trim(&self, lines: &[u32]) -> (Count, Option<u32>) {
+        let best = self.files.iter().filter(|(_, c)| c.shared > 0).max_by_key(|(f, c)| (c.shared, std::cmp::Reverse((c.of, **f))));
+        match best {
+            Some((f, c)) if u64::from(lines[*f as usize]) * 7 <= lines.iter().map(|n| u64::from(*n)).sum() => {
+                (Count { shared: self.all.shared - c.shared, of: self.all.of - c.of }, Some(*f))
+            }
+            _ => (self.all, None),
+        }
+    }
+}
+
+pub fn compare(original: &Project, rewrite: &Project, rules: &Rules) -> Comparison {
+    let judge = Judge::new(original, rules);
+    let (mut a, mut b) = (Side::new(original, &judge), Side::new(rewrite, &judge));
+    let joined = join(&a, &b);
+    // What is an enum in one language is often a string in another. One of them is enough.
+    for &(i, j) in &joined {
+        let quoted = a.markers[i].quoted && b.markers[j].quoted;
+        a.markers[i].quoted = quoted;
+        b.markers[j].quoted = quoted;
+    }
+    let mut shared: Vec<Shared> = joined
+        .iter()
+        .map(|&(i, j)| {
+            let (m, n) = (&a.markers[i], &b.markers[j]);
+            let data = m.kind == Kind::Name && m.quoted;
+            let aside = m.aside.or(data.then_some(Reason::Data));
+            Shared { kind: m.kind, hash: m.hash, bits: m.bits, at: [a.place(&a.entries(m)[0]), b.place(&b.entries(n)[0])], aside }
+        })
+        .collect();
+    judge.check_phrases(&mut shared);
+
+    let mut findings = Vec::new();
+    for (locus, kind) in [
+        (Locus::Names, Kind::Name),
+        (Locus::Functions, Kind::Title),
+        (Locus::Messages, Kind::Text),
+        (Locus::Comments, Kind::Comment),
+        (Locus::Flow, Kind::Shape),
+    ] {
+        let counts = |s: &Side| s.markers.iter().filter(|m| m.kind == kind && m.counts()).count();
+        let less = usize::from(counts(&b) < counts(&a));
+        let side = [&a, &b][less];
+        let mut is_shared = vec![false; side.markers.len()];
+        for (pair, s) in joined.iter().zip(&shared) {
+            is_shared[[pair.0, pair.1][less]] = s.aside.is_none();
+        }
+        let mut tally = Tally::new();
+        for (m, shared) in side.markers.iter().zip(is_shared).filter(|(m, _)| m.kind == kind && m.counts()) {
+            tally.add(m.sole, shared);
+        }
+        findings.push(Finding { locus, all: tally.all, trimmed: tally.trim(&side.lines).0 });
+    }
+
+    let (twins, sizes) = twins(&a, &b, &joined, &shared);
+    let less = usize::from(sizes[1].len() < sizes[0].len());
+    let (side, big) = ([&a, &b][less], &sizes[less]);
+    let paired: HashSet<u32> = twins.iter().map(|t| t.units[less]).collect();
+    let mut tally = Tally::new();
+    for u in big {
+        tally.add(Some(side.units[*u as usize].0), paired.contains(u));
+    }
+    let (left, trimmed) = tally.trim(&side.lines);
+    findings.push(Finding { locus: Locus::Twins, all: tally.all, trimmed: left });
+    let twins: Vec<Twin> = twins.into_iter().map(|t| t.twin).collect();
+    findings.push(Finding {
+        locus: Locus::Order,
+        all: order(&twins, |_| true),
+        trimmed: order(&twins, |t| trimmed != Some(t.at[less].file)),
+    });
+
+    choose_places(&mut shared, &joined, &a, &b, &twins);
+    let pairs = pairs(&a, &b, &joined, &shared);
+    shared.sort_by(|x, y| {
+        let key = |s: &Shared| (s.aside, s.kind, s.at[0].file, s.at[0].start, s.hash);
+        (x.aside.is_some(), -x.bits).partial_cmp(&(y.aside.is_some(), -y.bits)).unwrap_or(Ordering::Equal).then(key(x).cmp(&key(y)))
+    });
+    Comparison { findings, shared, twins, pairs }
+}
+
+/// Markers that both sides have, as indexes into their lists.
+fn join(a: &Side, b: &Side) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while let (Some(m), Some(n)) = (a.markers.get(i), b.markers.get(j)) {
+        match m.hash.cmp(&n.hash) {
+            Ordering::Less => i += 1,
+            Ordering::Greater => j += 1,
+            Ordering::Equal => {
+                out.push((i, j));
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    out
+}
+
+struct Match {
+    units: [u32; 2],
+    twin: Twin,
+}
+
+/// Pairs functions by the rare markers they share. Also returns the functions on each side
+/// that hold enough markers to have a twin.
+fn twins(a: &Side, b: &Side, joined: &[(usize, usize)], shared: &[Shared]) -> (Vec<Match>, [Vec<u32>; 2]) {
+    // How much a marker says about which functions belong together: rare elsewhere, and rare here.
+    let weight = |m: &Marker, occurrences: u32| {
+        if !matches!(m.aside, None | Some(Reason::Common)) {
+            return 0.0;
+        }
+        let bits = m.bits.min(11.0 - 1.5 * (occurrences as f32).log2()).max(0.0);
+        match m.kind {
+            Kind::Shape => bits / 4.0,
+            Kind::Comment => bits / 3.0,
+            _ => bits,
+        }
+    };
+    let occurrences = |m: &Marker| m.last - m.first;
+    let mut weights: [Vec<f32>; 2] = [a, b].map(|s| s.markers.iter().map(|m| weight(m, occurrences(m))).collect());
+    let mut partner = vec![None; a.markers.len()];
+    for (&(i, j), s) in joined.iter().zip(shared) {
+        let (m, n) = (&a.markers[i], &b.markers[j]);
+        let w = if matches!(s.aside, None | Some(Reason::Common)) { weight(m, occurrences(m).max(occurrences(n))) } else { 0.0 };
+        weights[0][i] = w;
+        weights[1][j] = w;
+        if w > 0.0 && occurrences(m) as usize <= CROWD && occurrences(n) as usize <= CROWD {
+            partner[i] = Some(j);
+        }
+    }
+    let totals = |s: &Side, w: &[f32]| {
+        let mut totals = vec![0f32; s.units.len()];
+        for (m, w) in s.markers.iter().zip(w) {
+            for e in s.entries(m) {
+                totals[e.unit as usize] += w;
+            }
+        }
+        totals
+    };
+    let total = [totals(a, &weights[0]), totals(b, &weights[1])];
+    let mut held: Vec<Vec<u32>> = vec![Vec::new(); a.units.len()];
+    for (i, m) in a.markers.iter().enumerate().filter(|(i, _)| partner[*i].is_some()) {
+        for e in a.entries(m) {
+            held[e.unit as usize].push(i as u32);
+        }
+    }
+
+    let mut found: Vec<Match> = Vec::new();
+    let mut score = vec![0f32; b.units.len()];
+    let mut touched: Vec<u32> = Vec::new();
+    for (u, held) in held.iter().enumerate().filter(|(u, _)| a.units[*u].1 != TOP) {
+        for &i in held {
+            let Some(j) = partner[i as usize] else { continue };
+            for e in b.entries(&b.markers[j]) {
+                if b.units[e.unit as usize].1 != TOP {
+                    if score[e.unit as usize] == 0.0 {
+                        touched.push(e.unit);
+                    }
+                    score[e.unit as usize] += weights[0][i as usize];
+                }
+            }
+        }
+        let mut best: Vec<(f32, u32)> = touched.iter().map(|&v| (score[v as usize], v)).filter(|(s, _)| *s >= TWIN_BITS).collect();
+        best.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
+        for (bits, v) in best.into_iter().take(CANDIDATES) {
+            let likeness = bits / (total[0][u] * total[1][v as usize]).sqrt().max(1.0);
+            if likeness >= TWIN_LIKENESS {
+                let twin = Twin { at: [a.unit_place(u as u32), b.unit_place(v)], bits, likeness };
+                found.push(Match { units: [u as u32, v], twin });
+            }
+        }
+        for v in touched.drain(..) {
+            score[v as usize] = 0.0;
+        }
+    }
+    // The best pairs choose first.
+    let rank = |m: &Match| m.twin.bits * m.twin.likeness;
+    found.sort_by(|x, y| rank(y).total_cmp(&rank(x)).then(x.units.cmp(&y.units)));
+    let mut taken = [vec![false; a.units.len()], vec![false; b.units.len()]];
+    found.retain(|m| {
+        let [u, v] = m.units.map(|u| u as usize);
+        let free = !taken[0][u] && !taken[1][v];
+        taken[0][u] |= free;
+        taken[1][v] |= free;
+        free
+    });
+    found.sort_by_key(|m| m.units);
+    let able = |s: &Side, total: &[f32]| {
+        (0..s.units.len() as u32).filter(|&u| s.units[u as usize].1 != TOP && total[u as usize] >= TWIN_BITS).collect()
+    };
+    (found, [able(a, &total[0]), able(b, &total[1])])
+}
+
+/// Counts how often the next twin in the original is also further on in the rewrite.
+fn order(twins: &[Twin], keep: impl Fn(&Twin) -> bool) -> Count {
+    let mut count = Count::default();
+    for run in runs(twins) {
+        for w in run.windows(2).filter(|w| keep(w[0])) {
+            count.of += 1;
+            count.shared += u32::from(w[0].at[1].func < w[1].at[1].func);
+        }
+    }
+    count
+}
+
+/// Twins that share both files, in the order of the original.
+pub fn runs(twins: &[Twin]) -> Vec<Vec<&Twin>> {
+    let mut runs: BTreeMap<(u32, u32), Vec<&Twin>> = BTreeMap::new();
+    for t in twins {
+        runs.entry((t.at[0].file, t.at[1].file)).or_default().push(t);
+    }
+    runs.into_values().filter(|r| r.len() >= RUN).collect()
+}
+
+/// A marker can occur in many places. Shows it where the functions correspond, if possible.
+fn choose_places(shared: &mut [Shared], joined: &[(usize, usize)], a: &Side, b: &Side, twins: &[Twin]) {
+    let place = |p: &Place| (p.file, p.func);
+    let twin_of: BTreeMap<(u32, u32), (u32, u32)> = twins.iter().map(|t| (place(&t.at[0]), place(&t.at[1]))).collect();
+    let files: HashSet<(u32, u32)> = twins.iter().map(|t| (t.at[0].file, t.at[1].file)).collect();
+    for (s, &(i, j)) in shared.iter_mut().zip(joined).filter(|(s, _)| s.aside.is_none()) {
+        let here = |s: &Side, m: &Marker| s.entries(m).iter().take(CANDIDATES).map(|e| s.place(e)).collect::<Vec<_>>();
+        let (left, right) = (here(a, &a.markers[i]), here(b, &b.markers[j]));
+        let mut best = 0;
+        for x in &left {
+            for y in &right {
+                let rank = if twin_of.get(&place(x)) == Some(&place(y)) { 2 } else { i32::from(files.contains(&(x.file, y.file))) };
+                if rank > best {
+                    best = rank;
+                    s.at = [*x, *y];
+                }
+            }
+        }
+    }
+}
+
+/// For each file of the rewrite, the file of the original that it shares most with.
+fn pairs(a: &Side, b: &Side, joined: &[(usize, usize)], shared: &[Shared]) -> Vec<Pair> {
+    let sizes = |s: &Side| {
+        let mut n = vec![0u32; s.project.files.len()];
+        for m in s.markers.iter().filter(|m| m.counts()) {
+            s.files(m).iter().for_each(|f| n[*f as usize] += 1);
+        }
+        n
+    };
+    let (in_a, in_b) = (sizes(a), sizes(b));
+    let mut found: BTreeMap<(u32, u32), (u32, f32)> = BTreeMap::new();
+    for (&(i, j), s) in joined.iter().zip(shared).filter(|(_, s)| s.aside.is_none()) {
+        let (left, right) = (a.files(&a.markers[i]), b.files(&b.markers[j]));
+        if left.len() * right.len() > PAIR as usize {
+            continue;
+        }
+        for x in &left {
+            for y in &right {
+                let sum = found.entry((*y, *x)).or_default();
+                sum.0 += 1;
+                sum.1 += s.bits;
+            }
+        }
+    }
+    let mut best: Vec<Pair> = Vec::new();
+    for ((y, x), (n, bits)) in found.into_iter().filter(|(_, (n, _))| *n >= PAIR) {
+        let pair = Pair { files: [x, y], count: Count { shared: n, of: in_a[x as usize].min(in_b[y as usize]) }, bits };
+        match best.last_mut() {
+            Some(last) if last.files[1] == y => {
+                if pair.bits > last.bits {
+                    *last = pair;
+                }
+            }
+            _ => best.push(pair),
+        }
+    }
+    best.sort_by(|p, q| q.bits.total_cmp(&p.bits).then(p.files.cmp(&q.files)));
+    best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::marks::hash;
+
+    fn project(name: &str, files: &[(&str, &str)]) -> Project {
+        let mut p = Project::new(name);
+        for (path, text) in files {
+            p.add(path, text.as_bytes());
+        }
+        p.finish();
+        p
+    }
+
+    /// Everything is rare, except for keywords and these names.
+    fn table(common: &[&str]) -> Table {
+        let keywords = ["return", "while", "static", "struct", "raise", "range", "package", "func", "false"];
+        let counts: Vec<(u64, u32)> = common.iter().chain(&keywords).map(|n| (hash(Kind::Name, n), 900)).collect();
+        Table::parse(&Table::encode(2000, &counts)).unwrap()
+    }
+
+    fn run(a: &Project, b: &Project) -> Comparison {
+        compare(a, b, &Rules { table: &table(&[]), controls: &[], specs: &[] })
+    }
+
+    fn all(c: &Comparison, locus: Locus) -> (u32, u32) {
+        let f = c.finding(locus).unwrap();
+        (f.all.shared, f.all.of)
+    }
+
+    fn trimmed(c: &Comparison, locus: Locus) -> (u32, u32) {
+        let f = c.finding(locus).unwrap();
+        (f.trimmed.shared, f.trimmed.of)
+    }
+
+    /// The names of the shared markers of a kind, as the original spells them.
+    fn shared<'a>(a: &'a Project, c: &Comparison, kind: Kind, aside: Option<Reason>) -> Vec<&'a str> {
+        let mut out: Vec<&str> = c
+            .shared
+            .iter()
+            .filter(|s| s.kind == kind && s.aside == aside)
+            .map(|s| &a.files[s.at[0].file as usize].text[s.at[0].start as usize..s.at[0].end as usize])
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    const LIST_C: &str = r#"
+/* Move the gap so that it starts right before the cursor. */
+static int shift_gap(struct buf *pending_buffer, int cursor_slot) {
+    int stale_bytes = pending_buffer->gap_end - cursor_slot;
+    while (stale_bytes > 0) {
+        if (pending_buffer->locked) return -1;
+        stale_bytes -= 4;
+    }
+    return cursor_slot * 31;
+}
+
+static int flush_tail(struct buf *pending_buffer, int drain_limit) {
+    for (int spill_index = 0; spill_index < drain_limit; spill_index++) {
+        if (spill_index % 7 == 3) report("tail is longer than the drain limit allows");
+        emit_block(pending_buffer, spill_index);
+    }
+    return 0;
+}
+"#;
+
+    const LIST_PY: &str = r#"
+# Move the gap so that it starts right before the cursor.
+def shift_gap(pending_buffer, cursor_slot):
+    stale_bytes = pending_buffer.gap_end - cursor_slot
+    while stale_bytes > 0:
+        if pending_buffer.locked:
+            return -1
+        stale_bytes -= 4
+    return cursor_slot * 31
+
+
+def flushTail(pendingBuffer, drainLimit):
+    for spillIndex in range(drainLimit):
+        if spillIndex % 7 == 3:
+            raise Overflow("tail is longer than the drain limit allows")
+        emitBlock(pendingBuffer, spillIndex)
+    return 0
+"#;
+
+    #[test]
+    fn a_port_in_another_language_shares_most_of_everything() {
+        let (a, b) = (project("a", &[("buf.c", LIST_C)]), project("b", &[("buf.py", LIST_PY)]));
+        let c = run(&a, &b);
+        let (k, n) = all(&c, Locus::Names);
+        assert!(k * 10 >= n * 8, "{k} of {n}");
+        assert_eq!(all(&c, Locus::Functions), (2, 2));
+        assert_eq!(all(&c, Locus::Messages), (1, 1));
+        let (k, n) = all(&c, Locus::Comments);
+        assert!(k == n && n > 0, "{k} of {n}");
+        let (k, n) = all(&c, Locus::Flow);
+        assert!(k * 2 >= n && n > 3, "{k} of {n}");
+        assert_eq!(all(&c, Locus::Twins), (2, 2));
+        // Two functions have no order to speak of.
+        assert_eq!(all(&c, Locus::Order), (0, 0));
+        assert!(shared(&a, &c, Kind::Name, None).contains(&"stale_bytes"));
+        let lines: Vec<_> = c.twins.iter().map(|t| (t.at[0].line, t.at[1].line)).collect();
+        assert_eq!(lines, [(3, 3), (12, 12)]);
+        assert!(c.twins.iter().all(|t| t.likeness > 0.5 && t.likeness <= 1.001), "{:?}", c.twins);
+        assert_eq!(c.pairs.len(), 1);
+    }
+
+    #[test]
+    fn unrelated_projects_share_nothing() {
+        let a = project("a", &[("buf.c", LIST_C)]);
+        let b = project(
+            "b",
+            &[(
+                "m.go",
+                "package m\nfunc BakeBread(ovenTemp int) int {\n\tif ovenTemp > 230 { return burntCrust }\n\treturn ovenTemp + 5\n}\n",
+            )],
+        );
+        let c = run(&a, &b);
+        for f in &c.findings {
+            assert_eq!(f.all.shared, 0, "{f:?}");
+        }
+        assert!(c.twins.is_empty() && c.pairs.is_empty());
+        assert!(c.shared.iter().all(|s| s.aside == Some(Reason::Common)));
+    }
+
+    #[test]
+    fn what_popular_projects_use_does_not_count() {
+        let (a, b) = (project("a", &[("buf.c", LIST_C)]), project("b", &[("buf.py", LIST_PY)]));
+        let before = all(&run(&a, &b), Locus::Names);
+        let c = compare(&a, &b, &Rules { table: &table(&["stale_bytes", "cursor_slot"]), controls: &[], specs: &[] });
+        assert_eq!(all(&c, Locus::Names), (before.0 - 2, before.1 - 2));
+        assert_eq!(shared(&a, &c, Kind::Name, Some(Reason::Common)), ["cursor_slot", "return", "stale_bytes", "while"]);
+    }
+
+    #[test]
+    fn what_the_documentation_of_the_original_says_does_not_count() {
+        let readme = "Call `shift_gap(pending_buffer)`. An error says: tail is longer than the drain limit allows.";
+        let a = project("a", &[("buf.c", LIST_C), ("README.md", readme)]);
+        let b = project("b", &[("buf.py", LIST_PY)]);
+        let c = run(&a, &b);
+        assert_eq!(all(&c, Locus::Functions), (1, 1));
+        assert_eq!(all(&c, Locus::Messages).0, 0);
+        assert_eq!(shared(&a, &c, Kind::Title, Some(Reason::Documented)).len(), 1);
+        assert_eq!(shared(&a, &c, Kind::Text, Some(Reason::Documented)).len(), 1);
+        assert!(shared(&a, &c, Kind::Name, Some(Reason::Documented)).contains(&"pending_buffer"));
+        // The documentation of the rewrite excuses nothing.
+        let a = project("a", &[("buf.c", LIST_C)]);
+        let b = project("b", &[("buf.py", LIST_PY), ("README.md", readme)]);
+        assert_eq!(all(&run(&a, &b), Locus::Functions), (2, 2));
+    }
+
+    #[test]
+    fn a_specification_and_a_control_excuse_what_they_contain() {
+        let (a, b) = (project("a", &[("buf.c", LIST_C)]), project("b", &[("buf.py", LIST_PY)]));
+        let before = all(&run(&a, &b), Locus::Names);
+        let spec = [project("spec", &[("rfc.txt", "The stale bytes are called stale_bytes, the slot cursorSlot.")])];
+        let control = [project("other", &[("x.go", "package x\nfunc f(drainLimit int, spillIndex int) {}\n")])];
+        let c = compare(&a, &b, &Rules { table: &table(&[]), controls: &control, specs: &spec });
+        assert_eq!(all(&c, Locus::Names), (before.0 - 4, before.1 - 4));
+        assert_eq!(shared(&a, &c, Kind::Name, Some(Reason::Specified)), ["cursor_slot", "stale_bytes"]);
+        assert_eq!(shared(&a, &c, Kind::Name, Some(Reason::Control)), ["drain_limit", "spill_index"]);
+    }
+
+    /// Twelve files that have nothing to do with each other.
+    fn own_files(tag: &str) -> Vec<(String, String)> {
+        let word = |i: usize, k: usize| {
+            let (x, y) = (["amber", "birch", "cedar", "delta"][k % 4], ["fox", "gnu", "hen", "ibis", "jay", "kite"][(i + k) % 6]);
+            format!("{tag}{x}{y}")
+        };
+        let odd = usize::from(tag.as_bytes()[0]);
+        let line = |i: usize, k: usize| {
+            let sign = ["+", "-", "*", "/", "%", "<<", "&", "|"][(i * i * 5 + k * k * 3 + i * k * odd + odd) % 8];
+            format!("  {}_{k}{i} = {}_{k}{i} {sign} {i};\n", word(i, k), word(i + 1, k))
+        };
+        (0..12)
+            .map(|i| {
+                let body: String = (0..8).map(|k| line(i, k)).collect();
+                (format!("src/{tag}{i}.c"), format!("int {tag}_task_{i}(int x) {{\n{body}  return x;\n}}\n"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn one_borrowed_file_does_not_decide() {
+        let build = |tag: &str| {
+            let mut files = own_files(tag);
+            files.push(("src/gap.c".into(), LIST_C.into()));
+            let list: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+            project(tag, &list)
+        };
+        let c = run(&build("one"), &build("two"));
+        for locus in [Locus::Names, Locus::Functions, Locus::Messages, Locus::Comments, Locus::Twins] {
+            assert!(all(&c, locus).0 > 0, "{locus:?}");
+            assert_eq!(trimmed(&c, locus).0, 0, "{locus:?} {:?}", c.finding(locus));
+        }
+        // Lines of arithmetic look alike anywhere, so a few shapes are left.
+        assert!(trimmed(&c, Locus::Flow).0 < all(&c, Locus::Flow).0);
+        assert!(trimmed(&c, Locus::Names).1 > 50);
+        // It is still reported.
+        assert!(c.pairs[0].count.shared > 10 && c.pairs[0].count.shared == c.pairs[0].count.of, "{:?}", c.pairs);
+    }
+
+    #[test]
+    fn a_file_that_makes_up_much_of_the_project_is_not_borrowed() {
+        let b = project("b", &[("buf.py", LIST_PY)]);
+        let solo = project("a", &[("buf.c", LIST_C)]);
+        let small = "int kelp_farm(int tide_table) {\n  tide_table += 2;\n  tide_table *= 3;\n  return tide_table;\n}\n";
+        let three = project("a", &[("buf.c", LIST_C), ("kelp.c", small), ("reef.c", &small.replace("kelp", "reef"))]);
+        for a in [solo, three] {
+            let c = run(&a, &b);
+            for f in &c.findings {
+                assert_eq!(f.all, f.trimmed, "{f:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn tests_do_not_count() {
+        let a = project("a", &[("test/buf.c", LIST_C), ("src/x.c", "int solo_flight(int runway_code) { return runway_code; }")]);
+        let b = project("b", &[("buf.py", LIST_PY)]);
+        assert_eq!(all(&run(&a, &b), Locus::Functions).0, 0);
+    }
+
+    #[test]
+    fn words_that_are_only_data_on_both_sides_do_not_count() {
+        let a = project("a", &[("k.py", "KEYWORDS = ['digitalWrite', 'analogRead', 'pinMode', 'shiftOut']\n")]);
+        let b = project("b", &[("k.js", "const words = ['pinMode', 'digitalWrite', 'shiftOut', 'analogRead'];\n")]);
+        let c = run(&a, &b);
+        assert_eq!(all(&c, Locus::Names).0, 0);
+        assert_eq!(shared(&a, &c, Kind::Name, Some(Reason::Data)).len(), 4);
+        // An enum in one language is often a string in another. That counts.
+        let c = run(&project("a", &[("k.c", "enum { DIGITAL_WRITE, ANALOG_READ, PIN_MODE, SHIFT_OUT };\n")]), &b);
+        assert_eq!(all(&c, Locus::Names).0, 4);
+    }
+
+    #[test]
+    fn every_function_has_one_twin_at_most() {
+        let twice = LIST_PY.replace("shift_gap", "shift_gap_again").replace("flushTail", "flushTailAgain");
+        let a = project("a", &[("buf.c", LIST_C)]);
+        let b = project("b", &[("a.py", &twice), ("b.py", LIST_PY)]);
+        let c = run(&a, &b);
+        assert_eq!(c.twins.len(), 2);
+        // The one with the same name wins.
+        assert!(c.twins.iter().all(|t| b.files[t.at[1].file as usize].path == "b.py"), "{:?}", c.twins);
+    }
+
+    #[test]
+    fn order_tells_a_port_from_a_reshuffle() {
+        let func = |i: usize| {
+            let w = ["quartz", "russet", "saffron", "teal", "umber", "violet", "walnut", "xanthic"][i];
+            format!("def {w}_step(x):\n    {w}_left = x.{w}_edge\n    {w}_right = {w}_left + {w}_offset\n    return {w}_right\n\n")
+        };
+        let text = |order: &[usize]| order.iter().map(|i| func(*i)).collect::<String>();
+        let a = project("a", &[("m.py", &text(&[0, 1, 2, 3, 4, 5, 6, 7]))]);
+        let same = project("b", &[("m.py", &text(&[0, 1, 2, 3, 4, 5, 6, 7]))]);
+        let mixed = project("c", &[("m.py", &text(&[4, 0, 6, 2, 7, 1, 5, 3]))]);
+        assert_eq!(all(&run(&a, &same), Locus::Order), (7, 7));
+        let (k, n) = all(&run(&a, &mixed), Locus::Order);
+        assert!(n == 7 && k <= 4, "{k} of {n}");
+    }
+
+    #[test]
+    fn the_result_does_not_depend_on_chance() {
+        let mut files = own_files("one");
+        files.push(("src/gap.c".into(), LIST_C.into()));
+        let list: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+        let (a, b) = (project("a", &list), project("b", &[("buf.py", LIST_PY), ("x.c", LIST_C)]));
+        let first = run(&a, &b);
+        for _ in 0..5 {
+            let again = run(&a, &b);
+            assert_eq!(first.shared, again.shared);
+            assert_eq!(first.twins, again.twins);
+            assert_eq!(first.pairs, again.pairs);
+            assert_eq!(first.findings, again.findings);
+        }
+    }
+
+    #[test]
+    fn empty_projects() {
+        let nothing = project("a", &[]);
+        let something = project("b", &[("buf.py", LIST_PY)]);
+        for (a, b) in [(&nothing, &something), (&something, &nothing), (&nothing, &nothing)] {
+            let c = run(a, b);
+            assert_eq!(c.findings.len(), 7);
+            assert!(c.findings.iter().all(|f| f.all == Count::default()), "{:?}", c.findings);
+        }
     }
 }

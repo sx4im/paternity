@@ -135,9 +135,20 @@ impl Project {
         self.prose.sort();
     }
 
-    /// Does the documentation contain these words, in this order?
-    pub fn documents(&self, words: &[String]) -> bool {
-        !words.is_empty() && self.public_words.contains(&format!(" {} ", words.join(" ")))
+    /// Which of these phrases the documentation contains, word for word.
+    pub fn mentions(&self, phrases: &HashSet<u64>) -> HashSet<u64> {
+        let mut found = HashSet::new();
+        for document in self.public_words.split('|') {
+            let words: Vec<&str> = document.split_ascii_whitespace().collect();
+            for kind in [Kind::Text, Kind::Comment] {
+                marks::phrases(kind, &words, |h| {
+                    if phrases.contains(&h) {
+                        found.insert(h);
+                    }
+                });
+            }
+        }
+        found
     }
 }
 
@@ -185,12 +196,28 @@ mod tests {
             assert!(p.public_names.contains(&hash(Kind::Name, name)), "{name}");
         }
         assert!(!p.public_names.contains(&hash(Kind::Name, "hidden_helper")));
-        let words = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
-        assert!(p.documents(&words("maximum nesting depth exceeded")));
-        assert!(p.documents(&words("nesting depth")));
-        assert!(!p.documents(&words("nesting dep")));
-        assert!(!p.documents(&words("depth nesting")));
-        assert!(!p.documents(&[]));
+    }
+
+    #[test]
+    fn finds_phrases_in_the_documentation() {
+        let docs = "Errors: `Maximum nesting depth exceeded`. We keep one spare block around so that the next push is free.";
+        let p = project(&[("README.md", docs), ("docs/other.md", "Unexpected closing. Bracket found")]);
+        let code = |text: &str| -> HashSet<u64> {
+            let r = marks::read(text, lang::by_name("JavaScript").unwrap());
+            r.marks.iter().filter(|m| matches!(m.kind, Kind::Text | Kind::Comment)).map(|m| m.hash).collect()
+        };
+        for known in [
+            "throw 'maximum nesting depth exceeded'",
+            "log('nesting depth')",
+            "// keep one spare block around so that the next push is free",
+        ] {
+            assert!(!code(known).is_empty() && p.mentions(&code(known)) == code(known), "{known}");
+        }
+        // Not in this order, not whole words, and split between two sentences of two documents.
+        for unknown in ["log('depth nesting')", "log('nesting dep')", "log('is free unexpected closing')"] {
+            assert!(!code(unknown).is_empty() && p.mentions(&code(unknown)).is_empty(), "{unknown}");
+        }
+        assert!(p.mentions(&HashSet::new()).is_empty());
     }
 
     #[test]

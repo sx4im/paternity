@@ -167,6 +167,12 @@ fn after_printf(c: &[char], i: usize) -> Option<usize> {
     .then_some(j + 1)
 }
 
+/// Is this a list of keywords and not a sentence? Nobody writes a long sentence without small words.
+pub fn is_word_list(words: &[String]) -> bool {
+    const SMALL: [&str; 12] = ["the", "a", "an", "to", "of", "be", "are", "was", "been", "must", "should", "cannot"];
+    words.len() >= 16 && words.iter().filter(|w| SMALL.contains(&w.as_str())).count() * 16 < words.len()
+}
+
 /// Is this the text of a licence or a copyright line?
 pub fn is_licence(words: &[String]) -> bool {
     const PHRASES: &[&[&str]] = &[

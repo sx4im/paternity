@@ -36,6 +36,8 @@ pub struct Mark {
     /// Byte range in the file.
     pub start: u32,
     pub end: u32,
+    /// Found inside a string.
+    pub quoted: bool,
 }
 
 /// Code outside every function.
@@ -68,6 +70,22 @@ pub fn hash(kind: Kind, text: &str) -> u64 {
         h = step(h, b);
     }
     finish(h)
+}
+
+/// Every phrase in a text that could be a marker of this kind.
+pub fn phrases(kind: Kind, words: &[&str], mut found: impl FnMut(u64)) {
+    for i in 0..words.len() {
+        let mut h = start(kind);
+        for (n, w) in words[i..].iter().take(SHINGLE + 1).enumerate() {
+            if n > 0 {
+                h = step(h, b' ');
+            }
+            h = w.bytes().fold(h, step);
+            if n > 0 {
+                found(finish(h));
+            }
+        }
+    }
 }
 
 fn hash_words(kind: Kind, words: &[String]) -> u64 {
@@ -192,7 +210,8 @@ impl Reader<'_> {
         let func = self.owner[tok];
         if self.seen.insert((func, hash)) {
             let t = &self.toks[tok];
-            self.out.marks.push(Mark { hash, kind, func, line: t.line, start: t.start, end: t.end });
+            let quoted = t.kind == lex::Kind::Str;
+            self.out.marks.push(Mark { hash, kind, func, line: t.line, start: t.start, end: t.end, quoted });
         }
     }
 
@@ -233,8 +252,8 @@ impl Reader<'_> {
         if text.chars().filter(|c| "[](){}^$*+?|\\".contains(*c)).count() >= 4 {
             self.pattern(text, tok);
         }
-        for phrase in phrase::from_string(text) {
-            self.wording(Kind::Text, &phrase, 2, |_| tok);
+        for phrase in phrase::from_string(text).iter().filter(|p| !phrase::is_word_list(p)) {
+            self.wording(Kind::Text, phrase, 2, |_| tok);
         }
     }
 
@@ -385,6 +404,14 @@ mod tests {
 
     const PINNED_NAME: u64 = 5_703_721_206_463_144_126;
     const PINNED_SHAPE: u64 = 7239703709713400244;
+
+    #[test]
+    fn a_long_list_of_words_is_not_a_message() {
+        let list = "if else while for switch case default break continue return goto sizeof typedef struct union enum static extern";
+        assert!(set("Python", &format!("x = '{list}'"), Kind::Text).is_empty());
+        let long = "the file could not be opened because another process holds a lock on it and the lock did not go away in time";
+        assert!(!set("Python", &format!("x = '{long}'"), Kind::Text).is_empty());
+    }
 
     #[test]
     fn hashes_are_stable_and_separate_kinds() {
