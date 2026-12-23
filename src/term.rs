@@ -375,10 +375,11 @@ impl Page {
     /// Credits, claims and licences, quoted.
     fn sayings(&mut self, r: &Report) {
         let names = [0, 1].map(|n| short_name(&r.parties[n].name));
+        let related = !matches!(r.score.verdict, Verdict::NoMatch | Verdict::TooSmall);
         let d = &r.defence;
         for (n, credits) in [(1, &d.credits[1]), (0, &d.credits[0])] {
-            // What the original says about the rewrite only matters when it says something.
-            if n == 0 && credits.is_empty() {
+            // That nothing is said only matters where one would expect a word.
+            if credits.is_empty() && (n == 0 || !related) {
                 continue;
             }
             self.title(&format!("What {} says about {}", names[n], names[1 - n]));
@@ -404,7 +405,7 @@ impl Page {
             let licence = r.parties[n].licence.as_deref().unwrap_or("none found");
             self.line(&[("    ", PLAIN), (&pad(&fit(&names[n], width - 1), width), PLAIN), (licence, BOLD)]);
         }
-        for (line, kept) in d.copyrights.iter().take(3) {
+        for (line, kept) in d.copyrights.iter().take(if related { 3 } else { 0 }) {
             let where_ = if *kept { "is also in" } else { "is not in" };
             self.paragraph(4, &format!("“{line}” {where_} {}.", names[1]), PLAIN);
         }
@@ -486,7 +487,7 @@ pub fn number(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -642,6 +643,19 @@ mod tests {
         r.defence = Default::default();
         let text = render(&r, PLAIN);
         assert!(text.contains("TOO SMALL"), "{text}");
+    }
+
+    #[test]
+    fn unrelated_projects_are_not_accused() {
+        let mut r = example();
+        r.score.verdict = Verdict::NoMatch;
+        r.defence.credits = Default::default();
+        r.defence.claims.clear();
+        let text = render(&r, PLAIN);
+        // The sentence may run over two lines.
+        assert!(text.split_whitespace().collect::<Vec<_>>().join(" ").contains("disguised on purpose"), "{text}");
+        assert!(text.contains("MIT") && !text.contains("Ada Example"), "{text}");
+        assert!(!text.contains("says about"), "{text}");
     }
 
     #[test]

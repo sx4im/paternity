@@ -198,7 +198,10 @@ impl Report {
             }
             Verdict::Partial => format!("As a whole the two are not related, but {strong} files share code."),
             Verdict::Inconclusive => "There are traces of a common origin, but too few to tell.".into(),
-            Verdict::NoMatch => "There is no trace of a common origin.".into(),
+            Verdict::NoMatch => {
+                "There is no trace of a common origin. That is no proof of independence: a port that was disguised on purpose looks the same."
+                    .into()
+            }
             Verdict::TooSmall => "There is too little distinctive code to tell.".into(),
         }
     }

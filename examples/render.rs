@@ -22,9 +22,9 @@ fn load(dir: &str) -> Project {
         }
     }
     files.sort();
-    for f in files {
-        let bytes = std::fs::read(&f).unwrap_or_default();
-        p.add(&f.strip_prefix(dir).unwrap().to_string_lossy(), &bytes);
+    let read = |f: &std::path::PathBuf| (f.strip_prefix(dir).unwrap().to_string_lossy().into_owned(), std::fs::read(f).unwrap_or_default());
+    for part in files.chunks(2000) {
+        p.add_all(part.iter().map(read).collect());
     }
     p.finish();
     p
@@ -32,10 +32,22 @@ fn load(dir: &str) -> Project {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let clock = std::time::Instant::now();
+    let step = |what: &str| {
+        if std::env::var_os("TIMES").is_some() {
+            eprintln!("{:6} ms  {what}", clock.elapsed().as_millis());
+        }
+    };
     let (a, b) = (load(&args[0]), load(&args[1]));
+    step("read");
     let table = Table::parse(include_bytes!("../data/rarity.bin")).unwrap();
-    let c = compare(&Sample::new(&a, &table), &Sample::new(&b, &table), &Rules::default());
+    step("table");
+    let (x, y) = (Sample::new(&a, &table), Sample::new(&b, &table));
+    step("samples");
+    let c = compare(&x, &y, &Rules::default());
+    step("compare");
     let r = Report::new(&a, &b, &c, table.families());
+    step("report");
     let width = args.get(2).and_then(|w| w.parse().ok()).unwrap_or(110);
     let full = args.iter().any(|a| a == "full");
     print!("{}", render(&r, Style { color: std::env::var_os("COLOR").is_some(), width, full }));
