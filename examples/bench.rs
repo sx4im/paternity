@@ -1,12 +1,14 @@
 //! Compares every pair in a list and prints what was counted. Feeds `bench/calibrate.py`.
 //!
-//! usage: cargo run --release --example bench -- PAIRS REPOS OUT [FILES]
+//! usage: cargo run --release --example bench -- counts|files|show|cross PAIRS REPOS OUT
 //!
+//! `files` lists the best matching files, `show` everything two projects share, `cross` compares every project with every other.
 //! A project is `owner/repo`, or `owner/repo:folder`. REPOS holds one folder `owner_repo` for each.
 
-use paternity::compare::{Comparison, Rules, compare};
+use paternity::compare::{Comparison, Rules, Sample, compare};
 use paternity::project::Project;
 use paternity::rarity::Table;
+use paternity::score::score;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -41,7 +43,7 @@ fn load(repos: &str, name: &str) -> Project {
 }
 
 /// Runs jobs on four threads and returns the results in the order of the jobs.
-fn parallel<T: Sync, R: Send>(jobs: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+fn parallel<'a, T: Sync, R: Send>(jobs: &'a [T], work: impl Fn(&'a T) -> R + Sync) -> Vec<R> {
     let next = Mutex::new(0);
     let done = Mutex::new(BTreeMap::new());
     std::thread::scope(|s| {
@@ -94,10 +96,24 @@ fn files(a: &Project, b: &Project, c: &Comparison) -> String {
         .collect()
 }
 
+/// Everything the two have in common that counts, by kind, rarest first.
+fn show(a: &Project, b: &Project, c: &Comparison) -> String {
+    let mut out = String::new();
+    let line = |p: &Project, at: &paternity::compare::Place| {
+        let file = &p.files[at.file as usize];
+        let text = file.text.lines().nth(at.line.saturating_sub(1) as usize).unwrap_or("").trim();
+        format!("{}:{}  {}", file.path, at.line, text.chars().take(90).collect::<String>())
+    };
+    for s in c.shared.iter().filter(|s| s.aside.is_none()) {
+        out += &format!("  {:?} {:.1}\n      {}\n      {}\n", s.kind, s.bits, line(a, &s.at[0]), line(b, &s.at[1]));
+    }
+    out
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [pairs, repos, out, rest @ ..] = args.as_slice() else {
-        eprintln!("usage: bench PAIRS REPOS OUT [FILES]");
+    let [mode, pairs, repos, out] = args.as_slice() else {
+        eprintln!("usage: bench counts|files|show|cross PAIRS REPOS OUT");
         std::process::exit(2);
     };
     let table = Table::parse(include_bytes!("../data/rarity.bin")).unwrap();
@@ -107,18 +123,32 @@ fn main() {
     names.sort_unstable();
     names.dedup();
     let started = std::time::Instant::now();
-    let projects: BTreeMap<&str, Project> = names.iter().copied().zip(parallel(&names, |n| load(repos, n))).collect();
+    let projects = parallel(&names, |n| load(repos, n));
     eprintln!("read {} projects in {:.1?}", projects.len(), started.elapsed());
-    let rules = Rules { table: &table, controls: &[], specs: &[] };
-    let lines =
-        parallel(&rows, |r| format!("{}\t{}\t{}{}", r[0], r[1], r[2], describe(&compare(&projects[r[1]], &projects[r[2]], &rules))));
-    std::fs::write(out, lines.join("\n") + "\n").unwrap();
-    if let Some(out) = rest.first() {
-        let text = parallel(&rows, |r| {
-            let (a, b) = (&projects[r[1]], &projects[r[2]]);
-            format!("{}\t{}\t{}\n{}", r[0], r[1], r[2], files(a, b, &compare(a, b, &rules)))
-        });
-        std::fs::write(out, text.concat()).unwrap();
-    }
-    eprintln!("compared {} pairs after {:.1?}", rows.len(), started.elapsed());
+    let samples: BTreeMap<&str, Sample> = names.iter().copied().zip(parallel(&projects, |p| Sample::new(p, &table))).collect();
+    let rules = Rules::default();
+    let text = match mode.as_str() {
+        "counts" => parallel(&rows, |r| {
+            let c = compare(&samples[r[1]], &samples[r[2]], &rules);
+            format!("{}\t{}\t{}{}\n", r[0], r[1], r[2], describe(&c))
+        }),
+        "files" => parallel(&rows, |r| {
+            let (a, b) = (&samples[r[1]], &samples[r[2]]);
+            format!("{}\t{}\t{}\n{}", r[0], r[1], r[2], files(a.project, b.project, &compare(a, b, &rules)))
+        }),
+        "show" => parallel(&rows, |r| {
+            let (a, b) = (&samples[r[1]], &samples[r[2]]);
+            format!("{}\t{}\t{}\n{}", r[0], r[1], r[2], show(a.project, b.project, &compare(a, b, &rules)))
+        }),
+        // Every project against every other. Nearly all of these have nothing to do with each other.
+        _ => {
+            let jobs: Vec<(&str, &str)> = names.iter().flat_map(|a| names.iter().map(move |b| (*a, *b))).filter(|(a, b)| a < b).collect();
+            parallel(&jobs, |(a, b)| {
+                let c = compare(&samples[a], &samples[b], &rules);
+                format!("{}\t{a}\t{b}{}\n", score(&c.findings).value, describe(&c))
+            })
+        }
+    };
+    std::fs::write(out, text.concat()).unwrap();
+    eprintln!("compared {} pairs after {:.1?}", text.len(), started.elapsed());
 }

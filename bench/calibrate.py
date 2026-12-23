@@ -100,7 +100,7 @@ def main():
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         numbers = lambda p: f"[{p[0]:.4f}, {p[1]:.4f}]"
         with open(os.path.join(root, "src/calibration.rs"), "w") as f:
-            f.write("//! Written by `bench/calibrate.py` from the pairs in `bench/pairs.tsv`. Do not edit.\n\nuse crate::compare::Locus;\n\n")
+            f.write("//! Written by `bench/calibrate.py` from the pairs in `bench/pairs.tsv`. Do not edit.\n#![allow(clippy::approx_constant)]\n\nuse crate::compare::Locus;\n\n")
             f.write("/// For each kind of evidence, the beta distribution of the shared part in ports and in independent projects.\n")
             f.write(f"pub const LOCI: [(Locus, [f64; 2], [f64; 2]); {len(LOCI)}] = [\n")
             for locus in LOCI:

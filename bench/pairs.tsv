@@ -1,72 +1,72 @@
 # kind	original	rewrite	why
-# port: the rewrite, its README, its licence file or its headers say it is a port of the original
-# fork: the history says so
+# port: a file of the rewrite says it is a port of the original. The file and the words are in the last column
+# fork: the same, for a copy that went its own way
 # sibling: both come from a third project, or one author wrote both
 # independent: same job, no known common source
 # api: an independent project that promises the same interface as the original
 # unsure: not used for calibration
-port	google/diff-match-patch:javascript	google/diff-match-patch:python3	one project in several languages
-port	google/diff-match-patch:java	google/diff-match-patch:lua	one project in several languages
-port	google/diff-match-patch:cpp	google/diff-match-patch:dart	one project in several languages
-port	google/diff-match-patch:java	google/diff-match-patch:csharp	one project in several languages
-port	nayuki/QR-Code-generator:typescript-javascript	nayuki/QR-Code-generator:python	one project in several languages
-port	nayuki/QR-Code-generator:java	nayuki/QR-Code-generator:rust	one project in several languages
-port	nayuki/QR-Code-generator:cpp	nayuki/QR-Code-generator:c	one project in several languages
-port	markdown-it/markdown-it	executablebooks/markdown-it-py	README: Python port of markdown-it
-port	markdown-it/linkify-it	tsutsu3/linkify-it-py	README: Python port of linkify-it
-port	madler/zlib	nodeca/pako	README: zlib port to JavaScript
-port	madler/zlib	trifectatechfoundation/zlib-rs	headers: ported from stock zlib and zlib-ng
-port	richgel999/miniz	Frommi/miniz_oxide:miniz_oxide	README: pure Rust port of miniz
-port	graphql/graphql-js	graphql-python/graphql-core	README: Python port of GraphQL.js
-port	graphql/graphql-js	vektah/gqlparser	README: mirrors the graphql-js reference implementation
-port	github/cmark-gfm	kivikakk/comrak	COPYING: derived from cmark
-port	jhy/jsoup	scinfu/SwiftSoup	README: ported to Swift from Jsoup
-port	jquery/esprima	Kronuz/esprima-python	README: line-by-line manual translation
-port	seatgeek/fuzzywuzzy	nol13/fuzzball.js	README: mostly a JavaScript port of TheFuzz
-port	seatgeek/fuzzywuzzy	paul-mannino/go-fuzzywuzzy	README: port of SeatGeek's fuzzywuzzy
-port	seatgeek/fuzzywuzzy	xdrop/fuzzywuzzy	README: Java implementation based on FuzzyWuzzy
-port	mozilla/readability	go-shiori/go-readability	README: written line by line from Readability.js
-port	highlightjs/highlight.js	scrivo/highlight.php	README: port of highlight.js
-port	pygments/pygments	alecthomas/chroma	README: based heavily on Pygments
-port	slembcke/Chipmunk2D	jakecoffman/cp	README: Go port of Chipmunk2D
-port	mrdoob/three.js	markaren/threepp	README: C++ library with the API of three.js r129
-port	mapbox/earcut	mapbox/earcut.hpp	README: C++ port of earcut.js
-port	mapbox/earcut	joshuaskelly/earcut-python	README: pure Python port of earcut
-port	mapbox/delaunator	mourner/delaunator-rs	README: port of Delaunator
-port	mapbox/delaunator	delfrrr/delaunator-cpp	README: C++ port of Delaunator
-port	dateutil/dateutil	jakubroztocil/rrule	README: partial port of the rrule module
-port	dateutil/dateutil	teambition/rrule-go	README: partial port of the rrule module
-port	yaml/libyaml	go-yaml/yaml	README: pure Go port of libyaml
+port	google/diff-match-patch:javascript	google/diff-match-patch:python3	the same repository keeps this library in several languages
+port	google/diff-match-patch:java	google/diff-match-patch:lua	the same repository keeps this library in several languages
+port	google/diff-match-patch:cpp	google/diff-match-patch:dart	the same repository keeps this library in several languages
+port	google/diff-match-patch:java	google/diff-match-patch:csharp	the same repository keeps this library in several languages
+port	nayuki/QR-Code-generator:typescript-javascript	nayuki/QR-Code-generator:python	the same repository keeps this library in several languages
+port	nayuki/QR-Code-generator:java	nayuki/QR-Code-generator:rust	the same repository keeps this library in several languages
+port	nayuki/QR-Code-generator:cpp	nayuki/QR-Code-generator:c	the same repository keeps this library in several languages
+port	markdown-it/markdown-it	executablebooks/markdown-it-py	README.md: "This is a Python port of [markdown-it]"
+port	markdown-it/linkify-it	tsutsu3/linkify-it-py	README.md: "This is Python port of [linkify-it]"
+port	madler/zlib	nodeca/pako	package.json: "zlib port to javascript"
+port	madler/zlib	trifectatechfoundation/zlib-rs	README.md: "This project is heavily based on the [zlib](https://github.com/madler/zlib)"
+port	richgel999/miniz	Frommi/miniz_oxide:miniz_oxide	miniz_oxide/Readme.md: "pure rust port and replacement for the [miniz]"
+port	graphql/graphql-js	graphql-python/graphql-core	README.md: "GraphQL-core 3 is a Python 3.10+ port of [GraphQL.js]"
+port	graphql/graphql-js	vektah/gqlparser	readme.md: "written to mirror the graphql-js reference implementation"
+port	github/cmark-gfm	kivikakk/comrak	COPYING: "derived from https://github.com/github/cmark"
+port	jhy/jsoup	scinfu/SwiftSoup	README.md: "SwiftSoup was ported to Swift from Java [Jsoup]"
+port	jquery/esprima	Kronuz/esprima-python	README.rst: "Python port is a line-by-line manual translation"
+port	seatgeek/fuzzywuzzy	nol13/fuzzball.js	README.md: "Mostly a JavaScript port of the [TheFuzz]"
+port	seatgeek/fuzzywuzzy	paul-mannino/go-fuzzywuzzy	README.md: "This is a port of SeatGeek's [fuzzywuzzy]"
+port	seatgeek/fuzzywuzzy	xdrop/fuzzywuzzy	README.md: "Fuzzy string matching for java based on the [FuzzyWuzzy](https://github.com/seatgeek/fuzzywuzzy) Python algorithm"
+port	mozilla/readability	go-shiori/go-readability	README.md: "written line by line to make sure it looks and works as similar as possible"
+port	highlightjs/highlight.js	scrivo/highlight.php	README.md: "It's a port of [highlight.js]"
+port	pygments/pygments	alecthomas/chroma	README.md: "Chroma is based heavily on [Pygments]"
+port	slembcke/Chipmunk2D	jakecoffman/cp	README.md: "Go port of [Chipmunk2D]"
+port	mrdoob/three.js	markaren/threepp	README.md: "The three.js port is the mature layer"
+port	mapbox/earcut	mapbox/earcut.hpp	README.md: "C++ port of [earcut.js]"
+port	mapbox/earcut	joshuaskelly/earcut-python	README.md: "A pure Python port of the earcut JavaScript triangulation library"
+port	mapbox/delaunator	mourner/delaunator-rs	README.md: "A port of [Delaunator]"
+port	mapbox/delaunator	delfrrr/delaunator-cpp	README.md: "delaunator-cpp is a C++ port from https://github.com/mapbox/delaunator"
+port	dateutil/dateutil	jakubroztocil/rrule	README.md: "It is a partial port of the"
+port	dateutil/dateutil	teambition/rrule-go	README.md: "It is a partial port of the rrule module from the excellent [python-dateutil]"
+port	yaml/libyaml	go-yaml/yaml	README.md: "pure Go port of the well-known [libyaml]"
 unsure	google/re2	google/re2j	port of the Go package, which is a second design by the RE2 author
-port	google/re2j	le0pard/re2js	README: JavaScript port of RE2, from RE2J
-port	google/brotli	dropbox/rust-brotli	README: Rust port of brotli
-port	google/leveldb	dain/leveldb	README: rewrite (port) of LevelDB in Java
+unsure	google/re2j	le0pard/re2js	README names Go's regexp and RE2 as its sources, not RE2/J
+port	google/brotli	dropbox/rust-brotli	README.md: "Direct no-stdlib port of the C brotli compressor to Rust"
+port	google/leveldb	dain/leveldb	README.md: "This is a rewrite (port) of [LevelDB]"
 unsure	google/leveldb	syndtr/goleveldb	README says implementation, not port
-port	AngusJohnson/Clipper2:CPP	AngusJohnson/Clipper2:CSharp	one project in several languages
-port	jhasse/poly2tri	r3mi/poly2tri.js	headers: JavaScript port
-port	memononen/libtess2	memononen/tess2.js	README: port of libtess2
-port	recastnavigation/recastnavigation	ikpil/DotRecast	README: port of recastnavigation
-port	fxsjy/jieba	huaban/jieba-analysis	README: Java version of jieba
+port	AngusJohnson/Clipper2:CPP	AngusJohnson/Clipper2:CSharp	the same repository keeps this library in several languages
+port	jhasse/poly2tri	r3mi/poly2tri.js	README.md: "poly2tri.js (JavaScript port)"
+port	memononen/libtess2	memononen/tess2.js	README.md: "It is a port of libtess2"
+port	recastnavigation/recastnavigation	ikpil/DotRecast	README.md: "a port of [recastnavigation]"
+port	fxsjy/jieba	huaban/jieba-analysis	README.md: "结巴分词(java版)"
 unsure	fxsjy/jieba	messense/jieba-rs	README does not say port
 unsure	fxsjy/jieba	yanyiwu/cppjieba	README does not say port
-port	mapbox/geojson-vt	mapbox/geojson-vt-cpp	README: port to C++ of geojson-vt
-port	lua/lua	fengari-lua/fengari	README: the Lua VM in JavaScript
-port	lvandeve/lodepng	kornelski/lodepng-rust	README: Rust rewrite of LodePNG
-port	xiph/opus	lostromb/concentus:CSharp	README: port of the Opus reference library
-port	karpathy/llama2.c	tairov/llama2.py	README: fork that implements llama2.c in Python
-port	karpathy/llama2.c	nikolaydubina/llama2.go	README: ported from llama2.c
-port	npm/node-semver	podhmo/python-semver	setup.py: port of node-semver
-port	docopt/docopt	docopt/docopt.go	README: docopt in Go
-port	docopt/docopt	docopt/docopt.cpp	README: a C++11 port
-port	apache/logging-log4j1	apache/logging-log4net	project site: port of log4j to .NET
-port	antlr/antlr4:runtime/Java	antlr/antlr4:runtime/Go	one project in several languages
-port	antlr/antlr4:runtime/Java	antlr/antlr4:runtime/Python3	one project in several languages
-port	antlr/antlr4:runtime/Java	antlr/antlr4:runtime/Cpp	one project in several languages
-port	antlr/antlr4:runtime/Java	antlr/antlr4:runtime/Swift	one project in several languages
-port	antlr/antlr4:runtime/Java	antlr/antlr4:runtime/Dart	one project in several languages
-port	commonmark/commonmark.js	readthedocs/commonmark.py	README: pure Python port of commonmark.js
-fork	redis/redis	valkey-io/valkey	forked in 2024
-fork	mishoo/UglifyJS	terser/terser	forked by way of uglify-es
+port	mapbox/geojson-vt	mapbox/geojson-vt-cpp	README.md: "Port to C++ of [JS GeoJSON-VT]"
+port	lua/lua	fengari-lua/fengari	README.md: "which is a port of the Lua C library"
+port	lvandeve/lodepng	kornelski/lodepng-rust	Cargo.toml: "Pure Rust port of LodePNG"
+port	xiph/opus	lostromb/concentus:CSharp	README.md: "This project is an effort to port the Opus reference library"
+port	karpathy/llama2.c	tairov/llama2.py	README.md: "a fork that provides a Python-based implementation of `llama2.c`"
+port	karpathy/llama2.c	nikolaydubina/llama2.go	README.md: "It is ported from [github.com/karpathy/llama2.c]"
+port	npm/node-semver	podhmo/python-semver	setup.py: "port of node-semver"
+port	docopt/docopt	docopt/docopt.go	docopt_test.go: "Based of off docopt.py: https://github.com/docopt/docopt"
+port	docopt/docopt	docopt/docopt.cpp	README.rst: "This is a port of the ``docopt.py`` module"
+unsure	apache/logging-log4j1	apache/logging-log4net	no file in the repository says that it was ported from log4j
+port	antlr/antlr4:runtime/Java	antlr/antlr4:runtime/Go	doc/go-changes.md: "The Go runtime was originally produced as almost a copy of the Java runtime"
+port	antlr/antlr4:runtime/Java	antlr/antlr4:runtime/Python3	the same repository keeps this library in several languages
+port	antlr/antlr4:runtime/Java	antlr/antlr4:runtime/Cpp	runtime/Cpp/README.md: "initial port, got code to compile"
+port	antlr/antlr4:runtime/Java	antlr/antlr4:runtime/Swift	the same repository keeps this library in several languages
+port	antlr/antlr4:runtime/Java	antlr/antlr4:runtime/Dart	the same repository keeps this library in several languages
+port	commonmark/commonmark.js	readthedocs/commonmark.py	README.rst: "commonmark.py is a pure Python port of"
+fork	redis/redis	valkey-io/valkey	README.md: "This project was forked from the open source Redis project"
+fork	mishoo/UglifyJS	terser/terser	README.md: "is a fork of `uglify-es`"
 sibling	ByteArena/box2d	piqnt/planck.js	both rewrite Box2D
 sibling	jakubroztocil/rrule	teambition/rrule-go	both port dateutil
 sibling	soldair/node-qrcode	lincolnloop/python-qrcode	both based on QRCode for JavaScript by Kazuhiko Arase
