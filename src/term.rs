@@ -98,7 +98,7 @@ impl Page {
 
     /// One lane for each project, one column for each marker.
     fn gel(&mut self, r: &Report) {
-        let names = [0, 1].map(|n| short_name(&r.parties[n].name));
+        let names = r.names();
         let left = names.iter().map(|n| columns(n)).max().unwrap_or(0).min(16) + 4;
         // Up to three bands for each of the twelve that are drawn: shared, and one for each side.
         let lanes: Vec<_> = r.bands.iter().map(|(locus, bands)| (*locus, fold(bands.iter().map(|b| b.own).collect(), CELLS))).collect();
@@ -146,16 +146,16 @@ impl Page {
             return;
         }
         self.scale(r);
-        let [a, b] = &r.parties;
+        let ([a, b], names) = (&r.parties, r.names());
         if r.matches.len() > 1 {
             let part = |x: f32| if x > 0.0 && x < 0.01 { "less than 1%".to_string() } else { format!("{:.0}%", x * 100.0) };
             let text = format!(
                 "{} functions have a twin. They hold {} of the code of {} and {} of {}.",
                 number(r.matches.len()),
                 part(a.in_twins),
-                short_name(&a.name),
+                names[0],
                 part(b.in_twins),
-                short_name(&b.name)
+                names[1]
             );
             self.gap();
             self.paragraph(2, &text, PLAIN);
@@ -371,7 +371,7 @@ impl Page {
 
     /// Credits, claims and licences, quoted.
     fn sayings(&mut self, r: &Report) {
-        let names = [0, 1].map(|n| short_name(&r.parties[n].name));
+        let names = r.names();
         let related = !matches!(r.score.verdict, Verdict::NoMatch | Verdict::TooSmall);
         let d = &r.defence;
         for (n, credits) in [(1, &d.credits[1]), (0, &d.credits[0])] {
@@ -416,7 +416,7 @@ impl Page {
             self.paragraph(4, &format!("{} {what} {}{examples}", number(a.count), a.reason.label()), PLAIN);
         }
         if r.trimmed {
-            self.paragraph(4, "The score leaves out the file that matches best, so that one borrowed file can't decide it.", PLAIN);
+            self.paragraph(4, "The score leaves out one file that is clearly in both, so that one borrowed file can't decide it.", PLAIN);
         }
         let skipped = |p: &Party| p.counts.tests + p.counts.vendored + p.counts.generated + p.counts.minified + p.counts.too_large;
         let [a, b] = [0, 1].map(|n| skipped(&r.parties[n]));

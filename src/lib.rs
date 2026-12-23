@@ -2,10 +2,14 @@
 //!
 //! The engine does no I/O. Callers hand it the bytes of two projects and get a report back.
 
+/// Stands at the start of every report, so that a report is recognised.
+pub const MADE_WITH: &str = concat!("Made with paternity ", env!("CARGO_PKG_VERSION"));
+
 pub mod args;
 pub mod calibration;
 pub mod compare;
 pub mod excerpt;
+pub mod html;
 pub mod json;
 pub mod lang;
 pub mod lex;
@@ -14,6 +18,7 @@ pub mod marks;
 pub mod number;
 pub mod origin;
 pub mod phrase;
+pub mod picture;
 pub mod project;
 pub mod rarity;
 pub mod report;

@@ -8,6 +8,7 @@ use crate::marks::{Kind, TOP};
 use crate::origin::{self, Credit};
 use crate::project::{Counts, File, Project};
 use crate::score::{Score, Verdict, score};
+use crate::term::short_name;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Items kept for each exhibit.
@@ -189,6 +190,27 @@ impl Topic {
 }
 
 impl Report {
+    /// Short names of the two, or the full ones if the short ones are the same.
+    pub fn names(&self) -> [String; 2] {
+        let short = self.parties.each_ref().map(|p| short_name(&p.name));
+        if short[0] == short[1] { self.parties.each_ref().map(|p| p.name.clone()) } else { short }
+    }
+
+    /// The verdict and the names in one line.
+    pub fn title(&self) -> String {
+        let [a, b] = self.names();
+        match self.score.verdict {
+            Verdict::Match => format!("Match: {a} and {b} share an origin"),
+            Verdict::Partial => match self.files.iter().filter(|f| f.strong).count() {
+                1 => format!("Partial match: one file of {b} shares code with {a}"),
+                n => format!("Partial match: {n} files of {b} share code with {a}"),
+            },
+            Verdict::Inconclusive => format!("Inconclusive: {a} and {b} have too little in common to tell"),
+            Verdict::NoMatch => format!("No match: {a} and {b} show no trace of a common origin"),
+            Verdict::TooSmall => format!("Too small: {a} and {b} hold too little distinctive code to tell"),
+        }
+    }
+
     /// One or two sentences that say what the verdict means.
     pub fn headline(&self) -> String {
         let strong = self.files.iter().filter(|f| f.strong).count();
@@ -824,6 +846,15 @@ def pruneChain(chainHead, depthBudget):
         let strong: Vec<_> = r.files.iter().filter(|f| f.strong).map(|f| f.paths.clone()).collect();
         assert_eq!(strong, [["ring.c".to_string(), "hole.py".to_string()]]);
         assert!(r.trimmed && !example().trimmed, "{:?} {:?}", r.files, r.rows);
+    }
+
+    #[test]
+    fn projects_with_the_same_name_can_be_told_apart() {
+        let mut r = example();
+        assert_eq!(r.names(), ["ring", "ring.py"]);
+        assert_eq!(r.title(), "Match: ring and ring.py share an origin");
+        r.parties[1].name = "someone/ring".into();
+        assert_eq!(r.names(), ["ada/ring", "someone/ring"]);
     }
 
     #[test]

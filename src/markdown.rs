@@ -8,7 +8,7 @@ use crate::score::Verdict;
 use crate::term::{number, odds, percent};
 
 pub fn render(r: &Report) -> String {
-    let mut out = format!("<!-- Made with paternity {} -->\n", env!("CARGO_PKG_VERSION"));
+    let mut out = format!("<!-- {} -->\n", crate::MADE_WITH);
     let mut line = |text: &str| {
         out.push_str(text);
         out.push('\n');
