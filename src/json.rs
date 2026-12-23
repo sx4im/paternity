@@ -232,6 +232,8 @@ fn defence(r: &Report) -> Value {
             Reason::Documented => "documented",
             Reason::Specified => "specified",
             Reason::Control => "control",
+            Reason::Series => "series",
+            Reason::Library => "library",
         };
         Value::Map(vec![("reason", text(reason)), ("count", int(a.count)), ("examples", list(&a.examples, |e| text(e)))])
     };

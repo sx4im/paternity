@@ -160,7 +160,7 @@ mod tests {
             "## Paternity test: match",
             "score 99 of 99",
             "`ada/ring`",
-            "| Rare names | 15 of 18 (83%) |",
+            "| Rare names | 15 of 17 (88%) |",
             "| `best_so_far` | `bestSoFar` | `src/ring.c:3` | `ring/hole.py:5` |",
             "`Find the hole vertex that is furthest to the left`",
             "`A clean-room implementation, not derived from ring.`",

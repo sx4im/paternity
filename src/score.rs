@@ -41,6 +41,9 @@ const MOST: f64 = 200.0;
 /// The share of projects that behave in a way the calibration has not seen. Keeps the index of a
 /// single kind of evidence within about 100 to 1.
 const SURPRISE: f64 = 0.02;
+/// The share of ports in which a kind of evidence is lost entirely, for example because every
+/// comment was rewritten. Keeps missing evidence from clearing a project by itself.
+const LOST: f64 = 0.1;
 /// Fewer markers than this say nothing.
 const LEAST: u32 = 30;
 const MATCH: u8 = 80;
@@ -71,7 +74,11 @@ pub fn index(locus: Locus, count: Count) -> f64 {
     let scale = (f64::from(count.of) / MOST).max(1.0);
     let (k, n) = (f64::from(count.shared) / scale, f64::from(count.of) / scale);
     // The ratio of two distributions can dip near the ends. Sharing more must never count for less.
-    let ratio = |k: f64| (likelihood(k, n, *port) - likelihood(k, n, *other)) / std::f64::consts::LN_10;
+    let ratio = |k: f64| {
+        let other = likelihood(k, n, *other);
+        let port = add_logs((1.0 - LOST).ln() + likelihood(k, n, *port), LOST.ln() + other);
+        (port - other) / std::f64::consts::LN_10
+    };
     (0..=k as u32).map(|j| ratio(f64::from(j))).fold(ratio(k), f64::max)
 }
 
@@ -79,9 +86,12 @@ pub fn index(locus: Locus, count: Count) -> f64 {
 fn likelihood(k: f64, n: f64, [a, b]: [f64; 2]) -> f64 {
     let ways = ln_gamma(n + 1.0) - ln_gamma(k + 1.0) - ln_gamma(n - k + 1.0);
     let expected = (1.0 - SURPRISE).ln() + ways + ln_beta(k + a, n - k + b) - ln_beta(a, b);
-    let surprise = SURPRISE.ln() - (n + 1.0).ln();
-    let (high, low) = if expected > surprise { (expected, surprise) } else { (surprise, expected) };
-    high + (low - high).exp().ln_1p()
+    add_logs(expected, SURPRISE.ln() - (n + 1.0).ln())
+}
+
+/// The log of the sum of two numbers that are given as logs.
+fn add_logs(a: f64, b: f64) -> f64 {
+    a.max(b) + (-(a - b).abs()).exp().ln_1p()
 }
 
 fn ln_beta(a: f64, b: f64) -> f64 {

@@ -38,6 +38,8 @@ pub struct Mark {
     pub end: u32,
     /// Found inside a string.
     pub quoted: bool,
+    /// The name of something that is called here.
+    pub called: bool,
 }
 
 /// Code outside every function.
@@ -51,6 +53,12 @@ const GRAM: usize = 6;
 const TABLE: usize = 8;
 /// Strings longer than this are data.
 const MAX_TEXT: usize = 20_000;
+
+/// Words that can stand before a call. Any other word there is a type, or declares something.
+const BEFORE_A_CALL: [&str; 24] = [
+    "return", "else", "do", "then", "await", "yield", "in", "and", "or", "not", "new", "throw", "raise", "assert", "go", "defer", "try",
+    "if", "while", "when", "unless", "until", "is", "delete",
+];
 
 /// What was read from one file.
 #[derive(Debug, Default)]
@@ -211,8 +219,17 @@ impl Reader<'_> {
         if self.seen.insert((func, hash)) {
             let t = &self.toks[tok];
             let quoted = t.kind == lex::Kind::Str;
-            self.out.marks.push(Mark { hash, kind, func, line: t.line, start: t.start, end: t.end, quoted });
+            let called = kind == Kind::Name && self.is_call(tok);
+            self.out.marks.push(Mark { hash, kind, func, line: t.line, start: t.start, end: t.end, quoted, called });
         }
+    }
+
+    /// `f(x)` is a call, unless a word before it declares something: `class f(x)`, `int f(x)`.
+    fn is_call(&self, tok: usize) -> bool {
+        let word = |t: &Tok| t.kind == lex::Kind::Ident;
+        let (t, next) = (&self.toks[tok], self.toks.get(tok + 1));
+        let before = tok.checked_sub(1).map(|i| &self.toks[i]).filter(|p| word(p) && p.line == t.line);
+        word(t) && next.is_some_and(|n| n.text(self.src) == "(") && before.is_none_or(|p| BEFORE_A_CALL.contains(&p.text(self.src)))
     }
 
     fn titles(&mut self, funcs: &[Func]) {
@@ -434,6 +451,38 @@ mod tests {
             set("C", "int chop_trailing_hashtags(void) { }", Kind::Title),
             set("JavaScript", "function chopTrailingHashtags() { }", Kind::Title)
         );
+    }
+
+    #[test]
+    fn tells_a_call_from_a_declaration() {
+        let called = |lang: &str, src: &str, name: &str| {
+            let marks = reading(lang, src).marks;
+            let mut found = marks.iter().filter(|m| m.kind == Kind::Name && m.hash == hash(Kind::Name, name)).map(|m| m.called);
+            let first = found.next().unwrap_or_else(|| panic!("no {name} in {src}"));
+            assert!(found.all(|c| c == first), "{src}");
+            first
+        };
+        for (lang, src) in [
+            ("C", "int f(int x) { swap_surfaces(x); return 0; }"),
+            ("C", "int f(int x) { return swap_surfaces(x); }"),
+            ("JavaScript", "const y = window.swapSurfaces(3)"),
+            ("Python", "assert not swap_surfaces(3)"),
+            ("Java", "int f() { throw new SwapSurfaces(3); }"),
+        ] {
+            assert!(called(lang, src, "swap_surfaces"), "{src}");
+        }
+        for (lang, src) in [
+            ("C", "int swap_surfaces(int x);"),
+            ("C", "#define SWAP_SURFACES(x) x"),
+            ("Python", "class SwapSurfaces(Base): pass"),
+            ("Kotlin", "class SwapSurfaces(val x: Int)"),
+            ("Swift", "enum E { case swapSurfaces(Int) }"),
+            ("Rust", "struct SwapSurfaces(u8);"),
+            ("Go", "x := swapSurfaces"),
+            ("JavaScript", "push('swap_surfaces')"),
+        ] {
+            assert!(!called(lang, src, "swap_surfaces"), "{src}");
+        }
     }
 
     #[test]

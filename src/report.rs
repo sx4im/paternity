@@ -573,7 +573,7 @@ fn code_line(number: u32, start: usize, line: &str, indent: usize, ranges: &[std
 
 fn defence(projects: [&Project; 2], c: &Comparison) -> Defence {
     let mut aside = Vec::new();
-    for reason in [Reason::Documented, Reason::Specified, Reason::Control, Reason::Data, Reason::Common] {
+    for reason in [Reason::Documented, Reason::Specified, Reason::Control, Reason::Library, Reason::Data, Reason::Series, Reason::Common] {
         let of: Vec<&Shared> = c.shared.iter().filter(|s| s.aside == Some(reason)).collect();
         if of.is_empty() {
             continue;
@@ -823,7 +823,7 @@ def pruneChain(chainHead, depthBudget):
         assert_eq!(r.score.verdict, Verdict::Partial, "{:?}", r.score);
         let strong: Vec<_> = r.files.iter().filter(|f| f.strong).map(|f| f.paths.clone()).collect();
         assert_eq!(strong, [["ring.c".to_string(), "hole.py".to_string()]]);
-        assert!(r.trimmed && !example().trimmed);
+        assert!(r.trimmed && !example().trimmed, "{:?} {:?}", r.files, r.rows);
     }
 
     #[test]

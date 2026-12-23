@@ -1,7 +1,7 @@
 //! The report as text for a terminal.
 
 use crate::calibration::{OTHERS, PORTS};
-use crate::compare::{Locus, Reason};
+use crate::compare::{Count, Locus, Reason};
 use crate::report::{Exhibit, Item, Party, Report, Topic};
 use crate::score::Verdict;
 use std::fmt::Write;
@@ -89,9 +89,10 @@ impl Page {
         self.gap();
         self.line(&[("  Paternity test", BOLD)]);
         self.gap();
-        let name = r.parties.iter().map(|p| columns(&p.name)).max().unwrap_or(0).min(36);
+        let most = self.style.width / 2;
+        let name = r.parties.iter().map(|p| columns(&p.name)).max().unwrap_or(0).min(most);
         for p in &r.parties {
-            self.line(&[("  ", PLAIN), (&pad(&p.name, name + 3), BOLD), (&describe(p), DIM)]);
+            self.line(&[("  ", PLAIN), (&pad(&fit(&p.name, most), name + 3), BOLD), (&describe(p), DIM)]);
         }
     }
 
@@ -192,27 +193,23 @@ impl Page {
     }
 
     fn evidence(&mut self, r: &Report) {
-        let wide = self.style.width >= 92;
-        self.gap();
-        let head = if wide {
-            "  What both have       shared             usual in ports   if independent   odds"
-        } else {
-            "  What both have       shared             odds"
+        let count = |c: Count| match c.of {
+            0 => "none to compare".to_string(),
+            _ => format!("{} of {}", number(c.shared as usize), number(c.of as usize)),
         };
-        self.line(&[(head, BOLD)]);
+        let longest = r.rows.iter().map(|row| columns(&count(row.count))).max().unwrap_or(0).max(12) + 2;
+        let wide = self.style.width >= longest + 78;
+        self.gap();
+        let usual = if wide { "usual in ports   if independent   " } else { "" };
+        self.line(&[(&format!("  {}{}{usual}odds", pad("What both have", 21), pad("shared", longest + 5)), BOLD)]);
         for row in &r.rows {
-            let c = row.count;
-            let part = if c.of == 0 { String::new() } else { percent(100.0 * c.shared as f32 / c.of as f32) };
-            let count = if c.of == 0 {
-                "none to compare".to_string()
-            } else {
-                format!("{} of {}", number(c.shared as usize), number(c.of as usize))
-            };
+            let (c, some) = (row.count, row.count.of > 0);
             let range = |r: [f32; 2]| pad(&format!("{} to {}", percent(r[0]).trim_end_matches('%'), percent(r[1])), 17);
+            let part = if some { percent(100.0 * c.shared as f32 / c.of as f32) } else { String::new() };
+            let usual = if wide && some { format!("{}{}", range(row.ports), range(row.others)) } else { String::new() };
+            let odds = if some { odds(row.index) } else { String::new() };
             let paint = if row.index > 0.3 { SHARED } else { PLAIN };
-            let usual = if wide && c.of > 0 { format!("{}{}", range(row.ports), range(row.others)) } else { String::new() };
-            let odds = if c.of == 0 { String::new() } else { odds(row.index) };
-            let count = if part.is_empty() { pad(&count, 19) } else { format!("{}{}", pad(&count, 14), pad(&part, 5)) };
+            let count = format!("{}{}", pad(&count(c), longest), pad(&part, 5));
             self.line(&[(&format!("  {}", pad(row.locus.label(), 21)), PLAIN), (&count, paint), (&usual, DIM), (&odds, PLAIN)]);
         }
     }
@@ -644,6 +641,20 @@ mod tests {
         r.defence = Default::default();
         let text = render(&r, PLAIN);
         assert!(text.contains("TOO SMALL"), "{text}");
+    }
+
+    #[test]
+    fn large_numbers_and_long_names_keep_their_distance() {
+        let mut r = example();
+        r.rows[0].count = crate::compare::Count { shared: 1_912_979, of: 9_997_781 };
+        r.parties[1].name = "somebody/a-repository-with-a-long-name:packages/and/a/deep/folder".into();
+        for width in [80, 100, 120] {
+            let text = render(&r, Style { width, ..PLAIN });
+            assert!(text.contains("1,912,979 of 9,997,781  19%"), "{text}");
+            let line = text.lines().find(|l| l.contains("Python, 34 lines")).unwrap();
+            assert!(line.contains("  Python"), "{line}");
+            assert!(text.lines().all(|l| columns(l) <= width));
+        }
     }
 
     #[test]

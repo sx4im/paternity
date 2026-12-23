@@ -22,6 +22,9 @@ LOCI = ["Names", "Functions", "Messages", "Comments", "Flow", "Twins", "Order"]
 MOST = 200
 # The share of projects that we expect to behave in a way we have not seen yet.
 SURPRISE = 0.02
+# The share of ports in which a kind of evidence is lost entirely: every comment rewritten, every name changed.
+# Then the count looks like that of an independent project. The log loss is flat from 0.1 to 0.3.
+LOST = 0.1
 PORT, OTHER = ("port", "fork"), ("independent", "api")
 
 
@@ -45,18 +48,27 @@ def logpdf(k, n, a, b):
     return np.logaddexp(math.log(1 - SURPRISE) + inside, math.log(SURPRISE) - np.log(n + 1))
 
 
-def fit_group(rows, locus):
+def portpdf(k, n, port, other):
+    return np.logaddexp(math.log(1 - LOST) + logpdf(k, n, *port), math.log(LOST) + logpdf(k, n, *other))
+
+
+def fit_group(rows, locus, other=None):
     counts = np.array([r[locus] for r in rows if r[locus][1] > 0], float)
     if len(counts) < 4:
         return None
     k, n = counts.T
-    loss = lambda p: -logpdf(k, n, *np.exp(p)).sum() + 0.02 * (p**2).sum()
+    pdf = (lambda p: logpdf(k, n, *p)) if other is None else (lambda p: portpdf(k, n, p, other))
+    loss = lambda p: -pdf(np.exp(p)).sum() + 0.02 * (p**2).sum()
     return np.exp(min((minimize(loss, x, method="Nelder-Mead") for x in ([0, 2], [0, 0], [-1, 1])), key=lambda r: r.fun).x)
 
 
 def fit(rows):
     ports, others = [r for r in rows if r["kind"] in PORT], [r for r in rows if r["kind"] in OTHER]
-    return {locus: (fit_group(ports, locus), fit_group(others, locus)) for locus in LOCI}
+    model = {}
+    for locus in LOCI:
+        other = fit_group(others, locus)
+        model[locus] = (fit_group(ports, locus, other), other)
+    return model
 
 
 def index(row, model, locus):
@@ -67,7 +79,7 @@ def index(row, model, locus):
         return 0.0
     # The ratio can dip near the ends. Sharing more must never count for less.
     k = np.append(np.arange(0, math.floor(k) + 1), k)
-    return float((logpdf(k, n, *port) - logpdf(k, n, *other)).max()) / math.log(10)
+    return float((portpdf(k, n, port, other) - logpdf(k, n, *other)).max()) / math.log(10)
 
 
 def judge(job):
@@ -94,7 +106,8 @@ def main():
         r["score"] = 100 / (1 + math.exp(-slope * r["sum"]))
     ports, others = [[r["score"] for r in rows if r["kind"] in g] for g in (PORT, OTHER)]
     better = sum((p > o) + 0.5 * (p == o) for p in ports for o in others) / len(ports) / len(others)
-    print(f"slope {slope:.3f}, area under the curve {better:.4f}")
+    loss = sum(math.log2(1 + math.exp(-y * slope * x)) for x, y in known)
+    print(f"slope {slope:.3f}, log loss {loss:.1f} bits, area under the curve {better:.4f}")
     for low, high in ((20, 80), (50, 50)):
         print(f"ports at {high} or more: {sum(p >= high for p in ports)} of {len(ports)}. "
               f"Independent at {high} or more: {sum(o >= high for o in others)}, under {low}: {sum(o < low for o in others)} of {len(others)}")

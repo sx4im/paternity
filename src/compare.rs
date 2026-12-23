@@ -5,7 +5,7 @@ use crate::project::Project;
 use crate::rarity::Table;
 use crate::words;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// What the comparison is allowed to know besides the two projects.
 #[derive(Default, Clone, Copy)]
@@ -29,6 +29,10 @@ pub enum Reason {
     Specified,
     /// An independent project has it too.
     Control,
+    /// It differs only by a number from one that counts.
+    Series,
+    /// Both call it and neither defines it.
+    Library,
 }
 
 impl Reason {
@@ -39,6 +43,8 @@ impl Reason {
             Reason::Documented => "the original's own documentation mentions it",
             Reason::Specified => "the specification mentions it",
             Reason::Control => "the independent project has it too",
+            Reason::Series => "they differ only by a number from one that counts",
+            Reason::Library => "both call it and neither defines it, so a library does",
         }
     }
 }
@@ -223,6 +229,7 @@ struct Entry {
     start: u32,
     end: u32,
     quoted: bool,
+    called: bool,
 }
 
 /// A marker of one project, with all its occurrences.
@@ -239,6 +246,10 @@ struct Marker {
     sole: Option<u32>,
     /// Only found inside strings.
     quoted: bool,
+    /// Always called and never defined, so it belongs to a library.
+    called: bool,
+    /// The same for all names that differ only by a number, zero for a name without one.
+    series: u64,
 }
 
 /// A project prepared for comparison. This takes longer than the comparison itself, so keep it to
@@ -271,7 +282,17 @@ impl<'a> Sample<'a> {
                     _ => m.hash,
                 };
                 let unit = base + if m.func == TOP { top } else { m.func };
-                entries.push(Entry { hash: m.hash, unit, kind: m.kind, alias, line: m.line, start: m.start, end: m.end, quoted: m.quoted });
+                entries.push(Entry {
+                    hash: m.hash,
+                    unit,
+                    kind: m.kind,
+                    alias,
+                    line: m.line,
+                    start: m.start,
+                    end: m.end,
+                    quoted: m.quoted,
+                    called: m.called,
+                });
             }
         }
         entries.sort_unstable_by_key(|e| (e.hash, e.unit, e.start));
@@ -283,14 +304,30 @@ impl<'a> Sample<'a> {
                     m.last = i as u32 + 1;
                     m.sole = m.sole.filter(|f| *f == file);
                     m.quoted &= e.quoted;
+                    m.called &= e.called;
                 }
                 _ => {
                     let (first, last) = (i as u32, i as u32 + 1);
                     let (bits, sole) = (table.bits(e.hash), Some(file));
-                    markers.push(Marker { hash: e.hash, kind: e.kind, alias: e.alias, bits, first, last, sole, quoted: e.quoted });
+                    let text = &project.files[file as usize].text[e.start as usize..e.end as usize];
+                    let series = if matches!(e.kind, Kind::Name | Kind::Title) { series(text) } else { 0 };
+                    markers.push(Marker {
+                        hash: e.hash,
+                        kind: e.kind,
+                        alias: e.alias,
+                        bits,
+                        first,
+                        last,
+                        sole,
+                        quoted: e.quoted,
+                        called: e.called,
+                        series,
+                    });
                 }
             }
         }
+        let defined: HashSet<u64> = markers.iter().filter(|m| m.kind == Kind::Title).map(|m| m.alias).collect();
+        markers.iter_mut().for_each(|m| m.called &= !defined.contains(&m.hash));
         let lines = project.files.iter().map(|f| if f.test { 0 } else { f.text.lines().count() as u32 }).collect();
         Sample { project, lines, units, entries, markers }
     }
@@ -319,6 +356,46 @@ impl<'a> Sample<'a> {
     }
 }
 
+/// Identifies a name without its numbers, however it is spelled. Zero if it has none.
+fn series(name: &str) -> u64 {
+    if !name.bytes().any(|b| b.is_ascii_digit()) {
+        return 0;
+    }
+    let rest: String = name.chars().filter(|c| c.is_alphabetic()).flat_map(char::to_lowercase).collect();
+    marks::hash(Kind::Name, &rest).max(1)
+}
+
+/// Names that differ only by a number count as one name, and what is known about one is known about all.
+fn settle_series<'a>(a: &mut Side<'a>, b: &mut Side<'a>, joined: &[(usize, usize)]) {
+    let mut known: HashMap<u64, Reason> = HashMap::new();
+    for side in [&*a, &*b] {
+        for (m, aside) in side.sample.markers.iter().zip(&side.aside).filter(|(m, _)| m.series != 0) {
+            if let Some(reason @ (Reason::Documented | Reason::Specified | Reason::Control)) = aside {
+                known.entry(m.series).and_modify(|r| *r = (*r).min(*reason)).or_insert(*reason);
+            }
+        }
+    }
+    for side in [&mut *a, &mut *b] {
+        for (m, aside) in side.sample.markers.iter().zip(&mut side.aside).filter(|(m, a)| m.series != 0 && a.is_none()) {
+            *aside = known.get(&m.series).copied();
+        }
+    }
+    // Both sides keep the same member, if they have one in common.
+    let mut both: HashMap<(Kind, u64), u64> = HashMap::new();
+    for m in joined.iter().filter(|(i, j)| a.counts(*i) && b.counts(*j)).map(|(i, _)| &a.sample.markers[*i]) {
+        both.entry((m.kind, m.series)).or_insert(m.hash);
+    }
+    for side in [&mut *a, &mut *b] {
+        let mut kept = both.clone();
+        for i in 0..side.sample.markers.len() {
+            let m = &side.sample.markers[i];
+            if m.series != 0 && side.counts(i) && *kept.entry((m.kind, m.series)).or_insert(m.hash) != m.hash {
+                side.aside[i] = Some(Reason::Series);
+            }
+        }
+    }
+}
+
 /// One project in one comparison.
 struct Side<'a> {
     sample: &'a Sample<'a>,
@@ -337,7 +414,7 @@ impl<'a> std::ops::Deref for Side<'a> {
 
 impl<'a> Side<'a> {
     fn new(sample: &'a Sample<'a>, judge: &Judge) -> Self {
-        let aside = sample.markers.iter().map(|m| judge.reason(m)).collect();
+        let aside = sample.markers.iter().map(|m| judge.reason(m).or(m.called.then_some(Reason::Library))).collect();
         Side { sample, aside, quoted: sample.markers.iter().map(|m| m.quoted).collect() }
     }
 
@@ -424,15 +501,10 @@ impl Tally {
         }
     }
 
-    /// Leaves out the file that matches best, unless it is a large part of the project.
-    fn trim(&self, lines: &[u32]) -> (Count, Option<u32>) {
-        let best = self.files.iter().filter(|(_, c)| c.shared > 0).max_by_key(|(f, c)| (c.shared, std::cmp::Reverse((c.of, **f))));
-        match best {
-            Some((f, c)) if u64::from(lines[*f as usize]) * 7 <= lines.iter().map(|n| u64::from(*n)).sum() => {
-                (Count { shared: self.all.shared - c.shared, of: self.all.of - c.of }, Some(*f))
-            }
-            _ => (self.all, None),
-        }
+    /// The same count without the markers that only this file has.
+    fn without(&self, file: Option<u32>) -> Count {
+        let left_out = file.and_then(|f| self.files.get(&f)).copied().unwrap_or_default();
+        Count { shared: self.all.shared - left_out.shared, of: self.all.of - left_out.of }
     }
 }
 
@@ -445,7 +517,14 @@ pub fn compare<'a>(original: &'a Sample<'a>, rewrite: &'a Sample<'a>, rules: &Ru
         let quoted = a.quoted[i] && b.quoted[j];
         a.quoted[i] = quoted;
         b.quoted[j] = quoted;
+        // If only one of them calls it, the other had to write it.
+        if !(a.sample.markers[i].called && b.sample.markers[j].called) {
+            for aside in [&mut a.aside[i], &mut b.aside[j]] {
+                *aside = aside.filter(|r| *r != Reason::Library);
+            }
+        }
     }
+    settle_series(&mut a, &mut b, &joined);
     let mut shared: Vec<Shared> = joined
         .iter()
         .map(|&(i, j)| {
@@ -457,6 +536,15 @@ pub fn compare<'a>(original: &'a Sample<'a>, rewrite: &'a Sample<'a>, rules: &Ru
         .collect();
     judge.check_phrases(&mut shared);
 
+    let pairs = pairs(&a, &b, &joined, &shared);
+    // One file that both have proves something about that file. It says little about the rest,
+    // unless it is a large part of the project.
+    let strong = pairs.iter().find(|p| p.is_strong());
+    let borrowed = [0, 1].map(|i| {
+        let (lines, file) = ([&a, &b][i].lines.as_slice(), strong?.files[i]);
+        let all: u64 = lines.iter().map(|n| u64::from(*n)).sum();
+        (u64::from(lines[file as usize]) * 7 <= all).then_some(file)
+    });
     let mut findings = Vec::new();
     let mut bands = Vec::new();
     for (locus, kind) in [
@@ -476,7 +564,7 @@ pub fn compare<'a>(original: &'a Sample<'a>, rewrite: &'a Sample<'a>, rules: &Ru
         for i in side.of_kind(kind) {
             tally.add(side.markers[i].sole, is_shared[i]);
         }
-        findings.push(Finding { locus, all: tally.all, trimmed: tally.trim(&side.lines).0 });
+        findings.push(Finding { locus, all: tally.all, trimmed: tally.without(borrowed[less]) });
         bands.push((locus, draw([&a, &b], kind, tally.all, &joined, &shared)));
     }
 
@@ -488,17 +576,15 @@ pub fn compare<'a>(original: &'a Sample<'a>, rewrite: &'a Sample<'a>, rules: &Ru
     for u in big {
         tally.add(Some(side.units[*u as usize].0), paired.contains(u));
     }
-    let (left, trimmed) = tally.trim(&side.lines);
-    findings.push(Finding { locus: Locus::Twins, all: tally.all, trimmed: left });
+    findings.push(Finding { locus: Locus::Twins, all: tally.all, trimmed: tally.without(borrowed[less]) });
     let twins: Vec<Twin> = twins.into_iter().map(|t| t.twin).collect();
     findings.push(Finding {
         locus: Locus::Order,
         all: order(&twins, |_| true),
-        trimmed: order(&twins, |t| trimmed != Some(t.at[less].file)),
+        trimmed: order(&twins, |t| borrowed[less] != Some(t.at[less].file)),
     });
 
     choose_places(&mut shared, &joined, &a, &b, &twins);
-    let pairs = pairs(&a, &b, &joined, &shared);
     shared.sort_by(|x, y| {
         let key = |s: &Shared| (s.aside, s.kind, s.at[0].file, s.at[0].start, s.hash);
         (x.aside.is_some(), -x.bits).partial_cmp(&(y.aside.is_some(), -y.bits)).unwrap_or(Ordering::Equal).then(key(x).cmp(&key(y)))
@@ -534,7 +620,7 @@ struct Match {
 fn twins(a: &Side, b: &Side, joined: &[(usize, usize)], shared: &[Shared]) -> (Vec<Match>, [Vec<u32>; 2]) {
     // How much a marker says about which functions belong together: rare elsewhere, and rare here.
     let weight = |m: &Marker, aside: Option<Reason>, occurrences: u32| {
-        if !matches!(aside, None | Some(Reason::Common)) {
+        if !matches!(aside, None | Some(Reason::Common | Reason::Series)) {
             return 0.0;
         }
         let bits = m.bits.min(11.0 - 1.5 * (occurrences as f32).log2()).max(0.0);
@@ -847,6 +933,57 @@ def flushTail(pendingBuffer, drainLimit):
     }
 
     #[test]
+    fn a_numbered_series_is_one_name() {
+        let c = |name: &str| {
+            (0..8).map(|i| format!("static int {name}{i}(int depth_{i}_probe) {{ return depth_{i}_probe; }}\n")).collect::<String>()
+        };
+        let go =
+            |name: &str| (0..8).map(|i| format!("func {name}{i}(depth{i}Probe int) int {{ return depth{i}Probe }}\n")).collect::<String>();
+        let a = project("a", &[("arity.c", &(c("ARITY_SLOT") + "int spilled_ledger;\n"))]);
+        let b = project("b", &[("arity.go", &format!("package arity\n{}var otherLedger int\n", go("ARITY_SLOT")))]);
+        let compared = run(&a, &b);
+        // The series, the arguments and one other name.
+        assert_eq!(all(&compared, Locus::Names), (2, 3));
+        assert_eq!(all(&compared, Locus::Functions), (1, 1));
+        assert_eq!(shared(&a, &compared, Kind::Name, None).len(), 2);
+        assert_eq!(shared(&a, &compared, Kind::Name, Some(Reason::Series)).len(), 14);
+
+        // If the documentation mentions one of them, it has said it all.
+        let told = project(
+            "a",
+            &[("arity.c", &(c("ARITY_SLOT") + "int spilled_ledger;\n")), ("README.md", "Use `ARITY_SLOT2` for two arguments.")],
+        );
+        let compared = run(&told, &b);
+        assert_eq!(all(&compared, Locus::Names), (1, 2));
+        assert_eq!(all(&compared, Locus::Functions), (0, 0));
+        assert_eq!(shared(&told, &compared, Kind::Name, Some(Reason::Documented)).len(), 8);
+    }
+
+    #[test]
+    fn names_of_a_library_that_both_call_do_not_count() {
+        let a = project(
+            "a",
+            &[(
+                "view.c",
+                "int open_sesame(int w) {\n  vexSetCursorCallback(w);\n  return vexSwapSurfaces(w) + probe_ledger(w) + drain_kettle(w);\n}\n",
+            )],
+        );
+        let b = project(
+            "b",
+            &[(
+                "app.js",
+                "function launchPad(w) {\n  vexSetCursorCallback(w);\n  return vexSwapSurfaces(w) * probeLedger(w);\n}\nfunction probeLedger(x) { return x; }\n",
+            )],
+        );
+        let c = run(&a, &b);
+        assert_eq!(shared(&a, &c, Kind::Name, Some(Reason::Library)), ["vexSetCursorCallback", "vexSwapSurfaces"]);
+        // The rewrite had to write this one itself.
+        assert_eq!(shared(&a, &c, Kind::Name, None), ["probe_ledger"]);
+        // Names that only one of them calls and nobody defines are left out as well.
+        assert_eq!(all(&c, Locus::Names), (1, 2));
+    }
+
+    #[test]
     fn unrelated_projects_share_nothing() {
         let a = project("a", &[("buf.c", LIST_C)]);
         let b = project(
@@ -911,7 +1048,8 @@ def flushTail(pendingBuffer, drainLimit):
         let odd = usize::from(tag.as_bytes()[0]);
         let line = |i: usize, k: usize| {
             let sign = ["+", "-", "*", "/", "%", "<<", "&", "|"][(i * i * 5 + k * k * 3 + i * k * odd + odd) % 8];
-            format!("  {}_{k}{i} = {}_{k}{i} {sign} {i};\n", word(i, k), word(i + 1, k))
+            let end = letters(k * 12 + i);
+            format!("  {}_{end} = {}_{end} {sign} {i};\n", word(i, k), word(i + 1, k))
         };
         (0..12)
             .map(|i| {
