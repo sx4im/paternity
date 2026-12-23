@@ -1,0 +1,1242 @@
+//! One lexer for every language in [`crate::lang`].
+//!
+//! It never fails. Code that does not parse, truncated files and random bytes all give
+//! some list of tokens, in one pass, without recursion on the input.
+
+use crate::lang::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Ident,
+    Num,
+    /// The range covers the content, without quotes.
+    Str,
+    Regex,
+    Comment,
+    Punct,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Tok {
+    pub kind: Kind,
+    pub start: u32,
+    pub end: u32,
+    /// First line of the token, starting at 1.
+    pub line: u32,
+}
+
+impl Tok {
+    pub fn text<'a>(&self, src: &'a str) -> &'a str {
+        src.get(self.start as usize..self.end as usize).unwrap_or("")
+    }
+}
+
+/// Interpolated code inside strings is lexed too, this many levels deep.
+const MAX_DEPTH: u8 = 6;
+
+/// Splits `src` into tokens. Whitespace is skipped.
+pub fn lex(src: &str, lang: &Lang) -> Vec<Tok> {
+    let mut lexer = Lexer { b: src.as_bytes(), lang, i: 0, end: src.len(), line: 1, depth: 0, open: 0, wasted: 0, out: Vec::new() };
+    lexer.run();
+    lexer.out
+}
+
+struct Lexer<'a> {
+    b: &'a [u8],
+    lang: &'a Lang,
+    i: usize,
+    end: usize,
+    line: u32,
+    depth: u8,
+    /// Open brackets of any kind, to tell a Python docstring from an argument.
+    open: u32,
+    /// Bytes scanned while looking for a closing mark that was not there. See [`Lexer::gave_up`].
+    wasted: usize,
+    out: Vec<Tok>,
+}
+
+/// Longest first, so the first match wins.
+const OPERATORS: &[&[u8]] = &[
+    b">>>=", b"===", b"!==", b">>>", b"<<=", b">>=", b"...", b"..=", b"**=", b"&&=", b"||=", b"??=", b"<=>", b"->", b"=>", b"::", b":=",
+    b"==", b"!=", b"<=", b">=", b"&&", b"||", b"++", b"--", b"+=", b"-=", b"*=", b"/=", b"%=", b"&=", b"|=", b"^=", b"<<", b">>", b"**",
+    b"??", b"?.", b"..", b"~=", b"<>", b"|>",
+];
+
+/// After these words a `/` starts a regex, not a division.
+const BEFORE_REGEX: &[&[u8]] = &[
+    b"return",
+    b"typeof",
+    b"case",
+    b"in",
+    b"of",
+    b"delete",
+    b"void",
+    b"throw",
+    b"new",
+    b"else",
+    b"do",
+    b"instanceof",
+    b"yield",
+    b"await",
+    b"if",
+    b"unless",
+    b"when",
+    b"and",
+    b"or",
+    b"not",
+    b"while",
+    b"until",
+    b"elsif",
+];
+
+impl Lexer<'_> {
+    fn run(&mut self) {
+        while self.i < self.end {
+            let before = self.i;
+            self.step();
+            // Whatever happens above, move forward.
+            if self.i <= before {
+                self.i = before + 1;
+            }
+        }
+    }
+
+    fn at(&self, i: usize) -> u8 {
+        if i < self.end { self.b[i] } else { 0 }
+    }
+
+    fn rest(&self) -> &[u8] {
+        &self.b[self.i.min(self.end)..self.end]
+    }
+
+    fn step(&mut self) {
+        let c = self.at(self.i);
+        if c == b'\n' {
+            self.line += 1;
+            self.i += 1;
+            return;
+        }
+        if c.is_ascii_whitespace() || c == 0 {
+            self.i += 1;
+            return;
+        }
+        if self.comment() || self.string(c) || self.number(c) || self.ident(c) {
+            return;
+        }
+        self.punct(c);
+    }
+
+    /// Records a token whose content is `start..end` and continues reading at `next`.
+    fn push(&mut self, kind: Kind, start: usize, end: usize, next: usize) {
+        let (start, end) = (start.min(self.end), end.min(self.end));
+        let end = end.max(start);
+        self.out.push(Tok { kind, start: start as u32, end: end as u32, line: self.line });
+        self.advance(next);
+    }
+
+    /// Moves to `next`, counting the lines passed.
+    fn advance(&mut self, next: usize) {
+        let next = next.min(self.end).max(self.i);
+        self.line += self.b[self.i..next].iter().filter(|&&c| c == b'\n').count() as u32;
+        self.i = next;
+    }
+
+    fn find(&self, from: usize, needle: &[u8]) -> Option<usize> {
+        let from = from.min(self.end);
+        find(&self.b[from..self.end], needle).map(|p| from + p)
+    }
+
+    /// Looking ahead for a closing mark and not finding it costs time and gives nothing.
+    /// A hostile file can force that at every byte, so each file gets a fixed allowance.
+    /// Once it is spent, unclosed constructs are read as plain punctuation.
+    fn gave_up(&self) -> bool {
+        self.wasted > 4 * self.b.len() + 65_536
+    }
+
+    fn line_end(&self, from: usize) -> usize {
+        self.find(from, b"\n").unwrap_or(self.end)
+    }
+
+    fn line_start(&self) -> bool {
+        self.i == 0 || self.b[self.i - 1] == b'\n'
+    }
+
+    // ---- comments ----
+
+    fn comment(&mut self) -> bool {
+        let lang = self.lang;
+        if lang.has(LONG_BRACKET)
+            && self.rest().starts_with(b"--[")
+            && let Some((from, to, next)) = self.long_bracket(self.i + 2)
+        {
+            self.push(Kind::Comment, from, to, next);
+            return true;
+        }
+        if lang.has(POD) && self.line_start() && self.at(self.i) == b'=' && self.at(self.i + 1).is_ascii_alphabetic() {
+            let close: &[u8] = if self.rest().starts_with(b"=begin") { b"\n=end" } else { b"\n=cut" };
+            let from = self.i + if self.rest().starts_with(b"=begin") { 6 } else { 1 };
+            let to = self.find(from, close).unwrap_or(self.end);
+            let next = self.line_end((to + close.len()).min(self.end));
+            // Keep the newline that belongs to the last line of text.
+            self.push(Kind::Comment, from, (to + 1).min(self.end), next);
+            return true;
+        }
+        for (open, close) in lang.block {
+            if self.rest().starts_with(open.as_bytes()) {
+                let from = self.i + open.len();
+                let to = self.block_end(from, open.as_bytes(), close.as_bytes(), lang.nested);
+                self.push(Kind::Comment, from, to, to + close.len());
+                return true;
+            }
+        }
+        for prefix in lang.line {
+            if self.rest().starts_with(prefix.as_bytes()) && self.starts_line_comment(prefix) {
+                let from = self.i + prefix.len();
+                let to = self.line_end(from);
+                self.push(Kind::Comment, from, to, to);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn starts_line_comment(&self, prefix: &str) -> bool {
+        match prefix {
+            "#" if self.lang.has(SPACED_HASH) => self.i == 0 || self.b[self.i - 1].is_ascii_whitespace(),
+            // PHP attributes: `#[Route]`
+            "#" if self.lang.name == "PHP" => self.at(self.i + 1) != b'[',
+            // Assembly immediates: `mov r0, #4`
+            "#" | "@" if self.lang.name == "Assembly" => self.at(self.i + 1).is_ascii_whitespace(),
+            _ => true,
+        }
+    }
+
+    fn block_end(&self, from: usize, open: &[u8], close: &[u8], nested: bool) -> usize {
+        let mut depth = 1usize;
+        let mut i = from;
+        while i < self.end {
+            let here = &self.b[i..self.end];
+            if here.starts_with(close) {
+                depth -= 1;
+                if depth == 0 {
+                    return i;
+                }
+                i += close.len();
+            } else if nested && here.starts_with(open) {
+                depth += 1;
+                i += open.len();
+            } else {
+                i += 1;
+            }
+        }
+        self.end
+    }
+
+    /// Lua `[==[ … ]==]` starting at `at`. Gives content start, content end, next position.
+    fn long_bracket(&mut self, at: usize) -> Option<(usize, usize, usize)> {
+        if self.at(at) != b'[' || self.gave_up() {
+            return None;
+        }
+        let mut i = at + 1;
+        while self.at(i) == b'=' && i - at < 64 {
+            i += 1;
+        }
+        if self.at(i) != b'[' {
+            return None;
+        }
+        let mut close = vec![b']'];
+        close.extend(std::iter::repeat_n(b'=', i - at - 1));
+        close.push(b']');
+        let from = i + 1;
+        let Some(to) = self.find(from, &close) else {
+            self.wasted += self.end.saturating_sub(from);
+            return None;
+        };
+        Some((from, to, to + close.len()))
+    }
+
+    // ---- strings ----
+
+    fn string(&mut self, c: u8) -> bool {
+        let lang = self.lang;
+        match c {
+            b'"' | b'\'' if self.triple(c) => true,
+            b'"' => {
+                self.quoted(self.i + 1, b'"', lang.has(MULTILINE), true);
+                true
+            }
+            b'\'' => match lang.single {
+                Single::Str => {
+                    self.quoted(self.i + 1, b'\'', lang.has(MULTILINE), false);
+                    true
+                }
+                Single::Char => {
+                    self.char_literal();
+                    true
+                }
+                Single::Nothing => {
+                    self.i += 1;
+                    true
+                }
+            },
+            b'`' if lang.has(TEMPLATE) => {
+                let from = self.i + 1;
+                let (to, code) = self.template_end(from);
+                self.push_with_code(from, to, to + 1, &code);
+                true
+            }
+            b'`' if lang.has(BACKTICK_RAW) => {
+                let from = self.i + 1;
+                let to = self.find(from, b"`").unwrap_or(self.end);
+                self.push(Kind::Str, from, to, to + 1);
+                true
+            }
+            b'[' if lang.has(LONG_BRACKET) => {
+                let Some((from, to, next)) = self.long_bracket(self.i) else { return false };
+                self.push(Kind::Str, from, to, next);
+                true
+            }
+            b'@' if lang.has(VERBATIM) && self.at(self.i + 1) == b'"' => {
+                let from = self.i + 2;
+                let to = self.doubled_end(from, b'"', true);
+                self.push(Kind::Str, from, to, to + 1);
+                true
+            }
+            b'/' if lang.has(REGEX) && self.regex_allowed() => self.regex(),
+            b'<' if lang.has(HEREDOC) && self.at(self.i + 1) == b'<' => self.heredoc(),
+            b'%' if lang.has(PERCENT) => self.percent(),
+            b'~' if lang.has(SIGIL) => self.sigil(),
+            _ => false,
+        }
+    }
+
+    fn triple(&mut self, c: u8) -> bool {
+        let flag = if c == b'"' { TRIPLE_DQ } else { TRIPLE_SQ };
+        let marker = [c, c, c];
+        if !self.lang.has(flag) || !self.rest().starts_with(&marker) {
+            return false;
+        }
+        let from = self.i + 3;
+        let mut to = from;
+        loop {
+            match self.find(to, &marker) {
+                None => {
+                    to = self.end;
+                    break;
+                }
+                Some(p) if p > from && self.b[p - 1] == b'\\' && !self.escaped_backslash(from, p) => to = p + 1,
+                Some(p) => {
+                    to = p;
+                    break;
+                }
+            }
+        }
+        let kind = if self.lang.has(DOCSTRING) && self.starts_statement() { Kind::Comment } else { Kind::Str };
+        self.push(kind, from, to, to + 3);
+        true
+    }
+
+    /// Is the backslash just before `p` itself escaped?
+    fn escaped_backslash(&self, from: usize, p: usize) -> bool {
+        self.b[from..p].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 0
+    }
+
+    /// Is this position the start of a statement? Used to recognise docstrings.
+    fn starts_statement(&self) -> bool {
+        self.open == 0 && self.out.last().is_none_or(|t| t.line < self.line || t.kind == Kind::Comment)
+    }
+
+    fn quoted(&mut self, from: usize, quote: u8, multiline: bool, interpolate: bool) {
+        if self.lang.has(DOUBLED) {
+            let to = self.doubled_end(from, quote, multiline);
+            self.push(Kind::Str, from, to, to + 1);
+            return;
+        }
+        let opener: &[u8] = match () {
+            () if !interpolate => b"",
+            () if self.lang.has(INTERP_HASH) => b"#{",
+            () if self.lang.has(INTERP_DOLLAR) => b"${",
+            () if self.lang.has(INTERP_SWIFT) => b"\\(",
+            () => b"",
+        };
+        let mut code = Vec::new();
+        let mut i = from;
+        while i < self.end {
+            let c = self.b[i];
+            if c == quote {
+                break;
+            }
+            if c == b'\n' && !multiline {
+                break;
+            }
+            if !opener.is_empty() && self.b[i..self.end].starts_with(opener) {
+                let inner = i + 2;
+                if let Some(close) = self.code_end(inner, multiline) {
+                    code.push((inner, close));
+                    i = close + 1;
+                    continue;
+                }
+            }
+            i += if c == b'\\' && self.at(i + 1) != b'\n' { 2 } else { 1 };
+        }
+        let to = i.min(self.end);
+        let next = if self.at(to) == quote { to + 1 } else { to };
+        self.push_with_code(from, to, next, &code);
+    }
+
+    fn doubled_end(&self, from: usize, quote: u8, multiline: bool) -> usize {
+        let mut i = from;
+        while i < self.end {
+            if self.b[i] == quote {
+                if self.at(i + 1) != quote {
+                    return i;
+                }
+                i += 1;
+            } else if self.b[i] == b'\n' && !multiline {
+                return i;
+            }
+            i += 1;
+        }
+        self.end
+    }
+
+    /// End of interpolated code that started at `from`: the bracket that closes it.
+    /// Gives up at the end of the line, or after a while.
+    fn code_end(&mut self, from: usize, multiline: bool) -> Option<usize> {
+        if self.gave_up() {
+            return None;
+        }
+        let limit = self.end.min(from + 2000);
+        let mut depth = 0u32;
+        let mut quote = 0u8;
+        let mut i = from;
+        while i < limit {
+            let c = self.b[i];
+            match c {
+                b'\n' if !multiline => break,
+                b'\\' => i += 1,
+                _ if quote != 0 => {
+                    if c == quote {
+                        quote = 0;
+                    }
+                }
+                b'"' | b'\'' => quote = c,
+                b'{' | b'(' | b'[' => depth += 1,
+                b'}' | b')' | b']' if depth == 0 => return Some(i),
+                b'}' | b')' | b']' => depth -= 1,
+                _ => {}
+            }
+            i += 1;
+        }
+        self.wasted += i.saturating_sub(from);
+        None
+    }
+
+    /// Records a string and then lexes the code embedded in it.
+    fn push_with_code(&mut self, from: usize, to: usize, next: usize, code: &[(usize, usize)]) {
+        let (mut line, mut counted) = (self.line, self.i);
+        self.push(Kind::Str, from, to, next);
+        if self.depth >= MAX_DEPTH {
+            return;
+        }
+        let saved = (self.i, self.end, self.line);
+        for &(a, b) in code {
+            if a >= b || b > saved.1 {
+                continue;
+            }
+            line += self.b[counted..a].iter().filter(|&&c| c == b'\n').count() as u32;
+            counted = a;
+            self.line = line;
+            (self.i, self.end) = (a, b);
+            self.depth += 1;
+            self.run();
+            self.depth -= 1;
+            self.end = saved.1;
+        }
+        (self.i, self.end, self.line) = saved;
+    }
+
+    /// Finds the end of a template literal and the code ranges directly inside it.
+    fn template_end(&self, from: usize) -> (usize, Vec<(usize, usize)>) {
+        // Each entry is the brace depth inside one `${`. Nested templates push `None`.
+        let mut stack: Vec<Option<u32>> = Vec::new();
+        let mut code = Vec::new();
+        let mut code_start = 0;
+        let mut i = from;
+        while i < self.end {
+            let c = self.b[i];
+            match stack.last_mut() {
+                // In template text.
+                None | Some(None) => match c {
+                    b'\\' => i += 1,
+                    b'`' => {
+                        if stack.pop().is_none() {
+                            return (i, code);
+                        }
+                    }
+                    b'$' if self.at(i + 1) == b'{' => {
+                        if stack.is_empty() {
+                            code_start = i + 2;
+                        }
+                        stack.push(Some(0));
+                        i += 1;
+                    }
+                    _ => {}
+                },
+                // In code.
+                Some(Some(depth)) => match c {
+                    b'{' => *depth += 1,
+                    b'}' if *depth == 0 => {
+                        stack.pop();
+                        if stack.is_empty() {
+                            code.push((code_start, i));
+                        }
+                    }
+                    b'}' => *depth -= 1,
+                    b'`' => stack.push(None),
+                    b'"' | b'\'' => {
+                        // Skip a plain string, which may contain braces.
+                        let mut j = i + 1;
+                        while j < self.end && self.b[j] != c && self.b[j] != b'\n' {
+                            j += if self.b[j] == b'\\' { 2 } else { 1 };
+                        }
+                        if self.at(j) == c {
+                            i = j;
+                        }
+                    }
+                    _ => {}
+                },
+            }
+            i += 1;
+        }
+        (self.end, code)
+    }
+
+    /// `'a'`, `'\n'`, `'\u{1F600}'`. Anything else is a lifetime, a label or a type variable.
+    fn char_literal(&mut self) {
+        let from = self.i + 1;
+        if self.at(from) == b'\\' {
+            let limit = self.end.min(from + 14);
+            let mut i = from + 2;
+            while i < limit && self.b[i] != b'\'' && self.b[i] != b'\n' {
+                i += 1;
+            }
+            if i < limit && self.b[i] == b'\'' {
+                self.push(Kind::Str, from, i, i + 1);
+                return;
+            }
+        } else if from < self.end {
+            let len = match self.b[from] {
+                0xF0.. => 4,
+                0xE0.. => 3,
+                0xC0.. => 2,
+                _ => 1,
+            };
+            if self.at(from + len) == b'\'' && self.b[from] != b'\'' && self.b[from] != b'\n' {
+                self.push(Kind::Str, from, from + len, from + len + 1);
+                return;
+            }
+        }
+        self.i += 1;
+    }
+
+    fn regex_allowed(&self) -> bool {
+        let Some(last) = self.out.last() else { return true };
+        let text = &self.b[last.start as usize..last.end as usize];
+        match last.kind {
+            // Perl's `//` operator reads as two slashes.
+            Kind::Punct => !matches!(text, b")" | b"]" | b"}" | b"<" | b"++" | b"--" | b"/"),
+            Kind::Ident if BEFORE_REGEX.contains(&text) => true,
+            Kind::Ident if self.lang.has(PERL_QUOTES) => matches!(text, b"split" | b"grep" | b"map"),
+            // Ruby and CoffeeScript allow `split /x/`: a space before, none after.
+            Kind::Ident => {
+                self.lang.blocks != crate::lang::Blocks::Braces
+                    && self.i > 0
+                    && self.b[self.i - 1] == b' '
+                    && !matches!(self.at(self.i + 1), b' ' | b'=')
+            }
+            Kind::Comment => true,
+            _ => false,
+        }
+    }
+
+    fn regex(&mut self) -> bool {
+        if self.gave_up() {
+            return false;
+        }
+        let from = self.i + 1;
+        let mut class = false;
+        let mut i = from;
+        while i < self.end {
+            match self.b[i] {
+                b'\n' => break,
+                b'\\' if self.at(i + 1) != b'\n' => i += 1,
+                b'[' => class = true,
+                b']' => class = false,
+                b'/' if !class => break,
+                _ => {}
+            }
+            i += 1;
+        }
+        if i >= self.end || i == from || self.b[i] == b'\n' {
+            self.wasted += i.saturating_sub(from);
+            return false;
+        }
+        let mut next = i + 1;
+        while self.at(next).is_ascii_alphabetic() {
+            next += 1;
+        }
+        self.push(Kind::Regex, from, i, next);
+        true
+    }
+
+    /// `<<EOF`, `<<-EOF`, `<<~EOF`, `<<"EOF"`, PHP `<<<EOF`.
+    fn heredoc(&mut self) -> bool {
+        if self.gave_up() {
+            return false;
+        }
+        let mut i = self.i + 2;
+        let php = self.at(i) == b'<';
+        if (self.lang.name == "PHP") != php {
+            return false;
+        }
+        i += usize::from(php);
+        let indented = matches!(self.at(i), b'-' | b'~');
+        i += usize::from(indented);
+        while php && self.at(i) == b' ' {
+            i += 1;
+        }
+        let quote = matches!(self.at(i), b'"' | b'\'').then(|| self.at(i));
+        i += usize::from(quote.is_some());
+        let tag_start = i;
+        while self.at(i).is_ascii_alphanumeric() || self.at(i) == b'_' {
+            i += 1;
+        }
+        let tag = &self.b[tag_start.min(self.end)..i.min(self.end)];
+        // `c << D` is a shift. A tag is quoted, marked with - or ~, or in capitals and glued on.
+        let plausible = !tag.is_empty()
+            && !tag[0].is_ascii_digit()
+            && (quote.is_some() || indented || php || tag.iter().all(|c| c.is_ascii_uppercase() || *c == b'_'));
+        if !plausible {
+            return false;
+        }
+        let from = self.line_end(i) + 1;
+        let mut at = from;
+        while at < self.end {
+            let to = self.line_end(at);
+            let line = self.b[at..to].trim_ascii();
+            if line == tag || line.strip_suffix(b";") == Some(tag) {
+                self.push(Kind::Str, from, at, at + (to - at));
+                return true;
+            }
+            at = to + 1;
+        }
+        // No closing tag, so it was not a heredoc.
+        self.wasted += self.end - self.i;
+        false
+    }
+
+    /// The content between the bracket or other mark at `open` and the one that closes it.
+    /// Brackets nest, backslashes escape.
+    fn delimited(&mut self, open: usize) -> Option<(usize, usize)> {
+        if self.gave_up() {
+            return None;
+        }
+        let first = self.at(open);
+        let last = match first {
+            b'(' => b')',
+            b'[' => b']',
+            b'{' => b'}',
+            b'<' => b'>',
+            _ => first,
+        };
+        let from = open + 1;
+        let mut depth = 0usize;
+        let mut i = from;
+        while i < self.end {
+            let c = self.b[i];
+            if c == b'\\' {
+                i += 1;
+            } else if c == last {
+                if depth == 0 {
+                    return Some((from, i));
+                }
+                depth -= 1;
+            } else if c == first {
+                depth += 1;
+            }
+            i += 1;
+        }
+        self.wasted += self.end.saturating_sub(open);
+        None
+    }
+
+    fn letters_from(&self, mut i: usize) -> usize {
+        while self.at(i).is_ascii_alphabetic() {
+            i += 1;
+        }
+        i
+    }
+
+    /// Does the last token end a value, so that an operator is expected here?
+    fn after_operand(&self) -> bool {
+        self.out.last().is_some_and(|t| {
+            let text = &self.b[t.start as usize..t.end as usize];
+            match t.kind {
+                Kind::Punct => matches!(text, b")" | b"]" | b"}"),
+                Kind::Ident => !BEFORE_REGEX.contains(&text),
+                Kind::Comment => false,
+                _ => true,
+            }
+        })
+    }
+
+    /// Ruby `%w(a b)`, `%r{x}`, `%(text)`. In `x % y` and `x %(1)` it is an operator.
+    fn percent(&mut self) -> bool {
+        let letter = self.at(self.i + 1);
+        let marked = b"rwWiIqQxs".contains(&letter);
+        let open = self.i + 1 + usize::from(marked);
+        let plausible = match self.at(open) {
+            b'(' | b'[' | b'{' | b'<' | b'|' => true,
+            b'/' | b'!' | b'#' | b'@' | b'"' | b'\'' | b'^' | b'~' | b'-' => marked,
+            _ => false,
+        };
+        let spaced = self.i > 0 && self.b[self.i - 1].is_ascii_whitespace();
+        if !plausible || (self.after_operand() && !(marked && spaced)) {
+            return false;
+        }
+        let Some((from, to)) = self.delimited(open) else { return false };
+        if letter == b'r' && marked {
+            self.push(Kind::Regex, from, to, self.letters_from(to + 1));
+        } else {
+            self.push(Kind::Str, from, to, to + 1);
+        }
+        true
+    }
+
+    /// Elixir `~r/x/i`, `~s(text)`, `~w[a b]a`, `~S"""…"""`.
+    fn sigil(&mut self) -> bool {
+        let open = self.letters_from(self.i + 1);
+        if open == self.i + 1 || !matches!(self.at(open), b'/' | b'|' | b'"' | b'\'' | b'(' | b'[' | b'{' | b'<') {
+            return false;
+        }
+        let kind = if matches!(self.at(self.i + 1), b'r' | b'R') { Kind::Regex } else { Kind::Str };
+        let quotes = [self.at(open); 3];
+        if matches!(quotes[0], b'"' | b'\'') && self.b[open..self.end].starts_with(&quotes) {
+            let to = self.find(open + 3, &quotes).unwrap_or(self.end);
+            self.push(kind, open + 3, to, to + 3);
+            return true;
+        }
+        let Some((from, to)) = self.delimited(open) else { return false };
+        self.push(kind, from, to, self.letters_from(to + 1));
+        true
+    }
+
+    /// Perl `q{…}`, `qw(…)`, `m/…/`, `s/…/…/`. The word is `from..at`.
+    fn perl_quote(&mut self, from: usize, at: usize) -> bool {
+        let word = &self.b[from..at];
+        let kind = match word {
+            b"qr" | b"m" | b"s" => Kind::Regex,
+            b"q" | b"qq" | b"qw" | b"qx" | b"tr" | b"y" => Kind::Str,
+            _ => return false,
+        };
+        let two = matches!(word, b"s" | b"tr" | b"y");
+        // `$h{s}`, `->y(…)`, `sub m {`, `%q`
+        let last = self.out.last().map_or(&b""[..], |t| &self.b[t.start as usize..t.end as usize]);
+        if matches!(last, b"->" | b"sub" | b"&" | b"%" | b"@" | b"::") {
+            return false;
+        }
+        let mut open = at;
+        while self.at(open) == b' ' {
+            open += 1;
+        }
+        let mark = self.at(open);
+        let bracket = matches!(mark, b'(' | b'[' | b'{' | b'<');
+        let glued = open == at
+            && mark.is_ascii_punctuation()
+            && !matches!(mark, b',' | b';' | b')' | b'=' | b'}' | b']' | b'>' | b'-' | b'_' | b':');
+        if !bracket && !glued {
+            return false;
+        }
+        let Some((a, b)) = self.delimited(open) else { return false };
+        let mut second = None;
+        let mut next = b + 1;
+        if two {
+            let mut reopen = b;
+            if bracket {
+                reopen += 1;
+                while self.at(reopen).is_ascii_whitespace() {
+                    reopen += 1;
+                }
+            }
+            let Some((c, d)) = self.delimited(reopen) else { return false };
+            second = Some((c, d));
+            next = d + 1;
+        }
+        let next = self.letters_from(next);
+        self.push(kind, a, b, second.map_or(next, |s| s.0));
+        if let Some((c, d)) = second {
+            self.push(Kind::Str, c, d, next);
+        }
+        true
+    }
+
+    // ---- numbers, names, punctuation ----
+
+    fn number(&mut self, c: u8) -> bool {
+        let from = self.i;
+        let dot = c == b'.' && self.at(from + 1).is_ascii_digit() && !self.after_value();
+        if !c.is_ascii_digit() && !dot {
+            return false;
+        }
+        let radix = c == b'0' && matches!(self.at(from + 1), b'x' | b'X' | b'b' | b'B' | b'o' | b'O');
+        let mut i = from;
+        let mut seen_dot = false;
+        while i < self.end {
+            let c = self.b[i];
+            let next = self.at(i + 1);
+            let ok = match c {
+                b'.' => !seen_dot && !radix && next.is_ascii_digit() && !self.after_dot(from),
+                b'+' | b'-' => !radix && i > from && matches!(self.b[i - 1], b'e' | b'E') && next.is_ascii_digit(),
+                b'\'' => self.lang.has(CPP) && next.is_ascii_hexdigit(),
+                _ => c.is_ascii_alphanumeric() || c == b'_',
+            };
+            if !ok {
+                break;
+            }
+            seen_dot |= c == b'.';
+            i += 1;
+        }
+        self.push(Kind::Num, from, i, i);
+        true
+    }
+
+    /// `x.0` is a field, `(…).5` does not occur, `[.5]` is a number.
+    fn after_value(&self) -> bool {
+        self.i > 0 && (self.b[self.i - 1].is_ascii_alphanumeric() || matches!(self.b[self.i - 1], b')' | b']' | b'_'))
+    }
+
+    /// In `x.0.1` neither part is a decimal.
+    fn after_dot(&self, from: usize) -> bool {
+        from > 0 && self.b[from - 1] == b'.'
+    }
+
+    fn ident(&mut self, c: u8) -> bool {
+        let lang = self.lang;
+        let lisp = lang.has(LISP);
+        let starts = |c: u8| c.is_ascii_alphabetic() || c == b'_' || c == b'$' || c >= 0x80;
+        if !starts(c) && !(lisp && matches!(c, b'*' | b'+' | b'-' | b'<' | b'>' | b'!' | b'?' | b'=' | b'/')) {
+            return false;
+        }
+        let from = self.i;
+        let mut i = from + 1;
+        while i < self.end {
+            let c = self.b[i];
+            let ok = starts(c)
+                || c.is_ascii_digit()
+                || (lang.has(PRIMES) && c == b'\'')
+                || (lisp && matches!(c, b'*' | b'+' | b'-' | b'<' | b'>' | b'!' | b'?' | b'=' | b'/'));
+            if !ok {
+                break;
+            }
+            i += 1;
+        }
+        if lang.has(BANG) && matches!(self.at(i), b'?' | b'!') && self.at(i + 1) != b'=' {
+            i += 1;
+        }
+        if lang.has(PERL_QUOTES) && i - from <= 2 && self.perl_quote(from, i) {
+            return true;
+        }
+        if (self.at(i) == b'"' || self.at(i) == b'\'' || self.at(i) == b'#') && self.string_prefix(from, i) {
+            return true;
+        }
+        self.push(Kind::Ident, from, i, i);
+        true
+    }
+
+    /// `r"…"`, `b'…'`, `f"""…"""`, `R"x(…)x"`, `r#"…"#`: the letters belong to the string.
+    fn string_prefix(&mut self, from: usize, at: usize) -> bool {
+        let lang = self.lang;
+        let prefix = &self.b[from..at];
+        let quote = self.at(at);
+        if lang.has(RUST_RAW) && matches!(prefix, b"r" | b"br" | b"cr") {
+            let mut hashes = 0;
+            while self.at(at + hashes) == b'#' {
+                hashes += 1;
+            }
+            if self.at(at + hashes) != b'"' {
+                return false;
+            }
+            let mut close = vec![b'"'];
+            close.extend(std::iter::repeat_n(b'#', hashes));
+            let start = at + hashes + 1;
+            let to = self.find(start, &close).unwrap_or(self.end);
+            self.push(Kind::Str, start, to, to + close.len());
+            return true;
+        }
+        if quote == b'#' {
+            return false;
+        }
+        if lang.has(CPP) && quote == b'"' && matches!(prefix, b"R" | b"LR" | b"uR" | b"UR" | b"u8R") {
+            let start = at + 1;
+            // The delimiter between the quote and the bracket is at most 16 characters.
+            let Some(paren) = (start..self.end.min(start + 17)).find(|&p| self.b[p] == b'(') else { return false };
+            let mut close = vec![b')'];
+            close.extend_from_slice(&self.b[start..paren]);
+            close.push(b'"');
+            let to = self.find(paren + 1, &close).unwrap_or(self.end);
+            self.push(Kind::Str, paren + 1, to, to + close.len());
+            return true;
+        }
+        let known = prefix.len() <= 2
+            && match lang.name {
+                "Python" | "GDScript" => prefix.iter().all(|c| b"rRbBuUfFtT".contains(c)),
+                "Rust" => matches!(prefix, b"b" | b"c"),
+                "C" | "C++" | "Objective-C" => matches!(prefix, b"L" | b"u" | b"U" | b"u8"),
+                "Dart" | "D" | "Julia" => prefix == b"r",
+                "Scala" => matches!(prefix, b"s" | b"f"),
+                _ => false,
+            };
+        if !known || (quote == b'\'' && lang.single == Single::Nothing) {
+            return false;
+        }
+        // Continue as an ordinary string from the quote.
+        let statement = self.starts_statement();
+        self.i = at;
+        if statement && self.triple(quote) {
+            return true;
+        }
+        self.string(quote)
+    }
+
+    fn punct(&mut self, c: u8) {
+        match c {
+            b'(' | b'[' | b'{' => self.open += 1,
+            b')' | b']' | b'}' => self.open = self.open.saturating_sub(1),
+            _ => {}
+        }
+        let len = OPERATORS.iter().find(|op| self.rest().starts_with(op)).map_or(1, |op| op.len());
+        self.push(Kind::Punct, self.i, self.i + len, self.i + len);
+    }
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    let (&first, rest) = needle.split_first()?;
+    let mut from = 0;
+    while let Some(p) = haystack[from..].iter().position(|&c| c == first) {
+        let at = from + p;
+        if haystack[at + 1..].starts_with(rest) {
+            return Some(at);
+        }
+        from = at + 1;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lang::{LANGS, by_name};
+
+    fn all(lang: &str, src: &str) -> Vec<(Kind, String)> {
+        lex(src, by_name(lang).unwrap()).iter().map(|t| (t.kind, t.text(src).to_string())).collect()
+    }
+
+    fn only(lang: &str, src: &str, kind: Kind) -> Vec<String> {
+        all(lang, src).into_iter().filter(|t| t.0 == kind).map(|t| t.1).collect()
+    }
+
+    #[test]
+    fn c_basics() {
+        let src = "int x = 0x1F; // note\n/* block */ char c = '\\''; char *s = \"a\\\"b\";";
+        assert_eq!(only("C", src, Kind::Num), ["0x1F"]);
+        assert_eq!(only("C", src, Kind::Str), ["\\'", "a\\\"b"]);
+        assert_eq!(only("C", src, Kind::Comment), [" note", " block "]);
+        assert_eq!(only("C", src, Kind::Ident), ["int", "x", "char", "c", "char", "s"]);
+    }
+
+    #[test]
+    fn operators_are_read_whole() {
+        let src = "a >>= b === c && d->e ... f => g";
+        assert_eq!(only("JavaScript", src, Kind::Punct), [">>=", "===", "&&", "->", "...", "=>"]);
+    }
+
+    #[test]
+    fn numbers_stop_where_they_should() {
+        assert_eq!(only("Rust", "0..10 1.5e-3 1_000u32 x.0", Kind::Num), ["0", "10", "1.5e-3", "1_000u32", "0"]);
+        assert_eq!(only("Python", "1.real .5 3.", Kind::Num), ["1", ".5", "3"]);
+        assert_eq!(only("C++", "1'000'000 0xFF", Kind::Num), ["1'000'000", "0xFF"]);
+    }
+
+    #[test]
+    fn javascript_regex_is_not_division() {
+        let src = "a / b / c; x = /ab+c[/]\\/d/gi.test(y); return /x/;";
+        assert_eq!(only("JavaScript", src, Kind::Regex), ["ab+c[/]\\/d", "x"]);
+        assert!(only("JavaScript", "(a + b) / 2 / c", Kind::Regex).is_empty());
+        assert!(only("JavaScript", "x[0] / 2 / c", Kind::Regex).is_empty());
+        assert!(only("JavaScript", "<b>x</b> and <i>y</i>", Kind::Regex).is_empty());
+    }
+
+    #[test]
+    fn javascript_templates_keep_text_and_code() {
+        let src = "`a ${f(`b ${c}`)} d` + e";
+        assert_eq!(only("JavaScript", src, Kind::Str)[0], "a ${f(`b ${c}`)} d");
+        assert_eq!(only("JavaScript", src, Kind::Ident), ["f", "c", "e"]);
+    }
+
+    #[test]
+    fn rust_lifetimes_raw_strings_and_nested_comments() {
+        let src = "fn f<'a>(x: &'a str) { let c = 'a'; r#\"x\"y\"#; b\"z\"; /* a /* b */ c */ 'outer: loop {} }";
+        assert_eq!(only("Rust", src, Kind::Str), ["a", "x\"y", "z"]);
+        assert_eq!(only("Rust", src, Kind::Comment), [" a /* b */ c "]);
+        assert!(only("Rust", src, Kind::Ident).contains(&"loop".to_string()));
+    }
+
+    #[test]
+    fn python_strings_and_docstrings() {
+        let src = "def f(a):\n    \"\"\"Doc text.\n    More.\"\"\"\n    x = '''in\nline'''  # note\n    return rb'\\d' + f\"{a} b\"\n";
+        assert_eq!(only("Python", src, Kind::Comment), ["Doc text.\n    More.", " note"]);
+        assert_eq!(only("Python", src, Kind::Str), ["in\nline", "\\d", "{a} b"]);
+    }
+
+    #[test]
+    fn python_docstring_rule_does_not_eat_arguments() {
+        let src = "f(\n    \"\"\"not a doc\"\"\",\n    b)\nx = [\n  '''also not''',\n]\n";
+        assert_eq!(only("Python", src, Kind::Str), ["not a doc", "also not"]);
+    }
+
+    #[test]
+    fn cpp_raw_strings() {
+        assert_eq!(only("C++", "auto s = R\"x(a)\"b)x\"; int y;", Kind::Str), ["a)\"b"]);
+    }
+
+    #[test]
+    fn go_raw_strings_span_lines() {
+        assert_eq!(only("Go", "s := `a\n\"b\\` + x", Kind::Str), ["a\n\"b\\"]);
+    }
+
+    #[test]
+    fn csharp_verbatim_strings() {
+        assert_eq!(only("C#", "x = @\"c:\\dir\\\"; y = @\"a\"\"b\";", Kind::Str), ["c:\\dir\\", "a\"\"b"]);
+    }
+
+    #[test]
+    fn shell_hash_is_only_a_comment_after_space() {
+        let src = "echo ${#arr} $# x#y # real\n";
+        assert_eq!(only("Shell", src, Kind::Comment), [" real"]);
+    }
+
+    #[test]
+    fn heredocs_are_one_string() {
+        let src = "cat <<EOF\nline 'one\nEOF\necho done\n";
+        assert_eq!(only("Shell", src, Kind::Str), ["line 'one\n"]);
+        assert!(only("Shell", src, Kind::Ident).contains(&"done".to_string()));
+        let src = "x = <<~SQL\n  select 1\n  SQL\ny = 2\n";
+        assert_eq!(only("Ruby", src, Kind::Str), ["  select 1\n"]);
+        assert_eq!(only("Ruby", "a << b\nc << D\nputs 'z'", Kind::Str), ["z"]);
+    }
+
+    #[test]
+    fn lua_long_brackets() {
+        let src = "--[[ c\n ]] x = [[ s ]] --[==[ y ]] ]==] z -- tail";
+        assert_eq!(only("Lua", src, Kind::Comment), [" c\n ", " y ]] ", " tail"]);
+        assert_eq!(only("Lua", src, Kind::Str), [" s "]);
+        assert_eq!(only("Lua", "a[b[1]]", Kind::Num), ["1"]);
+    }
+
+    #[test]
+    fn ruby_strings_regex_and_block_comments() {
+        let src = "x = \"b#{c[\"k\"]}d\"\ny = s.split(/a\\/b/)\n=begin\nnote\n=end\nz = 4 / 2 / 1\n";
+        assert_eq!(only("Ruby", src, Kind::Str)[0], "b#{c[\"k\"]}d");
+        assert_eq!(only("Ruby", src, Kind::Regex), ["a\\/b"]);
+        assert_eq!(only("Ruby", src, Kind::Comment), ["\nnote\n"]);
+    }
+
+    #[test]
+    fn ruby_percent_literals() {
+        let src = r#"a = %r/(["'])x/i; b = %w(x (y) z); c = x % 2; d = %q{it's}; e = %(don't #{f("g")}); h = n%w; i = x %(1)"#;
+        assert_eq!(only("Ruby", src, Kind::Regex), ["([\"'])x"]);
+        assert_eq!(only("Ruby", src, Kind::Str), ["x (y) z", "it's", "don't #{f(\"g\")}"]);
+        assert_eq!(only("Ruby", src, Kind::Num), ["2", "1"]);
+    }
+
+    #[test]
+    fn elixir_sigils() {
+        let src = "a = ~r/don't/i; b = ~s(it's \"x\"); c = ~w[a b]a; d = ~~~1";
+        assert_eq!(only("Elixir", src, Kind::Regex), ["don't"]);
+        assert_eq!(only("Elixir", src, Kind::Str), ["it's \"x\"", "a b"]);
+    }
+
+    #[test]
+    fn perl_quote_operators() {
+        let src = "$x =~ s/'/\"/g; my @a = qw(a b); if ($y =~ m{^'(.*)$}x) { $h{s} = $h{y}{q}; } my %o = (q => 1); $z = q{it's}; tr/a-z/A-Z/; s{a'}{b}; $n = 4 / 2 / 1; split /,'/, $x;";
+        assert_eq!(only("Perl", src, Kind::Regex), ["'", "^'(.*)$", "a'", ",'"]);
+        assert_eq!(only("Perl", src, Kind::Str), ["\"", "a b", "it's", "a-z", "A-Z", "b"]);
+        assert_eq!(only("Perl", src, Kind::Num), ["1", "4", "2", "1"]);
+    }
+
+    #[test]
+    fn php_attributes_are_not_comments() {
+        let src = "<?php #[Attr] function f() {} # note\n";
+        assert_eq!(only("PHP", src, Kind::Comment), [" note"]);
+        assert!(only("PHP", src, Kind::Ident).contains(&"Attr".to_string()));
+    }
+
+    #[test]
+    fn haskell_primes_are_part_of_the_name() {
+        assert_eq!(only("Haskell", "foldl' 'a' x -- c", Kind::Ident), ["foldl'", "x"]);
+        assert_eq!(only("Haskell", "foldl' 'a' x -- c", Kind::Str), ["a"]);
+    }
+
+    #[test]
+    fn lisp_names_keep_their_dashes() {
+        let src = "(defun parse-link-label (x) 'quoted ; c\n \"s\")";
+        assert_eq!(only("Lisp", src, Kind::Ident), ["defun", "parse-link-label", "x", "quoted"]);
+        assert_eq!(only("Lisp", src, Kind::Comment), [" c"]);
+    }
+
+    #[test]
+    fn sql_doubles_its_quotes() {
+        assert_eq!(only("SQL", "select 'it''s' -- c", Kind::Str), ["it''s"]);
+    }
+
+    #[test]
+    fn swift_and_kotlin_interpolation_may_contain_quotes() {
+        assert_eq!(only("Swift", "let s = \"a \\(d[\"k\"]) b\"; x", Kind::Str)[0], "a \\(d[\"k\"]) b");
+        assert_eq!(only("Kotlin", "val s = \"a ${m[\"k\"]} b\"; x", Kind::Str)[0], "a ${m[\"k\"]} b");
+    }
+
+    #[test]
+    fn line_numbers_survive_multi_line_tokens() {
+        let src = "/* a\nb */ x\n`c\nd` y\n";
+        let toks = lex(src, by_name("JavaScript").unwrap());
+        let lines: Vec<(String, u32)> = toks.iter().map(|t| (t.text(src).to_string(), t.line)).collect();
+        assert_eq!(lines[0].1, 1);
+        assert_eq!(lines[1], ("x".into(), 2));
+        assert_eq!(lines[2].1, 3);
+        assert_eq!(lines[3], ("y".into(), 4));
+    }
+
+    #[test]
+    fn an_unterminated_string_stops_at_the_end_of_the_line() {
+        assert_eq!(only("C", "x = \"abc\ny = 1;", Kind::Ident), ["x", "y"]);
+    }
+
+    /// Every token must be in order, in bounds and on character boundaries.
+    fn check(lang: &crate::lang::Lang, src: &str) {
+        let toks = lex(src, lang);
+        for t in &toks {
+            assert!(t.start <= t.end && t.end as usize <= src.len(), "{} {t:?}", lang.name);
+            assert!(src.get(t.start as usize..t.end as usize).is_some(), "{} {t:?}", lang.name);
+        }
+        assert!(toks.windows(2).all(|w| w[0].line <= w[1].line), "{}", lang.name);
+    }
+
+    /// Input built to make a careless lexer slow or make it panic, each about `n` bytes.
+    fn hostile(n: usize) -> Vec<String> {
+        [
+            "(",
+            "\"",
+            "'",
+            "/*",
+            "`${",
+            "\"#{",
+            "\"\\(",
+            "r#",
+            "[=",
+            "[[",
+            "<<A\n",
+            "<<<A\n",
+            "\\",
+            "/",
+            "/a",
+            "=/",
+            "=/[",
+            "é\"ß'日`",
+            "0x",
+            "1e",
+            "{-",
+            "R\"(",
+            "R\"",
+            "@\"",
+            "\n",
+            "\0\u{1}\u{7f}",
+            "#{",
+            "\"${",
+            "`${}",
+            "\"\"\"",
+            "'''",
+            "a'",
+            "--[",
+            "=begin\n",
+            "%",
+            "\"a\\\n",
+            "<<~A ",
+            "(*",
+            "'\\",
+            " %(",
+            " %w{",
+            " q(",
+            " s/",
+            " s{a}",
+            "~r/",
+            "~s(",
+            "qw<",
+        ]
+        .iter()
+        .map(|p| format!("{}\"", p.repeat(n / p.len() + 1)))
+        .collect()
+    }
+
+    #[test]
+    fn hostile_input_is_handled_in_every_language() {
+        let cases = hostile(1_500);
+        for lang in LANGS {
+            for src in &cases {
+                check(lang, src);
+            }
+        }
+    }
+
+    fn assert_linear(langs: &[&str]) {
+        for src in hostile(200_000) {
+            for lang in langs {
+                let start = std::time::Instant::now();
+                lex(&src, by_name(lang).unwrap());
+                let ms = start.elapsed().as_millis();
+                // Linear work takes a few milliseconds here. Quadratic work takes seconds.
+                assert!(ms < 700, "{lang} took {ms} ms on {:?}", src.chars().take(8).collect::<String>());
+            }
+        }
+    }
+
+    #[test]
+    fn hostile_input_takes_linear_time_in_curly_languages() {
+        assert_linear(&["C++", "C#", "JavaScript", "PHP", "Swift"]);
+    }
+
+    #[test]
+    fn hostile_input_takes_linear_time_elsewhere() {
+        assert_linear(&["Ruby", "Elixir", "Perl", "Shell", "Lua", "Haskell"]);
+    }
+
+    #[test]
+    fn random_soup_never_breaks_the_invariants() {
+        let pieces = [
+            "\"", "'", "`", "/", "*", "/*", "*/", "//", "#", "--", "[[", "]]", "{-", "-}", "(*", "*)", "\\", "\n", " ", "${", "}", "{",
+            "(", ")", "r#\"", "\"#", "R\"x(", ")x\"", "@\"", "<<EOF\n", "\nEOF\n", "abc", "é", "0x1f", "1.", ".5", "=begin\n", "\n=end",
+            "\"\"\"", "'''", "$", "'a", "日本", "\u{0}", ";", "%", "::", "->",
+        ];
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as usize
+        };
+        for round in 0..400 {
+            let src: String = (0..60).map(|_| pieces[next() % pieces.len()]).collect();
+            check(&LANGS[round % LANGS.len()], &src);
+        }
+    }
+}

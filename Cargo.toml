@@ -1,0 +1,41 @@
+[package]
+name = "paternity"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A paternity test for code. Finds out whether a rewrite was derived from an original, even in another language."
+license = "Apache-2.0"
+keywords = ["plagiarism", "license", "provenance", "clean-room", "forensics"]
+categories = ["command-line-utilities", "development-tools"]
+readme = "README.md"
+exclude = ["bench/*", "web/*", "npm/*", ".github/*", "docs/img/*"]
+
+[lib]
+name = "paternity"
+path = "src/lib.rs"
+
+[[bin]]
+name = "paternity"
+path = "src/main.rs"
+
+# No dependencies, on purpose. This program reads untrusted code; every crate added
+# here is one more thing to trust.
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = true
+
+# The engine is all tight loops; tests over hostile input crawl without optimisation.
+[profile.dev]
+opt-level = 2

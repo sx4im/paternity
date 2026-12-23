@@ -1,0 +1,5 @@
+/target
+node_modules
+*.log
+/npm/paternity.wasm
+/web/paternity.wasm
