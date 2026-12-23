@@ -41,6 +41,7 @@ pub struct Counts {
 #[derive(Debug, Default)]
 pub struct Project {
     pub name: String,
+    pub commit: Option<String>,
     pub files: Vec<File>,
     pub counts: Counts,
     /// Names that the documentation, type declarations or public headers mention.
@@ -84,6 +85,32 @@ impl Project {
         });
         parts.sort_by_key(|p| p.0);
         parts.into_iter().for_each(|p| self.take(p.1));
+    }
+
+    /// Adds a part of a specification: everything in it is public.
+    pub fn add_spec(&mut self, path: &str, bytes: &[u8]) {
+        if bytes.iter().take(3000).any(|b| *b == 0) {
+            return;
+        }
+        let mut e = Examined::default();
+        let text = String::from_utf8_lossy(bytes);
+        let end = path.rsplit('.').next().unwrap_or("").to_lowercase();
+        let marked_up = matches!(end.as_str(), "html" | "htm" | "xhtml" | "xml" | "bs");
+        e.what = examine_docs(path, &if marked_up { without_tags(&text) } else { text.into_owned() }, &mut e.public_names);
+        self.take(e);
+    }
+
+    /// Counts a file that was not read, because [`wants`] said so.
+    pub fn skip(&mut self, path: &str, size: u64) {
+        let what = match roles::by_path(path) {
+            Role::Vendored => What::Vendored,
+            Role::Generated => What::Generated,
+            Role::Minified => What::Minified,
+            Role::Docs if size > MAX_FILE as u64 => What::TooLarge,
+            Role::Code | Role::Test if size > MAX_FILE as u64 && lang::detect(path, "").is_some() => What::TooLarge,
+            _ => What::Nothing,
+        };
+        self.take(Examined { what, ..Default::default() });
     }
 
     fn take(&mut self, e: Examined) {
@@ -139,6 +166,18 @@ impl Project {
         }
         found
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wanted {
+    Read,
+    Skip,
+}
+
+/// Whether a file has to be read at all.
+pub fn wants(path: &str, size: u64) -> Wanted {
+    let useful = matches!(roles::by_path(path), Role::Code | Role::Test | Role::Docs) || is_manifest(path);
+    if useful && size <= MAX_FILE as u64 { Wanted::Read } else { Wanted::Skip }
 }
 
 /// What one file adds to a project. Finding out needs nothing but the file.
@@ -216,6 +255,30 @@ fn examine_docs(path: &str, text: &str, public: &mut Vec<u64>) -> What {
         words.push_str(&word);
     }
     What::Docs { path: path.replace('\\', "/"), prose: text.chars().take(MAX_PROSE).collect(), words }
+}
+
+/// Text of a web page. A `<` that starts no tag stays.
+fn without_tags(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let tag = rest[1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/' || c == '!');
+        // Tags are short. This also keeps the search from running to the end again and again.
+        match rest.bytes().take(2000).position(|b| b == b'>') {
+            Some(end) if tag => {
+                out.push(' ');
+                rest = &rest[end + 1..];
+            }
+            _ => {
+                out.push('<');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn published(text: &str) -> HashSet<u64> {
@@ -352,5 +415,34 @@ mod tests {
         for (a, b) in one.files.iter().zip(&all.files) {
             assert_eq!((&a.path, &a.text, a.test, &a.reading.marks), (&b.path, &b.text, b.test, &b.reading.marks));
         }
+    }
+
+    #[test]
+    fn knows_which_files_to_read() {
+        for path in ["src/a.rs", "README.md", "LICENSE", "package.json", "tests/a.py", "bin/tool", "docs/x.rst"] {
+            assert_eq!(wants(path, 100), Wanted::Read, "{path}");
+        }
+        for path in ["logo.png", "a.wasm", "node_modules/x/index.js", "vendor/lib/a.c", "x.min.js"] {
+            assert_eq!(wants(path, 100), Wanted::Skip, "{path}");
+        }
+        assert_eq!(wants("src/table.c", MAX_FILE as u64 + 1), Wanted::Skip);
+        // The project counts what it does not read.
+        let mut p = project(&[]);
+        for (path, size) in [("a.png", 9), ("node_modules/a.js", 9), ("x.min.js", 9), ("src/big.c", MAX_FILE as u64 + 1)] {
+            p.skip(path, size);
+        }
+        assert_eq!((p.counts.vendored, p.counts.minified, p.counts.too_large, p.counts.code), (1, 1, 1, 0));
+    }
+
+    #[test]
+    fn a_specification_is_text_whatever_its_name() {
+        let mut p = Project::new("spec");
+        p.add_spec("rfc.html", b"<p>The <code>sealed_frame_header</code> must be<br>sent before any other frame.</p>");
+        p.add_spec("grammar.ebnf", b"rule = window_update_size ;");
+        p.add_spec("logo.png", b"\x89PNG\0\0\0");
+        assert_eq!(p.counts.docs, 2);
+        let has = |n: &str| p.public_names.contains(&marks::hash(Kind::Name, &words::canonical(n).unwrap()));
+        assert!(has("sealedFrameHeader") && has("window_update_size") && !has("code"));
+        assert!(p.public_words.contains("must be sent before any other frame"), "{}", p.public_words);
     }
 }

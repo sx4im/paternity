@@ -467,7 +467,8 @@ fn describe(p: &Party) -> String {
     let languages: Vec<&str> = p.languages.iter().take(3).map(|l| l.0).collect();
     let lines: usize = p.languages.iter().map(|l| l.1).sum();
     let languages = if languages.is_empty() { "no code found".to_string() } else { languages.join(", ") };
-    format!("{languages}, {} lines, {} functions", number(lines), number(p.functions))
+    let commit = p.commit.as_deref().map_or(String::new(), |c| format!(", commit {}", c.chars().take(7).collect::<String>()));
+    format!("{languages}, {} lines, {} functions{commit}", number(lines), number(p.functions))
 }
 
 /// `owner/repo:folder` without the owner.

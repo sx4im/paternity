@@ -22,6 +22,7 @@ const WIDTH: usize = 160;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Party {
     pub name: String,
+    pub commit: Option<String>,
     /// Languages of the compared code with their lines, largest first.
     pub languages: Vec<(&'static str, usize)>,
     pub counts: Counts,
@@ -274,6 +275,7 @@ fn party(p: &Project, c: &Comparison, side: usize) -> Party {
     languages.sort_by_key(|(name, n)| (std::cmp::Reverse(*n), *name));
     Party {
         name: clean(&p.name),
+        commit: p.commit.as_deref().map(clean),
         languages,
         counts: p.counts.clone(),
         functions,

@@ -169,8 +169,8 @@ fn sample(count: Count) -> usize {
     }
     let part = f64::from(count.shared) / f64::from(count.of);
     let shown = (part * bands as f64).round() as usize;
-    // More than one in a thousand is worth a band. Only a full match gets all of them.
-    let least = usize::from(part > 0.001);
+    // A trace gets a band too, but not one in a thousand. Only a full match gets all of them.
+    let least = usize::from(part >= 0.02);
     let most = if count.shared == count.of { bands } else { bands - 1 };
     shown.clamp(least.min(most), most)
 }
@@ -1018,8 +1018,9 @@ def flushTail(pendingBuffer, drainLimit):
         assert_eq!(count(|b| b.at[0].is_some()), BANDS);
         assert_eq!(count(|b| b.at[1].is_some()), BANDS);
         assert!(bands.windows(2).all(|w| w[0].hash < w[1].hash));
-        // A few shared ones among very many are still shown, and never as if everything were shared.
-        assert_eq!([1, 2, 500, 999, 1000].map(|k| sample(Count { shared: k, of: 1000 })), [0, 1, BANDS / 2, BANDS - 1, BANDS]);
+        // One band stands for a twelfth. Less than 2% is closer to nothing, and only everything looks like everything.
+        let shown = [1, 19, 20, 100, 130, 500, 999, 1000].map(|k| sample(Count { shared: k, of: 1000 }));
+        assert_eq!(shown, [0, 0, 1, 1, 2, BANDS / 2, BANDS - 1, BANDS]);
         assert_eq!([0, 1, 3].map(|k| sample(Count { shared: k, of: 3 })), [0, 1, 3]);
     }
 

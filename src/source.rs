@@ -1,0 +1,230 @@
+//! Where a project comes from: a folder, or a git repository on the web.
+
+use crate::excerpt::{clean, visible};
+
+/// A project on the command line. Only the program that reads it can tell whether a folder exists,
+/// so a text that could be both keeps both readings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    /// As typed.
+    pub text: String,
+    /// What to fetch if there is no such folder.
+    pub remote: Option<Remote>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Remote {
+    /// Always starts with `https://`, and holds no user name or password.
+    pub url: String,
+    /// Branch, tag or full commit hash.
+    pub reference: Option<String>,
+    /// Only this folder of the repository.
+    pub folder: Option<String>,
+    /// For the report, as in `owner/repo@v2:src`.
+    pub name: String,
+}
+
+impl Source {
+    pub fn parse(text: &str) -> Result<Source, String> {
+        if text.is_empty() {
+            return Err("A project is a folder, owner/repo on GitHub, or an https link to a git repository.".into());
+        }
+        if text.chars().any(|c| visible(c) != c) {
+            return Err(format!("There are control characters in {:?}.", clean(text)));
+        }
+        let remote = match text.split_once("://") {
+            Some(("https" | "http", rest)) => Some(link(rest)?),
+            Some(_) => return Err(format!("Only https links are fetched, not {text}. Clone it and give the folder instead.")),
+            None if is_path(text) => None,
+            None if HOSTS.iter().any(|h| text.starts_with(&format!("{h}/"))) => Some(link(text)?),
+            None => short(text)?,
+        };
+        Ok(Source { text: text.to_string(), remote })
+    }
+}
+
+const HOSTS: [&str; 5] = ["github.com", "www.github.com", "gitlab.com", "codeberg.org", "bitbucket.org"];
+
+/// Whether a text can only be a path.
+fn is_path(text: &str) -> bool {
+    let drive = text.as_bytes().get(1) == Some(&b':') && text.as_bytes()[0].is_ascii_alphabetic() && !text.contains('/');
+    text.starts_with(['.', '/', '~', '-']) || text.contains('\\') || drive
+}
+
+/// `owner/repo`, `owner/repo@ref`, `owner/repo:folder` or `owner/repo@ref:folder`.
+fn short(text: &str) -> Result<Option<Remote>, String> {
+    let (repo, reference, folder) = suffix(text);
+    let Some((owner, name)) = repo.split_once('/') else {
+        // `git@host:path` and `helper::address` mean something to git, and nothing good here.
+        if text.contains("::") || (reference.is_some() && folder.is_some()) {
+            return Err(format!("Only https links are fetched, not {text}. Clone it and give the folder instead."));
+        }
+        return Ok(None);
+    };
+    if name.contains('/') || !segment(owner) || !segment(name) {
+        return Ok(None);
+    }
+    remote(format!("https://github.com/{repo}"), repo, reference, folder).map(Some)
+}
+
+/// Splits off `@ref` and `:folder`.
+fn suffix(text: &str) -> (&str, Option<&str>, Option<&str>) {
+    let end = text.find(['@', ':']).unwrap_or(text.len());
+    let (repo, rest) = text.split_at(end);
+    let (reference, folder) = match rest.split_once(':') {
+        Some((before, folder)) => (before, Some(folder)),
+        None => (rest, None),
+    };
+    (repo, reference.strip_prefix('@'), folder)
+}
+
+/// A link without its scheme.
+fn link(text: &str) -> Result<Remote, String> {
+    let text = text.split(['?', '#']).next().unwrap_or("");
+    let (host, path) = text.split_once('/').unwrap_or((text, ""));
+    if host.contains('@') {
+        return Err("Links with a user name or a password in them are not accepted. Clone it and give the folder instead.".into());
+    }
+    let (domain, port) = host.split_once(':').unwrap_or((host, "443"));
+    if !segment(domain) || port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("{host:?} is not the name of a server."));
+    }
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    let (path, reference, folder) = suffix(path);
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    if let Some(odd) = parts.iter().find(|p| !segment(p) && **p != "-") {
+        return Err(format!("{odd:?} can't be a part of a link to a repository."));
+    }
+    // How many parts name the repository, and what follows it.
+    let forge = HOSTS.contains(&host) && host != "gitlab.com";
+    let length = if forge { 2 } else { parts.iter().position(|p| *p == "-").unwrap_or(parts.len()) };
+    if parts.len() < length.max(1) || (HOSTS.contains(&host) && length < 2) {
+        return Err(format!("https://{host}/{path} is not a link to a repository."));
+    }
+    let repo = parts[..length].join("/");
+    let rest = match &parts[length..] {
+        ["-", rest @ ..] => rest,
+        rest => rest,
+    };
+    let (branch, inside) = match rest {
+        ["tree" | "blob", branch, inside @ ..] => (Some(*branch), inside),
+        ["src", "branch" | "tag" | "commit", branch, inside @ ..] => (Some(*branch), inside),
+        ["src", branch, inside @ ..] if host == "bitbucket.org" => (Some(*branch), inside),
+        _ => (None, &[][..]),
+    };
+    let inside = inside.join("/");
+    let folder = folder.or(Some(inside.as_str()).filter(|f| !f.is_empty()));
+    remote(format!("https://{host}/{repo}"), &repo, reference.or(branch), folder)
+}
+
+fn remote(url: String, repo: &str, reference: Option<&str>, folder: Option<&str>) -> Result<Remote, String> {
+    let mut name = repo.strip_suffix(".git").unwrap_or(repo).to_string();
+    if let Some(r) = reference {
+        if !is_reference(r) {
+            return Err(format!("{r:?} can't be a branch, a tag or a commit."));
+        }
+        name = format!("{name}@{r}");
+    }
+    let folder = folder.map(|f| f.trim_end_matches('/'));
+    if let Some(f) = folder {
+        if f.is_empty() || f.split('/').any(|p| matches!(p, "" | "." | "..")) {
+            return Err(format!("{f:?} is not a folder inside the repository."));
+        }
+        name = format!("{name}:{f}");
+    }
+    Ok(Remote { url, reference: reference.map(String::from), folder: folder.map(String::from), name })
+}
+
+/// Part of a link. It can't be mistaken for an option or lead out of a folder.
+fn segment(text: &str) -> bool {
+    let fine = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'~' | b'+');
+    !text.is_empty() && !text.starts_with('-') && !matches!(text, "." | "..") && text.bytes().all(fine)
+}
+
+/// What git accepts as the name of a branch or tag, and a little less.
+fn is_reference(text: &str) -> bool {
+    let fine = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/' | b'+' | b'@');
+    text.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && text.bytes().all(fine)
+        && !["..", "//", "@{", "/."].iter().any(|s| text.contains(s))
+        && !text.ends_with(['/', '.'])
+        && text.len() <= 250
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn remote(text: &str) -> (String, String, String, String) {
+        let r = Source::parse(text).unwrap().remote.unwrap_or_else(|| panic!("{text} is not a repository"));
+        (r.url, r.reference.unwrap_or_default(), r.folder.unwrap_or_default(), r.name)
+    }
+
+    fn parts(url: &str, reference: &str, folder: &str, name: &str) -> (String, String, String, String) {
+        (url.into(), reference.into(), folder.into(), name.into())
+    }
+
+    #[test]
+    fn short_names_are_on_github() {
+        let earcut = "https://github.com/mapbox/earcut.hpp";
+        assert_eq!(remote("mapbox/earcut.hpp"), parts(earcut, "", "", "mapbox/earcut.hpp"));
+        assert_eq!(remote("mapbox/earcut.hpp@v3.0"), parts(earcut, "v3.0", "", "mapbox/earcut.hpp@v3.0"));
+        assert_eq!(remote("mapbox/earcut.hpp:include/x"), parts(earcut, "", "include/x", "mapbox/earcut.hpp:include/x"));
+        assert_eq!(remote("a/b@feature/x:src/"), parts("https://github.com/a/b", "feature/x", "src", "a/b@feature/x:src"));
+    }
+
+    #[test]
+    fn links_can_be_pasted() {
+        assert_eq!(remote("https://github.com/a/b"), parts("https://github.com/a/b", "", "", "a/b"));
+        assert_eq!(remote("https://github.com/a/b.git"), parts("https://github.com/a/b.git", "", "", "a/b"));
+        assert_eq!(remote("github.com/a/b/"), parts("https://github.com/a/b", "", "", "a/b"));
+        assert_eq!(remote("https://github.com/a/b/tree/v2/src/core"), parts("https://github.com/a/b", "v2", "src/core", "a/b@v2:src/core"));
+        assert_eq!(remote("https://github.com/a/b?tab=readme#top"), parts("https://github.com/a/b", "", "", "a/b"));
+        assert_eq!(remote("https://github.com/a/b/issues/3"), parts("https://github.com/a/b", "", "", "a/b"));
+        assert_eq!(
+            remote("https://gitlab.com/g/sub/p/-/tree/main/lib"),
+            parts("https://gitlab.com/g/sub/p", "main", "lib", "g/sub/p@main:lib")
+        );
+        assert_eq!(remote("https://codeberg.org/a/b.git@v1"), parts("https://codeberg.org/a/b.git", "v1", "", "a/b@v1"));
+        assert_eq!(remote("http://github.com/a/b").0, "https://github.com/a/b");
+    }
+
+    #[test]
+    fn paths_are_paths() {
+        for text in [".", "..", "./a/b", "../x", "/srv/code", "~/x", "folder", "a/b/c", "C:\\code\\x", "a\\b", "--odd-folder", "spec.txt"] {
+            let s = Source::parse(text).unwrap();
+            assert_eq!((s.text.as_str(), s.remote), (text, None));
+        }
+    }
+
+    #[test]
+    fn refuses_what_could_do_harm() {
+        for text in [
+            "",
+            "ssh://host/x",
+            "git@github.com:a/b",
+            "file:///etc",
+            "ext::sh -c whoami",
+            "ftp://x/y",
+            "https://",
+            "https://github.com",
+            "https://github.com/a",
+            "https://user:secret@github.com/a/b",
+            "a/b@--upload-pack=x",
+            "a/b@-x",
+            "a/b@x..y",
+            "a/b@+x:y",
+            "a/b@x y",
+            "a/b@",
+            "a/b:../../etc",
+            "a/b:/etc",
+            "https://ex\u{1b}ample.com/a/b",
+            "https://github.com/a/b\nc",
+            "https://-oProxyCommand=x/a/b",
+        ] {
+            let error = Source::parse(text).expect_err(text);
+            assert!(!error.is_empty() && !error.contains('\u{1b}'), "{text:?}: {error}");
+            assert!(!error.contains("secret"), "{error}");
+        }
+    }
+}
