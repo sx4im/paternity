@@ -5,7 +5,7 @@ use crate::compare::Locus;
 
 /// For each kind of evidence, the beta distribution of the shared part in ports and in independent projects.
 pub const LOCI: [(Locus, [f64; 2], [f64; 2]); 7] = [
-    (Locus::Names, [1.7974, 1.5596], [1.0543, 43.6422]),
+    (Locus::Names, [1.7974, 1.5597], [1.0543, 43.6422]),
     (Locus::Functions, [1.3475, 1.1539], [0.4975, 28.0149]),
     (Locus::Messages, [0.6700, 1.2293], [0.4552, 39.5294]),
     (Locus::Comments, [0.9109, 1.1543], [4.3513, 5110.2952]),
@@ -37,12 +37,12 @@ pub const OTHERS: [u8; 103] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
 /// Some results of the script, to check the Rust version with.
 #[cfg(test)]
 pub const CHECKS: [(Locus, u32, u32, f64); 49] = [
-    (Locus::Names, 0, 1, -0.27319),
-    (Locus::Names, 1, 1, 1.16530),
-    (Locus::Names, 3, 17, 0.42009),
+    (Locus::Names, 0, 1, -0.27318),
+    (Locus::Names, 1, 1, 1.16529),
+    (Locus::Names, 3, 17, 0.42012),
     (Locus::Names, 0, 90, -0.98538),
-    (Locus::Names, 60, 150, 1.74613),
-    (Locus::Names, 700, 2100, 1.71001),
+    (Locus::Names, 60, 150, 1.74615),
+    (Locus::Names, 700, 2100, 1.71003),
     (Locus::Names, 5, 4000, -0.99074),
     (Locus::Functions, 0, 1, -0.27782),
     (Locus::Functions, 1, 1, 1.25443),

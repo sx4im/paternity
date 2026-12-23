@@ -423,10 +423,13 @@ fn settle_libraries<'a>(a: &mut Side<'a>, b: &mut Side<'a>, joined: &[(usize, us
         }
     }
     called.retain(|_, n| *n >= CALLS);
+    // A few helpers may have names like these. Whoever defines more of them is the library.
     for side in [&*a, &*b] {
+        let mut defined: HashMap<String, u32> = HashMap::new();
         for i in (0..side.markers.len()).filter(|i| side.markers[*i].kind == Kind::Title) {
-            word(side.text(i)).into_iter().for_each(|w| _ = called.remove(&w));
+            word(side.text(i)).into_iter().for_each(|w| *defined.entry(w).or_default() += 1);
         }
+        called.retain(|w, n| defined.get(w).is_none_or(|d| d * 2 < *n));
     }
     if called.is_empty() {
         return;
@@ -1039,8 +1042,11 @@ def flushTail(pendingBuffer, drainLimit):
         assert_eq!(shared(&a, &c, Kind::Name, None), ["vexled_ledger"]);
         assert_eq!(shared(&a, &c, Kind::Name, Some(Reason::Library)).len(), 6);
 
-        // Whoever defines names like these is the library.
-        let own = project("a", &[("view.c", &format!("int vexl_drain(int w) {{ {calls} {uses} return 0; }}"))]);
+        // One helper with such a name changes nothing. Whoever defines more is the library.
+        let helper = project("a", &[("view.c", &format!("int vexl_drain(int w) {{ {calls} {uses} return 0; }}"))]);
+        assert_eq!(shared(&helper, &run(&helper, &b), Kind::Name, None), ["vexled_ledger"]);
+        let own = format!("int vexl_drain(int w) {{ {calls} {uses} return 0; }}\nint vexl_refill(int w) {{ return w; }}\n");
+        let own = project("a", &[("view.c", &own)]);
         assert!(shared(&own, &run(&own, &b), Kind::Name, None).contains(&"VEXL_KEY_ESCAPE"));
         // Two calls are a coincidence.
         let two = "vexlInitCanvas(w); vexlSwapSurfaces(w);";
