@@ -9,6 +9,7 @@ pub mod excerpt;
 pub mod json;
 pub mod lang;
 pub mod lex;
+pub mod markdown;
 pub mod marks;
 pub mod number;
 pub mod origin;

@@ -5,6 +5,7 @@ use crate::args::{self, Command, Format, Request};
 use crate::compare::{Rules, Sample, compare};
 use crate::excerpt::clean;
 use crate::json;
+use crate::markdown;
 use crate::project::{MAX_FILE, Project, Wanted, wants};
 use crate::rarity::Table;
 use crate::report::Report;
@@ -104,7 +105,8 @@ fn render(report: &Report, format: Format, style: Style) -> String {
     match format {
         Format::Text => term::render(report, style),
         Format::Json => json::render(report),
-        Format::Markdown | Format::Html | Format::Svg => String::new(),
+        Format::Markdown => markdown::render(report),
+        Format::Html | Format::Svg => String::new(),
     }
 }
 
