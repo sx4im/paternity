@@ -6,6 +6,7 @@ use crate::compare::{Rules, Sample, compare};
 use crate::excerpt::clean;
 use crate::html;
 use crate::json;
+use crate::lineup::{Candidate, Lineup, Seen};
 use crate::markdown;
 use crate::picture;
 use crate::project::{MAX_FILE, Project, Wanted, wants};
@@ -70,7 +71,7 @@ fn act(request: &Request, terminal: Terminal, host: &mut dyn Host, o: &mut Outco
         Command::Help => o.out = args::HELP.to_string(),
         Command::Version => o.out = format!("paternity {}\n", env!("CARGO_PKG_VERSION")),
         Command::Compare { original, rewrite } => compare_two(request, [original, rewrite], terminal, host, o)?,
-        Command::Who { .. } => return Err("Not here yet.".into()),
+        Command::Who { rewrite, candidates } => line_up(request, rewrite, candidates, terminal, host, o)?,
     }
     Ok(())
 }
@@ -94,6 +95,48 @@ fn compare_two(request: &Request, sources: [&Source; 2], terminal: Terminal, hos
     }
     let related = |least: u8| report.score.verdict != Verdict::TooSmall && report.score.value >= least;
     if request.fail_at.is_some_and(|least| related(least) || report.score.verdict == Verdict::Partial) {
+        o.code = 1;
+    }
+    Ok(())
+}
+
+fn line_up(
+    request: &Request,
+    rewrite: &Source,
+    candidates: &[Source],
+    terminal: Terminal,
+    host: &mut dyn Host,
+    o: &mut Outcome,
+) -> Result<(), String> {
+    let mut formats = request.files.iter().map(|f| f.0).chain([request.print]);
+    if formats.any(|f| matches!(f, Format::Html | Format::Svg)) {
+        return Err("`paternity who` writes text, Markdown and JSON. For a page or a picture, compare two projects.".into());
+    }
+    let table = table()?;
+    let rewrite = load(host, rewrite)?;
+    let controls = request.controls.iter().map(|s| load(host, s)).collect::<Result<Vec<_>, _>>()?;
+    let specs = request.specs.iter().map(|s| load_spec(host, s)).collect::<Result<Vec<_>, _>>()?;
+    let rules = Rules { controls: &controls, specs: &specs };
+    let sample = Sample::new(&rewrite, &table);
+    let mut seen = Vec::new();
+    for source in candidates {
+        let original = load(host, source)?;
+        let comparison = compare(&Sample::new(&original, &table), &sample, &rules);
+        seen.push(Seen::new(&Report::new(&original, &rewrite, &comparison, table.families()), &comparison, &original));
+    }
+    let lineup = Lineup::new(rewrite.name.clone(), rewrite.commit.clone(), seen);
+    let render = |format: Format, width: usize| match format {
+        Format::Json => lineup.json(),
+        Format::Markdown => lineup.markdown(),
+        _ => lineup.text(width),
+    };
+    o.out = render(request.print, request.width.unwrap_or(terminal.width));
+    for (format, file) in &request.files {
+        host.write(file, render(*format, 100).as_bytes())?;
+        o.err.push_str(&format!("Wrote {}\n", clean(file)));
+    }
+    let related = |c: &Candidate, least: u8| c.verdict == Verdict::Partial || (c.verdict != Verdict::TooSmall && c.score >= least);
+    if request.fail_at.is_some_and(|least| lineup.candidates.iter().any(|c| related(c, least))) {
         o.code = 1;
     }
     Ok(())
@@ -281,5 +324,26 @@ mod tests {
     fn help_and_version_go_to_the_standard_output() {
         assert_eq!(go("--help").0.out, crate::args::HELP);
         assert_eq!(go("--version").0.out, format!("paternity {}\n", env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn who_ranks_the_candidates() {
+        let (o, _) = go("who new other old --json");
+        assert_eq!(o.code, 0, "{}", o.err);
+        let place = |name: &str| o.out.find(&format!("\"name\": \"{name}\"")).unwrap();
+        assert!(place("old") < place("other"), "{}", o.out);
+        assert!(o.out.contains("old matches, and none of the others does."), "{}", o.out);
+        let (o, host) = go("who new other old -o who.md --fail-at 80");
+        assert_eq!(o.code, 1);
+        assert!(o.out.contains("Paternity test: where does new come from?"), "{}", o.out);
+        assert!(host.written["who.md"].contains("| `old` | 99 |"), "{}", host.written["who.md"]);
+        assert_eq!(go("who new other --fail-at 80").0.code, 0);
+    }
+
+    #[test]
+    fn who_has_no_page_or_picture() {
+        let (o, host) = go("who new old -o who.html");
+        assert_eq!((o.code, host.written.len(), host.reads.len()), (2, 0, 0));
+        assert!(o.err.contains("compare two projects"));
     }
 }

@@ -24,7 +24,7 @@ pub fn render(r: &Report, style: Style) -> String {
     p.files(r);
     p.sayings(r);
     p.defence(r);
-    p.line(&[("  This measures similarity. It can't tell who read what, and it isn't legal advice.", DIM)]);
+    p.line(&[("  ", PLAIN), (crate::DISCLAIMER, DIM)]);
     p.out
 }
 
@@ -70,19 +70,9 @@ impl Page {
 
     /// Text that runs over several lines if it has to.
     fn paragraph(&mut self, indent: usize, text: &str, paint: &str) {
-        let width = self.style.width - indent;
-        let mut line = String::new();
-        for word in text.split(' ') {
-            if !line.is_empty() && columns(&line) + 1 + columns(word) > width {
-                self.line(&[(&" ".repeat(indent), PLAIN), (&line, paint)]);
-                line.clear();
-            }
-            if !line.is_empty() {
-                line.push(' ');
-            }
-            line.push_str(word);
+        for line in wrap(text, self.style.width - indent) {
+            self.line(&[(&" ".repeat(indent), PLAIN), (&line, paint)]);
         }
-        self.line(&[(&" ".repeat(indent), PLAIN), (&line, paint)]);
     }
 
     fn parties(&mut self, r: &Report) {
@@ -550,6 +540,21 @@ fn wide(c: char) -> usize {
     }
 }
 
+/// Breaks a text into lines at its spaces.
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split(' ') {
+        let line = lines.last_mut().unwrap();
+        if !line.is_empty() && columns(line) + 1 + columns(word) > width {
+            lines.push(word.to_string());
+        } else {
+            line.push_str(if line.is_empty() { "" } else { " " });
+            line.push_str(word);
+        }
+    }
+    lines
+}
+
 /// Cuts a text to a number of columns.
 pub fn fit(text: &str, width: usize) -> String {
     if columns(text) <= width {
@@ -570,7 +575,7 @@ pub fn fit(text: &str, width: usize) -> String {
     out
 }
 
-fn pad(text: &str, width: usize) -> String {
+pub fn pad(text: &str, width: usize) -> String {
     let missing = width.saturating_sub(columns(text));
     format!("{text}{}", " ".repeat(missing))
 }

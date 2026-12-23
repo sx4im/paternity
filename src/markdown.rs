@@ -21,7 +21,7 @@ pub fn render(r: &Report) -> String {
     }
     line(&format!("\n{}\n", r.headline()));
     if r.score.verdict == Verdict::TooSmall {
-        line(NOTE);
+        line(&format!("<sub>{}</sub>", crate::DISCLAIMER));
         return out;
     }
 
@@ -108,13 +108,12 @@ pub fn render(r: &Report) -> String {
         line(&format!("- {} shared but not counted, because {}{examples}", number(a.count), a.reason.label()));
     }
     line("");
-    line(NOTE);
+    line(&format!("<sub>{}</sub>", crate::DISCLAIMER));
     out
 }
 
 /// Rows shown of each table.
 const ROWS: usize = 20;
-const NOTE: &str = "<sub>This measures similarity. It can't tell who read what, and it isn't legal advice.</sub>";
 
 fn describe(p: &Party) -> String {
     let languages: Vec<&str> = p.languages.iter().take(3).map(|l| l.0).collect();
@@ -124,7 +123,7 @@ fn describe(p: &Party) -> String {
 }
 
 /// A code span that shows a text exactly, also in a table.
-fn code(text: &str) -> String {
+pub fn code(text: &str) -> String {
     let text = text.replace(['\n', '\r'], " ").replace('|', "\\|");
     if text.trim().is_empty() {
         return String::new();
@@ -136,9 +135,32 @@ fn code(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::report::tests::example;
+
+    /// A text without its code spans.
+    pub fn without_code(text: &str) -> String {
+        let mut bare = String::new();
+        let mut rest = text;
+        while let Some(at) = rest.find('`') {
+            bare.push_str(&rest[..at]);
+            let fence: String = rest[at..].chars().take_while(|c| *c == '`').collect();
+            let inside = &rest[at + fence.len()..];
+            let mut end = 0;
+            loop {
+                let next = inside[end..].find(&fence).expect("an open code span") + end;
+                let run = inside[next..].chars().take_while(|c| *c == '`').count();
+                if run == fence.len() {
+                    rest = &inside[next + run..];
+                    break;
+                }
+                end = next + run;
+            }
+        }
+        bare.push_str(rest);
+        bare
+    }
 
     #[test]
     fn code_spans_hold_anything() {
@@ -189,24 +211,7 @@ mod tests {
         r.defence.aside[0].examples = vec![evil.into()];
         let text = render(&r);
         // Without the code spans nothing of it is left.
-        let mut bare = String::new();
-        let mut rest = text.as_str();
-        while let Some(at) = rest.find('`') {
-            bare.push_str(&rest[..at]);
-            let fence: String = rest[at..].chars().take_while(|c| *c == '`').collect();
-            let inside = &rest[at + fence.len()..];
-            let mut end = 0;
-            loop {
-                let next = inside[end..].find(&fence).expect("an open code span") + end;
-                let run = inside[next..].chars().take_while(|c| *c == '`').count();
-                if run == fence.len() {
-                    rest = &inside[next + run..];
-                    break;
-                }
-                end = next + run;
-            }
-        }
-        bare.push_str(rest);
+        let bare = without_code(&text);
         for bad in ["@torvalds", "<img", "javascript", "#12"] {
             assert!(!bare.contains(bad), "{bad} in\n{bare}");
         }

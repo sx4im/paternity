@@ -2,6 +2,8 @@
 //!
 //! The engine does no I/O. Callers hand it the bytes of two projects and get a report back.
 
+/// Ends every report.
+pub const DISCLAIMER: &str = "This measures similarity. It can't tell who read what, and it isn't legal advice.";
 /// Stands at the start of every report, so that a report is recognised.
 pub const MADE_WITH: &str = concat!("Made with paternity ", env!("CARGO_PKG_VERSION"));
 
@@ -13,6 +15,7 @@ pub mod html;
 pub mod json;
 pub mod lang;
 pub mod lex;
+pub mod lineup;
 pub mod markdown;
 pub mod marks;
 pub mod number;
