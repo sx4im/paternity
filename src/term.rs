@@ -1,0 +1,655 @@
+//! The report as text for a terminal.
+
+use crate::calibration::{OTHERS, PORTS};
+use crate::compare::{Locus, Reason};
+use crate::report::{Exhibit, Item, Party, Report, Topic};
+use crate::score::Verdict;
+use std::fmt::Write;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Style {
+    pub color: bool,
+    pub width: usize,
+    /// Show more items of each exhibit.
+    pub full: bool,
+}
+
+pub fn render(r: &Report, style: Style) -> String {
+    let mut p = Page { out: String::new(), style: Style { width: style.width.clamp(60, 160), ..style } };
+    p.parties(r);
+    p.gel(r);
+    p.verdict(r);
+    p.evidence(r);
+    p.exhibits(r);
+    p.files(r);
+    p.sayings(r);
+    p.defence(r);
+    p.line(&[("  This measures similarity. It can't tell who read what, and it isn't legal advice.", DIM)]);
+    p.out
+}
+
+const PLAIN: &str = "";
+const BOLD: &str = "\u{1b}[1m";
+const DIM: &str = "\u{1b}[2m";
+/// What both projects have.
+const SHARED: &str = "\u{1b}[1;94m";
+
+struct Page {
+    out: String,
+    style: Style,
+}
+
+impl Page {
+    /// Writes a line made of pieces, cut to the width and without spaces at the end.
+    fn line(&mut self, pieces: &[(&str, &str)]) {
+        let total: usize = pieces.iter().map(|p| p.0.trim_end().len()).sum();
+        let mut room = self.style.width;
+        let last = pieces.iter().rposition(|p| !p.0.trim_end().is_empty());
+        for (i, (text, paint)) in pieces.iter().enumerate().take(last.map_or(0, |l| l + 1)) {
+            let text = if Some(i) == last { text.trim_end() } else { text };
+            let text = fit(text, room);
+            room -= columns(&text);
+            if self.style.color && !paint.is_empty() && !text.trim().is_empty() {
+                let _ = write!(self.out, "{paint}{text}\u{1b}[0m");
+            } else {
+                self.out.push_str(&text);
+            }
+        }
+        debug_assert!(total == 0 || last.is_some());
+        self.out.push('\n');
+    }
+
+    fn gap(&mut self) {
+        self.out.push('\n');
+    }
+
+    fn title(&mut self, text: &str) {
+        self.gap();
+        self.line(&[("  ", PLAIN), (text, BOLD)]);
+    }
+
+    /// Text that runs over several lines if it has to.
+    fn paragraph(&mut self, indent: usize, text: &str, paint: &str) {
+        let width = self.style.width - indent;
+        let mut line = String::new();
+        for word in text.split(' ') {
+            if !line.is_empty() && columns(&line) + 1 + columns(word) > width {
+                self.line(&[(&" ".repeat(indent), PLAIN), (&line, paint)]);
+                line.clear();
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        self.line(&[(&" ".repeat(indent), PLAIN), (&line, paint)]);
+    }
+
+    fn parties(&mut self, r: &Report) {
+        self.gap();
+        self.line(&[("  Paternity test", BOLD)]);
+        self.gap();
+        let name = r.parties.iter().map(|p| columns(&p.name)).max().unwrap_or(0).min(36);
+        for p in &r.parties {
+            self.line(&[("  ", PLAIN), (&pad(&p.name, name + 3), BOLD), (&describe(p), DIM)]);
+        }
+    }
+
+    /// One lane for each project, one column for each marker.
+    fn gel(&mut self, r: &Report) {
+        let names = [0, 1].map(|n| short_name(&r.parties[n].name));
+        let left = names.iter().map(|n| columns(n)).max().unwrap_or(0).min(16) + 4;
+        // Up to three bands for each of the twelve that are drawn: shared, and one for each side.
+        let lanes: Vec<_> = r.bands.iter().map(|(locus, bands)| (*locus, fold(bands.iter().map(|b| b.own).collect(), CELLS))).collect();
+        if lanes.iter().all(|l| l.1.is_empty()) {
+            return;
+        }
+        let wide = self.style.width >= left + lanes.len() * (CELLS + 2);
+        let step = if wide { CELLS + 2 } else { (self.style.width - left) / lanes.len() };
+        self.gap();
+        let mut head = " ".repeat(left);
+        for (locus, _) in &lanes {
+            let label = if *locus == Locus::Functions { "Functions" } else { locus.label().trim_start_matches("Rare ") };
+            head.push_str(&pad(&fit(&capital(label), step - 1), step));
+        }
+        self.line(&[(&head, DIM)]);
+        for n in [0, 1] {
+            let name = format!("  {}", pad(&fit(&names[n], left - 4), left - 2));
+            let mut pieces: Vec<(String, &str)> = vec![(name, PLAIN)];
+            for (_, bands) in &lanes {
+                for own in bands.iter().take(step - 1) {
+                    pieces.push(match (own[n], own[1 - n]) {
+                        (true, true) => ("┃".into(), SHARED),
+                        (true, false) => ("│".into(), DIM),
+                        _ => (" ".into(), PLAIN),
+                    });
+                }
+                pieces.push((" ".repeat(step.saturating_sub(bands.len().min(step - 1))), PLAIN));
+            }
+            let pieces: Vec<(&str, &str)> = pieces.iter().map(|(t, p)| (t.as_str(), *p)).collect();
+            self.line(&pieces);
+        }
+        self.line(&[(&" ".repeat(left), PLAIN), ("┃", SHARED), (" both have it   │ only this one", DIM)]);
+    }
+
+    fn verdict(&mut self, r: &Report) {
+        self.gap();
+        let title = r.score.verdict.title();
+        if r.score.verdict == Verdict::TooSmall {
+            self.line(&[("  ", PLAIN), (title, BOLD)]);
+        } else {
+            self.line(&[("  ", PLAIN), (title, BOLD), (&format!("   score {} of 99", r.score.value), PLAIN)]);
+        }
+        self.paragraph(2, &r.headline(), PLAIN);
+        if r.score.verdict == Verdict::TooSmall {
+            return;
+        }
+        self.scale(r);
+        let [a, b] = &r.parties;
+        if r.matches.len() > 1 {
+            let part = |x: f32| if x > 0.0 && x < 0.01 { "less than 1%".to_string() } else { format!("{:.0}%", x * 100.0) };
+            let text = format!(
+                "{} functions have a twin. They hold {} of the code of {} and {} of {}.",
+                number(r.matches.len()),
+                part(a.in_twins),
+                short_name(&a.name),
+                part(b.in_twins),
+                short_name(&b.name)
+            );
+            self.gap();
+            self.paragraph(2, &text, PLAIN);
+        }
+    }
+
+    /// Where the score stands among the projects it was calibrated on.
+    fn scale(&mut self, r: &Report) {
+        let width = (self.style.width - 4).min(80);
+        let at = |score: u8| (usize::from(score.clamp(1, 99)) - 1) * (width - 1) / 98;
+        let ports: Vec<u8> = PORTS.iter().copied().filter(|s| *s >= 80).collect();
+        let (least, most) = (ports.iter().min().copied().unwrap_or(99), OTHERS.iter().max().copied().unwrap_or(1));
+        let bar: String = (0..width)
+            .map(|x| {
+                if x <= at(most) {
+                    '░'
+                } else if x >= at(least) {
+                    '▓'
+                } else {
+                    '·'
+                }
+            })
+            .collect();
+        self.gap();
+        self.line(&[("  ", PLAIN), (&bar, DIM)]);
+        let mark = format!("{}▲ {}", " ".repeat(at(r.score.value).min(width - 5)), r.score.value);
+        self.line(&[("  ", PLAIN), (&mark, SHARED)]);
+        let text = format!(
+            "░ {} independent projects that do the same job score 1 to {most}. ▓ {} of {} known ports score {least} or more.",
+            OTHERS.len(),
+            ports.len(),
+            PORTS.len()
+        );
+        self.paragraph(2, &text, DIM);
+    }
+
+    fn evidence(&mut self, r: &Report) {
+        let wide = self.style.width >= 92;
+        self.gap();
+        let head = if wide {
+            "  What both have       shared             usual in ports   if independent   odds"
+        } else {
+            "  What both have       shared             odds"
+        };
+        self.line(&[(head, BOLD)]);
+        for row in &r.rows {
+            let c = row.count;
+            let part = if c.of == 0 { String::new() } else { percent(100.0 * c.shared as f32 / c.of as f32) };
+            let count = if c.of == 0 {
+                "none to compare".to_string()
+            } else {
+                format!("{} of {}", number(c.shared as usize), number(c.of as usize))
+            };
+            let range = |r: [f32; 2]| pad(&format!("{} to {}", percent(r[0]).trim_end_matches('%'), percent(r[1])), 17);
+            let paint = if row.index > 0.3 { SHARED } else { PLAIN };
+            let usual = if wide && c.of > 0 { format!("{}{}", range(row.ports), range(row.others)) } else { String::new() };
+            let odds = if c.of == 0 { String::new() } else { odds(row.index) };
+            let count = if part.is_empty() { pad(&count, 19) } else { format!("{}{}", pad(&count, 14), pad(&part, 5)) };
+            self.line(&[(&format!("  {}", pad(row.locus.label(), 21)), PLAIN), (&count, paint), (&usual, DIM), (&odds, PLAIN)]);
+        }
+    }
+
+    fn exhibits(&mut self, r: &Report) {
+        let most = match r.score.verdict {
+            _ if self.style.full => usize::MAX,
+            Verdict::NoMatch | Verdict::TooSmall => 3,
+            _ => 7,
+        };
+        let mut letter = 'A';
+        let mut next = || {
+            let now = letter;
+            letter = char::from(letter as u8 + 1);
+            now
+        };
+        for e in r.exhibits.iter().filter(|e| e.topic == Topic::Names) {
+            self.title(&format!("Exhibit {}. {}", next(), e.topic.title()));
+            self.names(e, most, r.families);
+        }
+        if r.matches.len() > 1 {
+            let order = r.order();
+            let title = if order.of > 0 { "The same functions, in the same order" } else { "The same functions" };
+            self.title(&format!("Exhibit {}. {title}", next()));
+            self.order(r, most.max(5).saturating_add(3));
+        }
+        for e in r.exhibits.iter().filter(|e| e.topic != Topic::Names) {
+            self.title(&format!("Exhibit {}. {}", next(), e.topic.title()));
+            match e.topic {
+                Topic::Numbers => {
+                    self.paragraph(2, "Not part of the score, because a format or a formula can require them.", DIM);
+                    self.names(e, most.min(5), r.families);
+                }
+                _ => self.quotes(e, most.min(5)),
+            }
+        }
+    }
+
+    fn names(&mut self, e: &Exhibit, most: usize, families: u32) {
+        let width = (self.style.width - 6) / 4;
+        let common = |i: &Item| i.seen.map_or(String::new(), |n| format!("  about {n} of {} projects", number(families as usize)));
+        for i in e.items.iter().take(most) {
+            let cells = [&i.text[0], &i.text[1]].map(|t| pad(&fit(t, width - 1), width));
+            let places = [0, 1].map(|n| pad(&place(&i.at[n].path, i.at[n].line, width - 1), width));
+            self.line(&[
+                ("    ", PLAIN),
+                (&cells[0], SHARED),
+                (&cells[1], SHARED),
+                (&places[0], DIM),
+                (&places[1], DIM),
+                (&common(i), DIM),
+            ]);
+        }
+        self.more(e.total, most.min(e.items.len()));
+    }
+
+    fn quotes(&mut self, e: &Exhibit, most: usize) {
+        let width = (self.style.width - 12) / 2;
+        for i in e.items.iter().take(most) {
+            self.paragraph(4, &format!("“{}”", i.text[0]), SHARED);
+            let places = [0, 1].map(|n| pad(&place(&i.at[n].path, i.at[n].line, width - 1), width));
+            self.line(&[("      ", PLAIN), (&places[0], DIM), (&places[1], DIM)]);
+        }
+        self.more(e.total, most.min(e.items.len()));
+    }
+
+    fn more(&mut self, total: usize, shown: usize) {
+        if total > shown {
+            self.line(&[(&format!("    and {} more", number(total - shown)), DIM)]);
+        }
+    }
+
+    /// The pair of files with the most twins, as a list, and a map of all twins.
+    fn order(&mut self, r: &Report, most: usize) {
+        let order = r.order();
+        if order.of > 0 {
+            let text = format!(
+                "{} of {} neighbouring twins come in the same order in both projects.",
+                number(order.shared as usize),
+                number(order.of as usize)
+            );
+            self.paragraph(2, &text, DIM);
+        }
+        self.map(r);
+        let mut counts: Vec<([u32; 2], usize)> = Vec::new();
+        for m in &r.matches {
+            match counts.iter_mut().find(|c| c.0 == m.files) {
+                Some(c) => c.1 += 1,
+                None => counts.push((m.files, 1)),
+            }
+        }
+        let Some((files, count)) = counts.iter().copied().max_by_key(|c| (c.1, std::cmp::Reverse(c.0))) else { return };
+        let width = (self.style.width - 8) / 2;
+        let paths = [0, 1].map(|n| pad(&place(&r.tracks[n][files[n] as usize].path, 0, width - 1), width));
+        self.line(&[("    ", PLAIN), (&paths[0], BOLD), (&paths[1], BOLD)]);
+        let mut last = 0;
+        for m in r.matches.iter().filter(|m| m.files == files).take(most) {
+            let cell = |n: usize| pad(&fit(&format!("{:>5}  {}", m.lines[n], m.names[n]), width - 1), width);
+            let late = if m.lines[1] < last { "out of order" } else { "" };
+            last = last.max(m.lines[1]);
+            self.line(&[("    ", PLAIN), (&cell(0), PLAIN), (&cell(1), SHARED), (late, DIM)]);
+        }
+        self.more(r.matches.len(), count.min(most));
+    }
+
+    /// Every twin as a dot: its place in the original from left to right, in the rewrite downwards.
+    fn map(&mut self, r: &Report) {
+        const WIDE: usize = 44;
+        const HIGH: usize = 11;
+        if r.matches.len() < 12 || self.style.width < 80 {
+            return;
+        }
+        let starts = [0, 1].map(|n| {
+            let mut sum = 0;
+            let mut starts: Vec<usize> = Vec::new();
+            for t in &r.tracks[n] {
+                starts.push(sum);
+                sum += t.functions.max(1);
+            }
+            (starts, sum.max(1))
+        });
+        let mut dots = [[0u8; WIDE]; HIGH];
+        for m in &r.matches {
+            let at = |n: usize, size: usize| (starts[n].0[m.files[n] as usize] + m.at[n] as usize) * size / starts[n].1;
+            let (x, y) = (at(0, WIDE * 2).min(WIDE * 2 - 1), at(1, HIGH * 4).min(HIGH * 4 - 1));
+            // Braille puts eight dots in one character.
+            let bit = [[0, 3], [1, 4], [2, 5], [6, 7]][y % 4][x % 2];
+            dots[y / 4][x / 2] |= 1 << bit;
+        }
+        self.gap();
+        for (i, row) in dots.iter().enumerate() {
+            let text: String =
+                row.iter().map(|b| if *b == 0 { ' ' } else { char::from_u32(0x2800 + u32::from(*b)).unwrap_or(' ') }).collect();
+            let note = match i {
+                1 => "Each dot is a function that both have.",
+                2 => "Across: its place in the original.",
+                3 => "Down: its place in the rewrite.",
+                5 => "Lines mean that the order was kept.",
+                _ => "",
+            };
+            self.line(&[("    │", DIM), (&text, SHARED), ("   ", PLAIN), (note, DIM)]);
+        }
+        self.line(&[(&format!("    └{}", "─".repeat(WIDE)), DIM)]);
+        self.gap();
+    }
+
+    fn files(&mut self, r: &Report) {
+        if r.score.verdict != Verdict::Partial {
+            return;
+        }
+        self.title("Files that share code");
+        let width = (self.style.width - 24) / 2;
+        for f in r.files.iter().filter(|f| f.strong).take(10) {
+            let paths = [0, 1].map(|n| pad(&place(&f.paths[n], 0, width - 1), width));
+            let count = format!("{} of {}", number(f.count.shared as usize), number(f.count.of as usize));
+            self.line(&[("    ", PLAIN), (&paths[0], PLAIN), (&paths[1], PLAIN), (&count, SHARED)]);
+        }
+    }
+
+    /// Credits, claims and licences, quoted.
+    fn sayings(&mut self, r: &Report) {
+        let names = [0, 1].map(|n| short_name(&r.parties[n].name));
+        let d = &r.defence;
+        for (n, credits) in [(1, &d.credits[1]), (0, &d.credits[0])] {
+            // What the original says about the rewrite only matters when it says something.
+            if n == 0 && credits.is_empty() {
+                continue;
+            }
+            self.title(&format!("What {} says about {}", names[n], names[1 - n]));
+            for c in credits.iter().take(4) {
+                self.paragraph(4, &format!("“{}”", c.text), PLAIN);
+                self.line(&[("      ", PLAIN), (&format!("{}:{}", c.path, c.line), DIM)]);
+            }
+            if credits.is_empty() {
+                self.paragraph(4, "Nothing found in its documentation, manifests and comments.", PLAIN);
+            }
+        }
+        let claims: Vec<_> = d.claims.iter().filter(|c| !d.credits[1].iter().any(|o| o.text == c.text)).take(3).collect();
+        if !claims.is_empty() {
+            self.title(&format!("What {} says about itself", names[1]));
+            for c in claims {
+                self.paragraph(4, &format!("“{}”", c.text), PLAIN);
+                self.line(&[("      ", PLAIN), (&format!("{}:{}", c.path, c.line), DIM)]);
+            }
+        }
+        self.title("Licences");
+        let width = names.iter().map(|n| columns(n)).max().unwrap_or(0).min(30) + 3;
+        for n in [0, 1] {
+            let licence = r.parties[n].licence.as_deref().unwrap_or("none found");
+            self.line(&[("    ", PLAIN), (&pad(&fit(&names[n], width - 1), width), PLAIN), (licence, BOLD)]);
+        }
+        for (line, kept) in d.copyrights.iter().take(3) {
+            let where_ = if *kept { "is also in" } else { "is not in" };
+            self.paragraph(4, &format!("“{line}” {where_} {}.", names[1]), PLAIN);
+        }
+    }
+
+    fn defence(&mut self, r: &Report) {
+        self.title("For the defence");
+        for a in &r.defence.aside {
+            let examples = if a.examples.is_empty() { String::new() } else { format!(": {}", a.examples.join(", ")) };
+            let what = if a.reason == Reason::Common { "shared but not counted, because" } else { "not counted, because" };
+            self.paragraph(4, &format!("{} {what} {}{examples}", number(a.count), a.reason.label()), PLAIN);
+        }
+        if r.trimmed {
+            self.paragraph(4, "The score leaves out the file that matches best, so that one borrowed file can't decide it.", PLAIN);
+        }
+        let skipped = |p: &Party| p.counts.tests + p.counts.vendored + p.counts.generated + p.counts.minified + p.counts.too_large;
+        let [a, b] = [0, 1].map(|n| skipped(&r.parties[n]));
+        if a + b > 0 {
+            let text = format!("Tests, bundled libraries and generated files are not compared: {} and {} files.", number(a), number(b));
+            self.paragraph(4, &text, PLAIN);
+        }
+        self.gap();
+    }
+}
+
+/// Columns for the bands of one kind of evidence.
+const CELLS: usize = 14;
+
+/// Puts bands of the two projects into one column where the picture has too few, but never two
+/// that would look like a shared one next to each other without color: shared bands stay alone.
+fn fold(bands: Vec<[bool; 2]>, cells: usize) -> Vec<[bool; 2]> {
+    if bands.len() <= cells {
+        return bands;
+    }
+    // Keeps the proportions: every n-th of each sort.
+    let part = |want: [bool; 2]| bands.iter().filter(|b| **b == want).count();
+    let (both, left, right) = (part([true, true]), part([true, false]), part([false, true]));
+    let total = both + left + right;
+    let mut room = [both, left, right].map(|n| if n == 0 { 0 } else { (n * cells / total).max(1) });
+    while room.iter().sum::<usize>() < cells {
+        // The sort that lost most in rounding gets the free cell.
+        let counts = [both, left, right];
+        let next = (0..3).filter(|&k| room[k] < counts[k]).max_by_key(|&k| (counts[k] * cells) as i64 - (room[k] * total) as i64);
+        let Some(k) = next else { break };
+        room[k] += 1;
+    }
+    let mut out = Vec::new();
+    for b in bands {
+        let k = if b == [true, true] { 0 } else { 1 + usize::from(b[1]) };
+        if room[k] > 0 {
+            room[k] -= 1;
+            out.push(b);
+        }
+    }
+    out
+}
+
+fn describe(p: &Party) -> String {
+    let languages: Vec<&str> = p.languages.iter().take(3).map(|l| l.0).collect();
+    let lines: usize = p.languages.iter().map(|l| l.1).sum();
+    let languages = if languages.is_empty() { "no code found".to_string() } else { languages.join(", ") };
+    format!("{languages}, {} lines, {} functions", number(lines), number(p.functions))
+}
+
+/// `owner/repo:folder` without the owner.
+pub fn short_name(name: &str) -> String {
+    let name = name.trim_end_matches('/');
+    let last = name.rsplit('/').next().unwrap_or(name);
+    match name.split_once(':') {
+        // A folder says more together with the repository.
+        Some((repo, folder)) if !folder.starts_with("//") => format!("{}:{folder}", repo.rsplit('/').next().unwrap_or(repo)),
+        _ if last.is_empty() => name.to_string(),
+        _ => last.to_string(),
+    }
+}
+
+/// `1234567` becomes `1,234,567`.
+pub fn number(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+pub fn percent(x: f32) -> String {
+    match x {
+        0.0 => "0%".into(),
+        x if x < 1.0 => "<1%".into(),
+        x if x > 99.0 && x < 100.0 => "99%".into(),
+        x => format!("{x:.0}%"),
+    }
+}
+
+/// How much likelier this much is among ports than among independent projects.
+pub fn odds(index: f32) -> String {
+    let ratio = 10f32.powf(index.abs());
+    let ratio = if ratio < 10.0 { ratio.round() } else { (ratio / 10.0).round() * 10.0 };
+    if ratio < 2.0 {
+        return "says little".into();
+    }
+    format!("{ratio:.0} to 1 {}", if index > 0.0 { "for" } else { "against" })
+}
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or(String::new(), |c| c.to_uppercase().chain(chars).collect())
+}
+
+/// `path:line`, cut on the left, where a path says least.
+fn place(path: &str, line: u32, width: usize) -> String {
+    let text = if line == 0 { path.to_string() } else { format!("{path}:{line}") };
+    let total = columns(&text);
+    if total <= width {
+        return text;
+    }
+    let mut room = width.saturating_sub(1);
+    let mut tail: Vec<char> = Vec::new();
+    for c in text.chars().rev() {
+        if wide(c) > room {
+            break;
+        }
+        room -= wide(c);
+        tail.push(c);
+    }
+    std::iter::once('…').chain(tail.into_iter().rev()).collect()
+}
+
+/// Columns that a text takes in a terminal.
+pub fn columns(text: &str) -> usize {
+    text.chars().map(wide).sum()
+}
+
+fn wide(c: char) -> usize {
+    match u32::from(c) {
+        0x0300..=0x036F => 0,
+        0x1100..=0x115F | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFE30..=0xFE6F | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6 => 2,
+        0x1F300..=0x1F64F | 0x1F680..=0x1F6FF | 0x1F900..=0x1F9FF | 0x20000..=0x3FFFD => 2,
+        _ => 1,
+    }
+}
+
+/// Cuts a text to a number of columns.
+pub fn fit(text: &str, width: usize) -> String {
+    if columns(text) <= width {
+        return text.to_string();
+    }
+    let mut room = width.saturating_sub(1);
+    let mut out = String::new();
+    for c in text.chars() {
+        if wide(c) > room {
+            break;
+        }
+        room -= wide(c);
+        out.push(c);
+    }
+    if width > 0 {
+        out.push('…');
+    }
+    out
+}
+
+fn pad(text: &str, width: usize) -> String {
+    let missing = width.saturating_sub(columns(text));
+    format!("{text}{}", " ".repeat(missing))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::report::tests::example;
+
+    const PLAIN: Style = Style { color: false, width: 100, full: false };
+
+    #[test]
+    fn says_what_matters_first() {
+        let text = render(&example(), PLAIN);
+        let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("no {s:?} in\n{text}"));
+        assert!(at("ada/ring") < at("MATCH"));
+        assert!(at("MATCH") < at("Rare names"));
+        assert!(at("Rare names") < at("best_so_far"));
+        assert!(at("src/ring.c:3") > 0 && at("bestSoFar") > 0);
+        assert!(at("splice_bridge") > 0 && at("spliceBridge") > 0);
+        assert!(at("polygon is larger than the grid cell") > 0);
+        assert!(at("not derived from ring") > 0);
+        assert!(at("Copyright (c) 2019 Ada Example") > 0);
+        // Its only claim is the sentence that was quoted already.
+        assert!(!text.contains("says about itself"), "{text}");
+        assert!(text.trim_end().ends_with("It can't tell who read what, and it isn't legal advice."), "{text}");
+    }
+
+    #[test]
+    fn stays_within_the_width() {
+        for width in [60, 80, 100, 140] {
+            let text = render(&example(), Style { width, ..PLAIN });
+            let longest = text.lines().max_by_key(|l| columns(l)).unwrap();
+            assert!(columns(longest) <= width, "{} > {width}: {longest:?}", columns(longest));
+        }
+    }
+
+    #[test]
+    fn color_changes_nothing_else() {
+        let plain = render(&example(), PLAIN);
+        let color = render(&example(), Style { color: true, ..PLAIN });
+        assert!(!plain.contains('\u{1b}'));
+        assert!(color.contains("\u{1b}["));
+        let mut bare = String::new();
+        let mut rest = color.as_str();
+        while let Some(at) = rest.find('\u{1b}') {
+            bare.push_str(&rest[..at]);
+            rest = &rest[at + rest[at..].find('m').unwrap() + 1..];
+        }
+        bare.push_str(rest);
+        assert_eq!(bare, plain);
+    }
+
+    #[test]
+    fn no_line_ends_in_spaces() {
+        let text = render(&example(), PLAIN);
+        assert!(text.lines().all(|l| l == l.trim_end()), "{text}");
+        assert!(!text.contains("\n\n\n\n"));
+    }
+
+    #[test]
+    fn an_empty_report_still_makes_sense() {
+        let mut r = example();
+        r.score.verdict = Verdict::TooSmall;
+        r.exhibits.clear();
+        r.matches.clear();
+        r.files.clear();
+        r.defence = Default::default();
+        let text = render(&r, PLAIN);
+        assert!(text.contains("TOO SMALL"), "{text}");
+    }
+
+    #[test]
+    fn counts_columns() {
+        assert_eq!(columns("abc"), 3);
+        assert_eq!(columns("结巴"), 4);
+        assert_eq!(fit("结巴分词", 5), "结巴…");
+        assert_eq!(fit("abcdef", 4), "abc…");
+        assert_eq!(fit("abc", 4), "abc");
+    }
+}

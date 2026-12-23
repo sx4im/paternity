@@ -31,6 +31,18 @@ pub enum Reason {
     Control,
 }
 
+impl Reason {
+    pub fn label(self) -> &'static str {
+        match self {
+            Reason::Common => "popular projects have it too",
+            Reason::Data => "both have it only as data, as in a list of keywords",
+            Reason::Documented => "the original's own documentation mentions it",
+            Reason::Specified => "the specification mentions it",
+            Reason::Control => "the independent project has it too",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Place {
     pub file: u32,
@@ -70,6 +82,32 @@ pub enum Locus {
     Flow,
     Twins,
     Order,
+}
+
+impl Locus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Locus::Names => "Rare names",
+            Locus::Functions => "Function names",
+            Locus::Messages => "Messages",
+            Locus::Comments => "Comments",
+            Locus::Flow => "Control flow",
+            Locus::Twins => "Twin functions",
+            Locus::Order => "Twins in order",
+        }
+    }
+
+    pub fn meaning(self) -> &'static str {
+        match self {
+            Locus::Names => "Identifiers that hardly any other project uses, whatever the naming style.",
+            Locus::Functions => "The same, for the names of functions.",
+            Locus::Messages => "Wording of messages and patterns.",
+            Locus::Comments => "Wording of comments.",
+            Locus::Flow => "Runs of six steps, such as loop, compare, assign, call.",
+            Locus::Twins => "Functions with a counterpart in the other project.",
+            Locus::Order => "How often the next twin in the original also comes later in the rewrite.",
+        }
+    }
 }
 
 /// One kind of evidence.
@@ -113,6 +151,30 @@ impl Pair {
     }
 }
 
+/// A marker drawn as a band: where it is in each project, if it is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Band {
+    pub hash: u64,
+    pub at: [Option<Place>; 2],
+}
+
+/// Bands per project and kind of evidence.
+pub const BANDS: usize = 12;
+
+/// How many of the bands are shared, so that the picture shows the same part as the count.
+fn sample(count: Count) -> usize {
+    let bands = BANDS.min(count.of as usize);
+    if count.of == 0 {
+        return 0;
+    }
+    let part = f64::from(count.shared) / f64::from(count.of);
+    let shown = (part * bands as f64).round() as usize;
+    // More than one in a thousand is worth a band. Only a full match gets all of them.
+    let least = usize::from(part > 0.001);
+    let most = if count.shared == count.of { bands } else { bands - 1 };
+    shown.clamp(least.min(most), most)
+}
+
 #[derive(Debug, Default)]
 pub struct Comparison {
     pub findings: Vec<Finding>,
@@ -122,6 +184,8 @@ pub struct Comparison {
     pub twins: Vec<Twin>,
     /// Best first.
     pub pairs: Vec<Pair>,
+    /// A sample of the markers, for a picture.
+    pub bands: Vec<(Locus, Vec<Band>)>,
 }
 
 impl Comparison {
@@ -394,6 +458,7 @@ pub fn compare<'a>(original: &'a Sample<'a>, rewrite: &'a Sample<'a>, rules: &Ru
     judge.check_phrases(&mut shared);
 
     let mut findings = Vec::new();
+    let mut bands = Vec::new();
     for (locus, kind) in [
         (Locus::Names, Kind::Name),
         (Locus::Functions, Kind::Title),
@@ -412,6 +477,7 @@ pub fn compare<'a>(original: &'a Sample<'a>, rewrite: &'a Sample<'a>, rules: &Ru
             tally.add(side.markers[i].sole, is_shared[i]);
         }
         findings.push(Finding { locus, all: tally.all, trimmed: tally.trim(&side.lines).0 });
+        bands.push((locus, draw([&a, &b], kind, tally.all, &joined, &shared)));
     }
 
     let (twins, sizes) = twins(&a, &b, &joined, &shared);
@@ -437,7 +503,7 @@ pub fn compare<'a>(original: &'a Sample<'a>, rewrite: &'a Sample<'a>, rules: &Ru
         let key = |s: &Shared| (s.aside, s.kind, s.at[0].file, s.at[0].start, s.hash);
         (x.aside.is_some(), -x.bits).partial_cmp(&(y.aside.is_some(), -y.bits)).unwrap_or(Ordering::Equal).then(key(x).cmp(&key(y)))
     });
-    Comparison { findings, shared, twins, pairs }
+    Comparison { findings, shared, twins, pairs, bands }
 }
 
 /// Markers that both sides have, as indexes into their lists.
@@ -572,6 +638,34 @@ pub fn runs(twins: &[Twin]) -> Vec<Vec<&Twin>> {
         runs.entry((t.at[0].file, t.at[1].file)).or_default().push(t);
     }
     runs.into_values().filter(|r| r.len() >= RUN).collect()
+}
+
+/// Chooses the bands for one kind of evidence: as many shared ones as the count says, and as many
+/// others in each project as there is room for. Hashes are random, so taking the lowest is fair.
+fn draw(sides: [&Side; 2], kind: Kind, count: Count, joined: &[(usize, usize)], shared: &[Shared]) -> Vec<Band> {
+    let ours: Vec<&(usize, usize)> =
+        joined.iter().zip(shared).filter(|(_, s)| s.kind == kind && s.aside.is_none()).map(|(j, _)| j).collect();
+    let both = sample(count);
+    let mut bands: Vec<Band> = ours.iter().take(both).map(|&&(i, j)| band(sides, [Some(i), Some(j)])).collect();
+    for (n, side) in sides.iter().enumerate() {
+        let known: HashSet<usize> = ours.iter().map(|p| if n == 0 { p.0 } else { p.1 }).collect();
+        let own = side.of_kind(kind).filter(|i| !known.contains(i));
+        bands.extend(own.take(BANDS - both).map(|i| band(sides, if n == 0 { [Some(i), None] } else { [None, Some(i)] })));
+    }
+    bands.sort_by_key(|b| b.hash);
+    bands
+}
+
+fn band(sides: [&Side; 2], markers: [Option<usize>; 2]) -> Band {
+    let mut band = Band { hash: 0, at: [None; 2] };
+    for (n, side) in sides.iter().enumerate() {
+        if let Some(i) = markers[n] {
+            let m = &side.markers[i];
+            band.hash = m.hash;
+            band.at[n] = Some(side.place(&side.entries(m)[0]));
+        }
+    }
+    band
 }
 
 /// A marker can occur in many places. Shows it where the functions correspond, if possible.
@@ -904,6 +998,33 @@ def flushTail(pendingBuffer, drainLimit):
         assert_eq!(all(&run(&a, &same), Locus::Order), (7, 7));
         let (k, n) = all(&run(&a, &mixed), Locus::Order);
         assert!(n == 7 && k <= 4, "{k} of {n}");
+    }
+
+    #[test]
+    fn bands_are_a_fair_sample() {
+        // Forty names of its own on each side, ten of them shared.
+        let source = |tag: &str| {
+            let own: String = (0..30).map(|i| format!("  int {tag}{}_{}_value = {i};\n", letters(i), letters(i * 7 + 3))).collect();
+            let both: String = (0..10).map(|i| format!("  int common{}_{}_thing = {i};\n", letters(i), letters(i * 5 + 1))).collect();
+            format!("void f() {{\n{own}{both}}}\n")
+        };
+        let (a, b) = (project("a", &[("a.c", &source("left"))]), project("b", &[("b.c", &source("right"))]));
+        let c = run(&a, &b);
+        let (_, bands) = c.bands.iter().find(|(l, _)| *l == Locus::Names).unwrap();
+        let count = |f: fn(&Band) -> bool| bands.iter().filter(|b| f(b)).count();
+        // The word "int" is the eleventh.
+        assert_eq!(all(&c, Locus::Names), (11, 41));
+        assert_eq!(count(|b| b.at[0].is_some() && b.at[1].is_some()), 3);
+        assert_eq!(count(|b| b.at[0].is_some()), BANDS);
+        assert_eq!(count(|b| b.at[1].is_some()), BANDS);
+        assert!(bands.windows(2).all(|w| w[0].hash < w[1].hash));
+        // A few shared ones among very many are still shown, and never as if everything were shared.
+        assert_eq!([1, 2, 500, 999, 1000].map(|k| sample(Count { shared: k, of: 1000 })), [0, 1, BANDS / 2, BANDS - 1, BANDS]);
+        assert_eq!([0, 1, 3].map(|k| sample(Count { shared: k, of: 3 })), [0, 1, 3]);
+    }
+
+    fn letters(i: usize) -> String {
+        [i / 26 % 26, i % 26].iter().map(|n| char::from(b'a' + *n as u8)).collect::<String>() + "x"
     }
 
     #[test]

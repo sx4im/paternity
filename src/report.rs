@@ -1,0 +1,840 @@
+//! What the comparison found, in a form that every output shows. Nothing in here needs the
+//! projects any more, and every piece of their text went through [`excerpt`].
+
+use crate::calibration::USUAL;
+use crate::compare::{BANDS, Comparison, Count, Locus, Pair, Place, Reason, Shared, Twin};
+use crate::excerpt::{self, Excerpt, clean, flat};
+use crate::marks::{Kind, TOP};
+use crate::origin::{self, Credit};
+use crate::project::{Counts, File, Project};
+use crate::score::{Score, Verdict, score};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// Items kept for each exhibit.
+const ITEMS: usize = 60;
+/// Pairs of functions shown with their code, and the lines shown of each.
+const TWINS: usize = 8;
+const TWIN_LINES: usize = 90;
+/// Width of a line of code.
+const WIDTH: usize = 160;
+
+/// One of the two projects.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Party {
+    pub name: String,
+    /// Languages of the compared code with their lines, largest first.
+    pub languages: Vec<(&'static str, usize)>,
+    pub counts: Counts,
+    pub functions: usize,
+    pub licence: Option<String>,
+    /// The part of the code that is in functions with a twin.
+    pub in_twins: f32,
+}
+
+/// One kind of evidence.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub locus: Locus,
+    pub count: Count,
+    /// Log10 of how much likelier this is if the projects are related.
+    pub index: f32,
+    /// What the middle 80% of known ports and of independent projects share, in percent.
+    pub ports: [f32; 2],
+    pub others: [f32; 2],
+}
+
+/// A place in one of the projects.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Spot {
+    pub path: String,
+    pub line: u32,
+    pub code: Excerpt,
+}
+
+/// Something that both projects have.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    /// As written in each project.
+    pub text: [String; 2],
+    pub at: [Spot; 2],
+    /// How many markers it stands for.
+    pub weight: u32,
+    /// About how many popular projects have it too. Nothing means fewer than the table lists.
+    pub seen: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Topic {
+    Names,
+    Messages,
+    Comments,
+    Numbers,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Exhibit {
+    pub topic: Topic,
+    /// Best first, at most [`ITEMS`].
+    pub items: Vec<Item>,
+    /// How many there are in all.
+    pub total: usize,
+}
+
+/// Two functions that correspond.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Match {
+    pub names: [String; 2],
+    pub files: [u32; 2],
+    /// Position among the functions of the file.
+    pub at: [u32; 2],
+    pub lines: [u32; 2],
+    pub likeness: f32,
+}
+
+/// Two functions with their code.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SideBySide {
+    pub names: [String; 2],
+    pub paths: [String; 2],
+    pub likeness: f32,
+    pub code: [Vec<CodeLine>; 2],
+    /// Lines left out at the end.
+    pub more: [usize; 2],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeLine {
+    pub number: u32,
+    pub text: String,
+    /// Ranges of characters that the other function has too.
+    pub marks: Vec<std::ops::Range<usize>>,
+}
+
+/// A file with its functions, for the map of the order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Track {
+    pub path: String,
+    pub functions: usize,
+}
+
+/// Two files that share code.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FilePair {
+    pub paths: [String; 2],
+    pub count: Count,
+    /// Shared markers by [`Kind`].
+    pub kinds: [u32; 7],
+    pub strong: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Aside {
+    pub reason: Reason,
+    pub count: usize,
+    pub examples: Vec<String>,
+}
+
+/// What speaks for an independent origin, or explains what is shared.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Defence {
+    pub aside: Vec<Aside>,
+    /// What the rewrite says about the original, and the original about the rewrite.
+    pub credits: [Vec<Credit>; 2],
+    /// Claims of independence in the documentation of the rewrite.
+    pub claims: Vec<Credit>,
+    /// Copyright lines of the original, and whether the rewrite has them too.
+    pub copyrights: Vec<(String, bool)>,
+}
+
+/// A band in the picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Drawn {
+    /// Is it in the original, and in the rewrite?
+    pub own: [bool; 2],
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Report {
+    pub parties: [Party; 2],
+    pub score: Score,
+    pub rows: Vec<Row>,
+    /// A fair sample of the markers, for the picture.
+    pub bands: Vec<(Locus, Vec<Drawn>)>,
+    pub exhibits: Vec<Exhibit>,
+    /// All twins, in the order of the original.
+    pub matches: Vec<Match>,
+    /// Files with twins, in the order of the matches on the side of the original, and so that the
+    /// matches rise on the side of the rewrite.
+    pub tracks: [Vec<Track>; 2],
+    pub side_by_side: Vec<SideBySide>,
+    pub files: Vec<FilePair>,
+    pub defence: Defence,
+    /// Whether the score leaves out the file that matches best.
+    pub trimmed: bool,
+    /// Project families in the population table.
+    pub families: u32,
+}
+
+impl Topic {
+    pub fn title(self) -> &'static str {
+        match self {
+            Topic::Names => "Names that both have and hardly anyone else",
+            Topic::Messages => "Messages and patterns with the same wording",
+            Topic::Comments => "Comments with the same wording",
+            Topic::Numbers => "Odd numbers that both have",
+        }
+    }
+}
+
+impl Report {
+    /// One or two sentences that say what the verdict means.
+    pub fn headline(&self) -> String {
+        let strong = self.files.iter().filter(|f| f.strong).count();
+        match self.score.verdict {
+            Verdict::Match => "The two share an origin: one comes from the other, or both come from a third project.".into(),
+            Verdict::Partial if strong == 1 => {
+                "As a whole the two are not related, but one file in each shares code with the other.".into()
+            }
+            Verdict::Partial => format!("As a whole the two are not related, but {strong} files share code."),
+            Verdict::Inconclusive => "There are traces of a common origin, but too few to tell.".into(),
+            Verdict::NoMatch => "There is no trace of a common origin.".into(),
+            Verdict::TooSmall => "There is too little distinctive code to tell.".into(),
+        }
+    }
+
+    /// Order of the neighbouring twins: how many keep it, of how many.
+    pub fn order(&self) -> Count {
+        self.rows.iter().find(|r| r.locus == Locus::Order).map_or(Count::default(), |r| r.count)
+    }
+
+    pub fn new(original: &Project, rewrite: &Project, c: &Comparison, families: u32) -> Report {
+        let projects = [original, rewrite];
+        let mut score = score(&c.findings);
+        let files: Vec<FilePair> = c.pairs.iter().take(ITEMS).map(|p| file_pair(projects, p)).collect();
+        if score.verdict != Verdict::Match && files.iter().any(|f| f.strong) {
+            score.verdict = Verdict::Partial;
+        }
+        let rows = c.findings.iter().zip(&score.index).map(|(f, (_, index))| {
+            let usual = USUAL.iter().find(|u| u.0 == f.locus);
+            let (ports, others) = usual.map_or(([0.0; 2], [0.0; 2]), |u| (u.1, u.2));
+            Row { locus: f.locus, count: f.all, index: *index, ports, others }
+        });
+        let bands = c.bands.iter().map(|(locus, bands)| {
+            let one = |b: &crate::compare::Band| {
+                let (n, at) = if let Some(at) = b.at[0] { (0, at) } else { (1, b.at[1].unwrap_or(NOWHERE)) };
+                Drawn { own: b.at.map(|p| p.is_some()), label: label(projects[n], &at, *locus) }
+            };
+            (*locus, bands.iter().take(3 * BANDS).map(one).collect())
+        });
+        let (matches, tracks) = map_of(projects, &c.twins);
+        Report {
+            parties: [party(original, c, 0), party(rewrite, c, 1)],
+            rows: rows.collect(),
+            bands: bands.collect(),
+            exhibits: exhibits(projects, c, families),
+            side_by_side: side_by_side(projects, c),
+            matches,
+            tracks,
+            files,
+            defence: defence(projects, c),
+            trimmed: c.findings.iter().any(|f| f.all != f.trimmed),
+            families,
+            score,
+        }
+    }
+}
+
+const NOWHERE: Place = Place { file: 0, func: TOP, line: 0, start: 0, end: 0 };
+
+fn party(p: &Project, c: &Comparison, side: usize) -> Party {
+    let mut lines: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut functions = 0;
+    let mut covered: HashMap<u32, Vec<bool>> = HashMap::new();
+    for (i, f) in p.files.iter().enumerate().filter(|(_, f)| !f.test) {
+        let n = f.text.lines().count();
+        *lines.entry(f.lang.name).or_default() += n;
+        functions += f.reading.funcs.len();
+        covered.insert(i as u32, vec![false; n]);
+    }
+    for t in &c.twins {
+        let at = &t.at[side];
+        let func = p.files[at.file as usize].reading.funcs.get(at.func as usize);
+        if let (Some(f), Some(lines)) = (func, covered.get_mut(&at.file)) {
+            let last = (f.end_line as usize).min(lines.len());
+            lines[(f.line as usize - 1).min(last)..last].fill(true);
+        }
+    }
+    let total: usize = lines.values().sum();
+    let twins = covered.values().flatten().filter(|x| **x).count();
+    let mut languages: Vec<(&'static str, usize)> = lines.into_iter().collect();
+    languages.sort_by_key(|(name, n)| (std::cmp::Reverse(*n), *name));
+    Party {
+        name: clean(&p.name),
+        languages,
+        counts: p.counts.clone(),
+        functions,
+        licence: origin::licence(p).map(|l| clean(&l)),
+        in_twins: if total == 0 { 0.0 } else { twins as f32 / total as f32 },
+    }
+}
+
+fn file_pair(projects: [&Project; 2], p: &Pair) -> FilePair {
+    let path = |n: usize| clean(&projects[n].files[p.files[n] as usize].path);
+    FilePair { paths: [path(0), path(1)], count: p.count, kinds: p.kinds, strong: p.is_strong() }
+}
+
+/// The source text that a place covers.
+fn source<'a>(p: &'a Project, at: &Place) -> &'a str {
+    let text = p.files.get(at.file as usize).map_or("", |f| f.text.as_str());
+    text.get(at.start as usize..at.end as usize).unwrap_or("")
+}
+
+fn function(p: &Project, at: &Place) -> Option<String> {
+    let func = p.files.get(at.file as usize)?.reading.funcs.get(at.func as usize)?;
+    Some(flat(&func.name, 80))
+}
+
+fn label(p: &Project, at: &Place, locus: Locus) -> String {
+    match locus {
+        Locus::Flow => format!("steps in {}", function(p, at).unwrap_or_else(|| "the top level".into())),
+        Locus::Functions => function(p, at).unwrap_or_default(),
+        _ => flat(source(p, at).trim_start_matches(['/', '*', '#', ' ', '\n', '"']), 70),
+    }
+}
+
+/// The line that starts at or before a byte, and the text of that line.
+fn spot(p: &Project, file: u32, range: std::ops::Range<usize>) -> Spot {
+    let Some(f) = p.files.get(file as usize) else { return Spot::default() };
+    let start = range.start.min(f.text.len());
+    let line = f.text.as_bytes()[..start].iter().filter(|b| **b == b'\n').count() as u32 + 1;
+    Spot { path: clean(&f.path), line, code: excerpt::line(&f.text, range, WIDTH) }
+}
+
+fn exhibits(projects: [&Project; 2], c: &Comparison, families: u32) -> Vec<Exhibit> {
+    let ours: Vec<&Shared> = c.shared.iter().filter(|s| s.aside.is_none()).collect();
+    let of = |kinds: &[Kind]| ours.iter().copied().filter(|s| kinds.contains(&s.kind)).collect::<Vec<_>>();
+    let all = [
+        (Topic::Names, names(projects, &of(&[Kind::Title, Kind::Name]), families)),
+        (Topic::Messages, wording(projects, &of(&[Kind::Text]))),
+        (Topic::Comments, wording(projects, &of(&[Kind::Comment]))),
+        (Topic::Numbers, numbers(projects, &of(&[Kind::Number, Kind::Table]), families)),
+    ];
+    all.into_iter()
+        .filter(|(_, items)| !items.is_empty())
+        .map(|(topic, mut items)| {
+            let total = items.len();
+            items.truncate(ITEMS);
+            Exhibit { topic, items, total }
+        })
+        .collect()
+}
+
+/// About how many families have a marker with this many bits, if the table lists it.
+fn seen(bits: f32, families: u32) -> Option<u32> {
+    let n = families as f32 / bits.exp2();
+    (n >= crate::rarity::FLOOR as f32).then_some(n.round() as u32)
+}
+
+fn names(projects: [&Project; 2], shared: &[&Shared], families: u32) -> Vec<Item> {
+    let mut known: HashSet<String> = HashSet::new();
+    let mut found: Vec<(f32, Item)> = Vec::new();
+    // Titles first, so that the name of a function points to its definition.
+    let (titles, plain): (Vec<&&Shared>, Vec<&&Shared>) = shared.iter().partition(|s| s.kind == Kind::Title);
+    for s in titles.into_iter().chain(plain) {
+        let text = [0, 1].map(|n| {
+            let written = source(projects[n], &s.at[n]);
+            // A title can cover more than the name, as in `Class.method`.
+            if s.kind == Kind::Title && written.is_empty() {
+                function(projects[n], &s.at[n]).unwrap_or_default()
+            } else {
+                flat(written, 80)
+            }
+        });
+        let words = crate::words::split(&text[0]);
+        if words.is_empty() || !known.insert(words.join(" ")) {
+            continue;
+        }
+        let at = [0, 1].map(|n| spot(projects[n], s.at[n].file, s.at[n].start as usize..s.at[n].end as usize));
+        let letters = text[0].chars().count().min(30) as f32;
+        let rank = s.bits + 1.2 * words.len().min(5) as f32 + 0.05 * letters;
+        found.push((rank, Item { text, at, weight: 1, seen: seen(s.bits, families) }));
+    }
+    sorted(found)
+}
+
+fn sorted(mut found: Vec<(f32, Item)>) -> Vec<Item> {
+    let place = |i: &Item| (i.at[0].path.clone(), i.at[0].line, i.text[0].clone());
+    found.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| place(&a.1).cmp(&place(&b.1))));
+    found.into_iter().map(|f| f.1).collect()
+}
+
+/// Sentences that both have. Each is made of many markers, so they are put back together.
+fn wording(projects: [&Project; 2], shared: &[&Shared]) -> Vec<Item> {
+    let mut groups: BTreeMap<[(u32, u32, u32); 2], u32> = BTreeMap::new();
+    for s in shared {
+        *groups.entry(s.at.map(|p| (p.file, p.start, p.end))).or_default() += 1;
+    }
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    groups.sort_by_key(|(at, n)| (std::cmp::Reverse(*n), *at));
+    let total = groups.len();
+    let mut found = Vec::new();
+    let mut known: HashSet<String> = HashSet::new();
+    for (at, weight) in groups.into_iter().take(ITEMS * 3) {
+        let place = |n: usize| Place { file: at[n].0, func: TOP, line: 0, start: at[n].1, end: at[n].2 };
+        let Some(runs) = excerpt::common(source(projects[0], &place(0)), source(projects[1], &place(1))) else { continue };
+        let whole = [0, 1].map(|n| at[n].1 as usize + runs[n].start..at[n].1 as usize + runs[n].end);
+        let text = [0, 1].map(|n| {
+            let file = projects[n].files.get(at[n].0 as usize);
+            flat(file.and_then(|f| f.text.get(whole[n].clone())).unwrap_or(""), 280)
+        });
+        if !known.insert(text[0].to_lowercase()) {
+            continue;
+        }
+        let [a, b] = whole;
+        let spots = [spot(projects[0], at[0].0, a), spot(projects[1], at[1].0, b)];
+        let words = text[0].split(' ').count() as f32;
+        found.push((words, Item { text, at: spots, weight, seen: None }));
+    }
+    let mut items = sorted(found);
+    // Keeps the total right when not all of them were looked at.
+    if total > ITEMS * 3 {
+        let missing = total - ITEMS * 3;
+        items.extend(std::iter::repeat_n(Item { text: Default::default(), at: Default::default(), weight: 0, seen: None }, missing));
+    }
+    items
+}
+
+fn numbers(projects: [&Project; 2], shared: &[&Shared], families: u32) -> Vec<Item> {
+    let mut found: Vec<(f32, Item)> = Vec::new();
+    for s in shared.iter().filter(|s| s.kind == Kind::Number) {
+        let text = [0, 1].map(|n| flat(source(projects[n], &s.at[n]), 60));
+        let at = [0, 1].map(|n| spot(projects[n], s.at[n].file, s.at[n].start as usize..s.at[n].end as usize));
+        found.push((s.bits + text[0].len().min(20) as f32 * 0.1, Item { text, at, weight: 1, seen: seen(s.bits, families) }));
+    }
+    // A long table is many markers in a row.
+    type Functions = [(u32, u32); 2];
+    let mut tables: BTreeMap<Functions, (u32, [Place; 2])> = BTreeMap::new();
+    for s in shared.iter().filter(|s| s.kind == Kind::Table) {
+        let (weight, whole) = tables.entry(s.at.map(|p| (p.file, p.func))).or_insert((0, s.at));
+        *weight += 1;
+        for (all, p) in whole.iter_mut().zip(&s.at) {
+            (all.start, all.end) = (all.start.min(p.start), all.end.max(p.end));
+        }
+    }
+    for (at, (weight, places)) in tables {
+        let whole = places.map(|p| p.start as usize..p.end as usize);
+        let text = [0, 1].map(|n| {
+            let file = projects[n].files.get(at[n].0 as usize);
+            flat(file.and_then(|f| f.text.get(whole[n].clone())).unwrap_or(""), 90)
+        });
+        let [a, b] = whole;
+        let spots = [spot(projects[0], at[0].0, a), spot(projects[1], at[1].0, b)];
+        found.push((100.0 + weight as f32, Item { text, at: spots, weight, seen: None }));
+    }
+    sorted(found)
+}
+
+/// The twins as points on a map, with the files along both sides.
+fn map_of(projects: [&Project; 2], twins: &[Twin]) -> (Vec<Match>, [Vec<Track>; 2]) {
+    let mut left: Vec<u32> = twins.iter().map(|t| t.at[0].file).collect();
+    left.sort_unstable();
+    left.dedup();
+    // The files of the rewrite are lined up by where most of their twins are in the original.
+    let mut middle: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    for (i, t) in twins.iter().enumerate() {
+        middle.entry(t.at[1].file).or_default().push(i);
+    }
+    let mut right: Vec<(usize, u32)> = middle.into_iter().map(|(file, at)| (at[at.len() / 2], file)).collect();
+    right.sort_unstable();
+    let files = [left, right.into_iter().map(|r| r.1).collect::<Vec<u32>>()];
+    let index = |n: usize, file: u32| files[n].iter().position(|f| *f == file).unwrap_or(0) as u32;
+    let matches = twins
+        .iter()
+        .map(|t| Match {
+            names: [0, 1].map(|n| function(projects[n], &t.at[n]).unwrap_or_default()),
+            files: [index(0, t.at[0].file), index(1, t.at[1].file)],
+            at: t.at.map(|p| p.func),
+            lines: t.at.map(|p| p.line),
+            likeness: t.likeness.min(1.0),
+        })
+        .collect();
+    let track = |n: usize| {
+        let one = |f: &u32| &projects[n].files[*f as usize];
+        files[n].iter().map(one).map(|f: &File| Track { path: clean(&f.path), functions: f.reading.funcs.len() }).collect()
+    };
+    (matches, [track(0), track(1)])
+}
+
+fn side_by_side(projects: [&Project; 2], c: &Comparison) -> Vec<SideBySide> {
+    let rare: HashSet<u64> = c.shared.iter().filter(|s| s.aside.is_none()).map(|s| s.hash).collect();
+    let length = |t: &Twin| {
+        let func = projects[0].files[t.at[0].file as usize].reading.funcs.get(t.at[0].func as usize);
+        func.map_or(0, |f| f.end_line.saturating_sub(f.line) + 1)
+    };
+    // The most telling ones are alike and neither tiny nor endless.
+    let mut twins: Vec<(f32, &Twin)> = c.twins.iter().map(|t| (t.likeness * (length(t).min(40) as f32).sqrt(), t)).collect();
+    twins.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| (a.1.at[0].file, a.1.at[0].func).cmp(&(b.1.at[0].file, b.1.at[0].func))));
+    twins.into_iter().take(TWINS).filter_map(|(_, t)| pair_of_code(projects, t, &rare)).collect()
+}
+
+fn pair_of_code(projects: [&Project; 2], t: &Twin, rare: &HashSet<u64>) -> Option<SideBySide> {
+    let file = |n: usize| &projects[n].files[t.at[n].file as usize];
+    let marks = |n: usize| file(n).reading.marks.iter().filter(move |m| m.func == t.at[n].func && rare.contains(&m.hash));
+    let hashes: [HashMap<u64, (u32, u32)>; 2] = [0, 1].map(|n| marks(n).map(|m| (m.hash, (m.start, m.end))).collect());
+    let mut code = [Vec::new(), Vec::new()];
+    let mut more = [0; 2];
+    for n in [0, 1] {
+        let (f, other) = (file(n), file(1 - n));
+        let func = f.reading.funcs.get(t.at[n].func as usize)?;
+        let both = |hash: &u64| hashes[0].contains_key(hash) && hashes[1].contains_key(hash);
+        let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+        for m in marks(n).filter(|m| both(&m.hash)) {
+            let range = m.start as usize..m.end as usize;
+            match m.kind {
+                Kind::Text | Kind::Comment => {
+                    // Marks the words that agree, not the whole comment.
+                    let (start, end) = hashes[1 - n][&m.hash];
+                    let theirs = other.text.get(start as usize..end as usize).unwrap_or("");
+                    let run = excerpt::common(f.text.get(range.clone()).unwrap_or(""), theirs);
+                    ranges.extend(run.map(|r| range.start + r[0].start..range.start + r[0].end));
+                }
+                Kind::Shape => {}
+                _ => ranges.push(range),
+            }
+        }
+        let lines: Vec<(usize, &str)> = lines_of(&f.text, func.line, func.end_line);
+        let (from, to) = (lines.first()?.0, lines.last().map(|l| l.0 + l.1.len())?);
+        // A marker is listed once for each function. The name can stand there more often.
+        let body = f.text.get(from..to).unwrap_or("");
+        for tok in crate::lex::lex(body, f.lang).iter().filter(|t| t.kind == crate::lex::Kind::Ident) {
+            let name = crate::words::canonical(tok.text(body));
+            if name.is_some_and(|name| both(&crate::marks::hash(Kind::Name, &name)) || both(&crate::marks::hash(Kind::Title, &name))) {
+                ranges.push(from + tok.start as usize..from + tok.end as usize);
+            }
+        }
+        let indent = lines.iter().filter(|l| !l.1.trim().is_empty()).map(|l| l.1.len() - l.1.trim_start_matches([' ', '\t']).len()).min();
+        more[n] = lines.len().saturating_sub(TWIN_LINES);
+        for (i, (start, line)) in lines.iter().take(TWIN_LINES).enumerate() {
+            code[n].push(code_line(func.line + i as u32, *start, line, indent.unwrap_or(0), &ranges));
+        }
+    }
+    let name = |n: usize| function(projects[n], &t.at[n]).unwrap_or_default();
+    let paths = [0, 1].map(|n| clean(&file(n).path));
+    Some(SideBySide { names: [name(0), name(1)], paths, likeness: t.likeness.min(1.0), code, more })
+}
+
+/// Lines `first` to `last` with the byte where each starts.
+fn lines_of(text: &str, first: u32, last: u32) -> Vec<(usize, &str)> {
+    let mut start = 0;
+    let mut out = Vec::new();
+    for (n, line) in text.split_inclusive('\n').enumerate() {
+        let number = n as u32 + 1;
+        if number > last {
+            break;
+        }
+        if number >= first {
+            out.push((start, line.trim_end_matches(['\n', '\r'])));
+        }
+        start += line.len();
+    }
+    out
+}
+
+fn code_line(number: u32, start: usize, line: &str, indent: usize, ranges: &[std::ops::Range<usize>]) -> CodeLine {
+    let skip = line.char_indices().map(|(i, _)| i).chain([line.len()]).take_while(|i| *i <= indent).last().unwrap_or(0);
+    let mut text = String::new();
+    let mut marks: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut length = 0;
+    for (i, c) in line[skip..].char_indices() {
+        if length >= WIDTH {
+            text.push('…');
+            break;
+        }
+        // Tabs become four spaces, so that both sides line up.
+        let width = if c == '\t' { 4 } else { 1 };
+        text.extend(std::iter::repeat_n(excerpt::visible(c), width));
+        let at = start + skip + i;
+        if ranges.iter().any(|r| r.contains(&at)) {
+            match marks.last_mut() {
+                Some(m) if m.end == length => m.end = length + width,
+                _ => marks.push(length..length + width),
+            }
+        }
+        length += width;
+    }
+    CodeLine { number, text, marks }
+}
+
+fn defence(projects: [&Project; 2], c: &Comparison) -> Defence {
+    let mut aside = Vec::new();
+    for reason in [Reason::Documented, Reason::Specified, Reason::Control, Reason::Data, Reason::Common] {
+        let of: Vec<&Shared> = c.shared.iter().filter(|s| s.aside == Some(reason)).collect();
+        if of.is_empty() {
+            continue;
+        }
+        let mut examples: Vec<String> = Vec::new();
+        // Names make better examples than fragments of sentences.
+        for kind in [Kind::Title, Kind::Name, Kind::Text, Kind::Comment] {
+            for s in of.iter().filter(|s| s.kind == kind).take(40) {
+                let text = flat(source(projects[0], &s.at[0]).trim_start_matches(['/', '*', '#', ' ', '\n', '"']), 50);
+                if examples.len() < 6 && !text.is_empty() && !examples.contains(&text) {
+                    examples.push(text);
+                }
+            }
+        }
+        aside.push(Aside { reason, count: of.len(), examples });
+    }
+    let shown =
+        |credits: Vec<Credit>| credits.into_iter().map(|c| Credit { path: clean(&c.path), text: clean(&c.text), ..c }).collect::<Vec<_>>();
+    let copyrights = origin::copyrights(projects[0]).into_iter().map(|line| (clean(&line), origin::keeps(projects[1], &line)));
+    Defence {
+        aside,
+        credits: [shown(origin::credits(projects[0], &projects[1].name)), shown(origin::credits(projects[1], &projects[0].name))],
+        claims: shown(origin::claims(projects[1])),
+        copyrights: copyrights.collect(),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::compare::{Rules, Sample, compare};
+    use crate::rarity::Table;
+
+    pub const ORIGINAL: &str = "\
+/* Find the hole vertex that is furthest to the left. */
+static int find_leftmost_hole(struct ring *start) {
+  int best_so_far = 0;
+  while (start != 0) {
+    if (start->x < best_so_far || start->steiner_flag) best_so_far = start->x * 40503;
+    start = start->next_vertex;
+  }
+  if (best_so_far > 9000) fail(\"polygon is larger than the grid cell\");
+  return best_so_far;
+}
+
+/* Splice the ring back together after the bridge was found. */
+int splice_bridge(struct ring *left_side, struct ring *right_side) {
+  if (left_side->winding > right_side->winding && right_side->steiner_flag) {
+    left_side->next_vertex = right_side;
+    right_side->prev_vertex = left_side;
+    return find_leftmost_hole(left_side) + 40503;
+  }
+  return -7;
+}
+
+/* Every chain keeps the vertex with the smallest winding number. */
+int prune_chain(struct ring *chain_head, int depth_budget) {
+  int pruned_total = 0;
+  for (; chain_head != 0; chain_head = chain_head->next_vertex) {
+    if (depth_budget-- <= 0) return pruned_total;
+    if (chain_head->winding < 3 || chain_head->steiner_flag) pruned_total += splice_bridge(chain_head, chain_head->prev_vertex);
+  }
+  return pruned_total;
+}
+";
+    pub const REWRITE: &str = "\
+\"\"\"Triangles.\"\"\"
+
+# Find the hole vertex that is furthest to the left.
+def findLeftmostHole(start):
+    bestSoFar = 0
+    while start is not None:
+        if start.x < bestSoFar or start.steinerFlag:
+            bestSoFar = start.x * 40503
+        start = start.nextVertex
+    if bestSoFar > 9000:
+        raise ValueError('polygon is larger than the grid cell')
+    return bestSoFar
+
+
+# Splice the ring back together after the bridge was found.
+def spliceBridge(leftSide, rightSide):
+    if leftSide.winding > rightSide.winding and rightSide.steinerFlag:
+        leftSide.nextVertex = rightSide
+        rightSide.prevVertex = leftSide
+        return findLeftmostHole(leftSide) + 40503
+    return -7
+
+
+# Every chain keeps the vertex with the smallest winding number.
+def pruneChain(chainHead, depthBudget):
+    prunedTotal = 0
+    while chainHead is not None:
+        depthBudget -= 1
+        if depthBudget < 0:
+            return prunedTotal
+        if chainHead.winding < 3 or chainHead.steinerFlag:
+            prunedTotal += spliceBridge(chainHead, chainHead.prevVertex)
+        chainHead = chainHead.nextVertex
+    return prunedTotal
+";
+
+    fn project(name: &str, files: &[(&str, &str)]) -> Project {
+        let mut p = Project::new(name);
+        for (path, text) in files {
+            p.add(path, text.as_bytes());
+        }
+        p.finish();
+        p
+    }
+
+    /// A report on two small projects, as an example for the outputs.
+    pub fn example() -> Report {
+        let mit = "MIT License\n\nCopyright (c) 2019 Ada Example\n\nPermission is hereby granted, free of charge, to any person";
+        let a = project("ada/ring", &[("src/ring.c", ORIGINAL), ("LICENSE", mit), ("README.md", "Uses `depth_budget`.\n")]);
+        let readme = "# ring.py\n\nA clean-room implementation, not derived from ring.\n";
+        let b = project("someone/ring.py", &[("ring/hole.py", REWRITE), ("README.md", readme), ("tests/test_x.py", "x = 1\n")]);
+        report(&a, &b)
+    }
+
+    fn report(a: &Project, b: &Project) -> Report {
+        let table = Table::parse(&Table::encode(1000, &[])).unwrap();
+        let c = compare(&Sample::new(a, &table), &Sample::new(b, &table), &Rules::default());
+        Report::new(a, b, &c, table.families())
+    }
+
+    fn exhibit(r: &Report, topic: Topic) -> &Exhibit {
+        r.exhibits.iter().find(|e| e.topic == topic).unwrap()
+    }
+
+    #[test]
+    fn describes_the_two_projects() {
+        let r = example();
+        let [a, b] = &r.parties;
+        assert_eq!((a.name.as_str(), b.name.as_str()), ("ada/ring", "someone/ring.py"));
+        assert_eq!(a.languages, [("C", ORIGINAL.lines().count())]);
+        assert_eq!(b.languages, [("Python", REWRITE.lines().count())]);
+        assert_eq!((a.functions, b.functions), (3, 3));
+        assert_eq!((a.counts.code, b.counts.tests), (1, 1));
+        assert_eq!((a.licence.as_deref(), b.licence.as_deref()), (Some("MIT"), None));
+        assert!(a.in_twins > 0.7 && a.in_twins <= 1.0, "{}", a.in_twins);
+    }
+
+    #[test]
+    fn has_a_row_for_each_kind_of_evidence() {
+        let r = example();
+        assert_eq!(r.rows.len(), 7);
+        let names = &r.rows[0];
+        assert_eq!(names.locus, Locus::Names);
+        assert!(names.count.shared * 10 > names.count.of * 8, "{names:?}");
+        assert!(names.index > 0.0 && names.ports[1] > names.others[1]);
+        assert_eq!(r.bands.len(), 5);
+        assert!(r.bands[0].1.iter().any(|b| b.own == [true, true] && !b.label.is_empty()));
+    }
+
+    #[test]
+    fn shows_names_as_they_are_written() {
+        let r = example();
+        let names = exhibit(&r, Topic::Names);
+        let item = names.items.iter().find(|i| i.text[0] == "best_so_far").expect("best_so_far");
+        assert_eq!(item.text[1], "bestSoFar");
+        assert_eq!((item.at[0].path.as_str(), item.at[1].path.as_str()), ("src/ring.c", "ring/hole.py"));
+        for (n, spot) in item.at.iter().enumerate() {
+            let marked: String = spot.code.text.chars().skip(spot.code.mark.start).take(spot.code.mark.len()).collect();
+            assert_eq!(marked, item.text[n]);
+        }
+        assert_eq!(item.seen, None);
+        // The name of a function is shown once, not a second time as a plain name.
+        assert_eq!(names.items.iter().filter(|i| i.text[0] == "splice_bridge").count(), 1);
+        // What the documentation mentions is not evidence.
+        assert!(names.items.iter().all(|i| i.text[0] != "depth_budget"));
+        // Several words say more than one.
+        assert!(names.items[0].text[0].contains('_'), "{:?}", names.items[0]);
+    }
+
+    #[test]
+    fn quotes_wording_once_and_in_full() {
+        let r = example();
+        let comments = exhibit(&r, Topic::Comments);
+        let quotes: Vec<&str> = comments.items.iter().map(|i| i.text[0].as_str()).collect();
+        assert!(quotes.contains(&"Find the hole vertex that is furthest to the left"), "{quotes:?}");
+        assert!(quotes.contains(&"Splice the ring back together after the bridge was found"), "{quotes:?}");
+        assert_eq!(quotes.len(), 3);
+        let messages = exhibit(&r, Topic::Messages);
+        assert_eq!(messages.items[0].text, ["polygon is larger than the grid cell", "polygon is larger than the grid cell"]);
+        assert_eq!(messages.items[0].at[1].line, 11);
+    }
+
+    #[test]
+    fn shows_odd_numbers() {
+        let r = example();
+        let numbers = exhibit(&r, Topic::Numbers);
+        assert_eq!(numbers.items[0].text, ["40503", "40503"]);
+    }
+
+    #[test]
+    fn puts_twins_side_by_side() {
+        let r = example();
+        let names: Vec<[&str; 2]> = r.matches.iter().map(|m| [m.names[0].as_str(), m.names[1].as_str()]).collect();
+        let expected = [["find_leftmost_hole", "findLeftmostHole"], ["splice_bridge", "spliceBridge"], ["prune_chain", "pruneChain"]];
+        assert_eq!(names, expected);
+        assert_eq!(r.matches[1].at, [1, 1]);
+        assert_eq!(r.tracks[0], [Track { path: "src/ring.c".into(), functions: 3 }]);
+        let first = r.side_by_side.iter().find(|s| s.names[0] == "find_leftmost_hole").unwrap();
+        assert_eq!(first.paths, ["src/ring.c", "ring/hole.py"]);
+        assert_eq!(first.code[0][0].number, 2);
+        assert_eq!(first.code[0][0].text, "static int find_leftmost_hole(struct ring *start) {");
+        assert_eq!(first.code[0].len(), 9);
+        let marked =
+            |l: &CodeLine| l.marks.iter().map(|m| l.text.chars().skip(m.start).take(m.len()).collect::<String>()).collect::<Vec<_>>();
+        // Nothing is common in the empty table of this test, so the parameter counts as well.
+        assert_eq!(marked(&first.code[0][0]), ["find_leftmost_hole", "start"]);
+        assert!(marked(&first.code[1][1]).contains(&"bestSoFar".to_string()), "{:?}", first.code[1][1]);
+        // Indentation stays, relative to the function.
+        assert!(first.code[1][1].text.starts_with("    bestSoFar"), "{:?}", first.code[1][1]);
+    }
+
+    #[test]
+    fn hears_the_defence() {
+        let r = example();
+        let documented = r.defence.aside.iter().find(|a| a.reason == Reason::Documented).unwrap();
+        assert_eq!((documented.count, documented.examples.as_slice()), (1, &["depth_budget".to_string()][..]));
+        assert_eq!(r.defence.claims.len(), 1);
+        assert_eq!(r.defence.credits[1].iter().map(|c| c.denied).collect::<Vec<_>>(), [true]);
+        assert_eq!(r.defence.copyrights, [("Copyright (c) 2019 Ada Example".to_string(), false)]);
+    }
+
+    #[test]
+    fn one_shared_file_is_a_partial_match() {
+        // Both projects have plenty of code of their own, and one file in common.
+        let own = |tag: &str, n: usize| {
+            let word = |i: usize| [i / 26 % 26, i % 26].map(|k| char::from(b'a' + k as u8)).iter().collect::<String>();
+            (0..n)
+                .map(|i| {
+                    let w = word(i * 11 + 5);
+                    format!(
+                        "def {tag}{w}Handler(self):\n    {tag}{w}State = self.{w}{tag}Count + {}\n    return {tag}{w}State\n",
+                        i * 37 + 1001
+                    )
+                })
+                .collect::<String>()
+        };
+        let (left, right) = (own("alpha", 400), own("omega", 400));
+        let a = project("a", &[("main.py", &left), ("ring.c", ORIGINAL)]);
+        let b = project("b", &[("app.py", &right), ("hole.py", REWRITE)]);
+        let r = report(&a, &b);
+        assert_eq!(r.score.verdict, Verdict::Partial, "{:?}", r.score);
+        let strong: Vec<_> = r.files.iter().filter(|f| f.strong).map(|f| f.paths.clone()).collect();
+        assert_eq!(strong, [["ring.c".to_string(), "hole.py".to_string()]]);
+        assert!(r.trimmed && !example().trimmed);
+    }
+
+    #[test]
+    fn unrelated_projects_make_an_empty_report() {
+        let r = report(&project("a", &[("ring.c", ORIGINAL)]), &project("b", &[("x.js", "export const hello = 'world';")]));
+        assert!(r.matches.is_empty() && r.exhibits.is_empty() && r.side_by_side.is_empty() && r.files.is_empty());
+        let r = report(&project("a", &[]), &project("b", &[]));
+        assert_eq!(r.score.verdict, Verdict::TooSmall);
+        assert_eq!(r.parties[0].in_twins, 0.0);
+    }
+
+    #[test]
+    fn hostile_text_is_made_harmless() {
+        let evil = ORIGINAL.replace("bridge was found", "bridge \u{1b}]0;x\u{7} was \u{202e}found");
+        let r = report(&project("a\u{1b}[2J", &[("src/\u{1b}[1mring.c", &evil)]), &project("b", &[("hole.py", REWRITE)]));
+        let shown = format!("{r:?}");
+        assert!(!shown.contains("\\u{1b}") && !shown.contains("\\u{7}") && !shown.contains("\\u{202e}"), "{shown}");
+    }
+}

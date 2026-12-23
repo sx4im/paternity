@@ -4,6 +4,7 @@
 
 pub mod calibration;
 pub mod compare;
+pub mod excerpt;
 pub mod lang;
 pub mod lex;
 pub mod marks;
@@ -12,8 +13,10 @@ pub mod origin;
 pub mod phrase;
 pub mod project;
 pub mod rarity;
+pub mod report;
 pub mod roles;
 pub mod score;
 pub mod segment;
 pub mod shape;
+pub mod term;
 pub mod words;

@@ -218,7 +218,10 @@ impl Reader<'_> {
     fn titles(&mut self, funcs: &[Func]) {
         for f in funcs {
             if let Some(name) = words::canonical(&f.name) {
-                self.add(hash(Kind::Title, &name), Kind::Title, f.start);
+                // Points to the name itself. `Ring::find` and `Ring.find` end in the token `find`.
+                let mut header = f.start..f.body.start.clamp(f.start, self.toks.len());
+                let named = |i: &usize| f.name.ends_with(self.toks[*i].text(self.src)) && self.toks[*i].kind == lex::Kind::Ident;
+                self.add(hash(Kind::Title, &name), Kind::Title, header.find(named).unwrap_or(f.start));
             }
         }
     }
@@ -535,6 +538,24 @@ mod tests {
                 read(src, lang);
                 read(&src.repeat(50), lang);
             }
+        }
+    }
+
+    #[test]
+    fn a_title_points_to_the_name() {
+        for (lang, src, name) in [
+            ("a.py", "def find_hole(x):\n    return x\n", "find_hole"),
+            ("a.js", "export async function findHole(x) { return x; }", "findHole"),
+            ("a.js", "const findHole = (x) => { return x; };", "findHole"),
+            ("a.rs", "impl Ring { pub fn find_hole(&self) -> u8 { 1 } }", "find_hole"),
+            ("a.cpp", "int Ring::findHole(int x) const { return x; }", "findHole"),
+            ("a.go", "func (r *Ring) FindHole(x int) int { return x }", "FindHole"),
+            ("a.java", "class R { @Override public int findHole(int x) { return x; } }", "findHole"),
+        ] {
+            let reading = read(src, crate::lang::detect(lang, src).unwrap());
+            let title = reading.marks.iter().find(|m| m.kind == Kind::Title).expect(src);
+            assert_eq!(&src[title.start as usize..title.end as usize], name, "{src}");
+            assert_eq!(title.func, 0);
         }
     }
 }

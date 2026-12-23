@@ -1,0 +1,42 @@
+//! Prints a report on two folders: `render ORIGINAL REWRITE [WIDTH] [full]`.
+
+use paternity::compare::{Rules, Sample, compare};
+use paternity::project::Project;
+use paternity::rarity::Table;
+use paternity::report::Report;
+use paternity::term::{Style, render};
+use std::path::Path;
+
+fn load(dir: &str) -> Project {
+    let mut p = Project::new(Path::new(dir).file_name().map_or("project".into(), |n| n.to_string_lossy().replacen('_', "/", 1)).as_str());
+    let mut stack = vec![Path::new(dir).to_path_buf()];
+    let mut files = Vec::new();
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let t = e.file_type().unwrap();
+            if t.is_dir() && e.file_name() != ".git" {
+                stack.push(e.path());
+            } else if t.is_file() {
+                files.push(e.path());
+            }
+        }
+    }
+    files.sort();
+    for f in files {
+        let bytes = std::fs::read(&f).unwrap_or_default();
+        p.add(&f.strip_prefix(dir).unwrap().to_string_lossy(), &bytes);
+    }
+    p.finish();
+    p
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (a, b) = (load(&args[0]), load(&args[1]));
+    let table = Table::parse(include_bytes!("../data/rarity.bin")).unwrap();
+    let c = compare(&Sample::new(&a, &table), &Sample::new(&b, &table), &Rules::default());
+    let r = Report::new(&a, &b, &c, table.families());
+    let width = args.get(2).and_then(|w| w.parse().ok()).unwrap_or(110);
+    let full = args.iter().any(|a| a == "full");
+    print!("{}", render(&r, Style { color: std::env::var_os("COLOR").is_some(), width, full }));
+}

@@ -7,10 +7,24 @@ use crate::compare::{Count, Finding, Locus};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     Match,
+    /// The projects as a whole do not match, but some of their files do.
+    Partial,
     Inconclusive,
     NoMatch,
     /// There is too little code to say anything.
     TooSmall,
+}
+
+impl Verdict {
+    pub fn title(self) -> &'static str {
+        match self {
+            Verdict::Match => "MATCH",
+            Verdict::Partial => "PARTIAL MATCH",
+            Verdict::Inconclusive => "INCONCLUSIVE",
+            Verdict::NoMatch => "NO MATCH",
+            Verdict::TooSmall => "TOO SMALL",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

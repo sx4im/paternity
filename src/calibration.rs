@@ -17,6 +17,30 @@ pub const LOCI: [(Locus, [f64; 2], [f64; 2]); 7] = [
 /// Turns the sum of the logs into a score.
 pub const SLOPE: f64 = 0.7508;
 
+/// What the middle 80% of ports and of independent projects share, in percent.
+pub const USUAL: [(Locus, [f32; 2], [f32; 2]); 7] = [
+    (Locus::Names, [21.8, 86.6], [0.0, 6.6]),
+    (Locus::Functions, [7.5, 89.2], [0.0, 7.2]),
+    (Locus::Messages, [0.0, 75.2], [0.0, 3.9]),
+    (Locus::Comments, [2.3, 84.1], [0.0, 0.2]),
+    (Locus::Flow, [3.9, 52.6], [0.0, 1.4]),
+    (Locus::Twins, [6.5, 74.5], [0.0, 1.2]),
+    (Locus::Order, [62.5, 100.0], [34.3, 64.8]),
+];
+
+/// Scores of known ports. No score comes from a fit that has seen the project.
+pub const PORTS: [u8; 56] = [
+    3, 12, 43, 79, 93, 95, 97, 97, 98, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+    99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+];
+
+/// Scores of independent projects that do the same job. No score comes from a fit that has seen the project.
+pub const OTHERS: [u8; 103] = [
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    2, 3, 3, 4, 4, 5, 9, 10, 12, 22, 22, 29, 33,
+];
+
 /// Some results of the script, to check the Rust version with.
 #[cfg(test)]
 pub const CHECKS: [(Locus, u32, u32, f64); 49] = [

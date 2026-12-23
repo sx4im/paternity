@@ -29,9 +29,10 @@ def read(path):
     rows = []
     for line in open(path):
         cells = line.rstrip("\n").split("\t")
-        row = {"kind": cells[0], "names": cells[1:3], "repos": {c.split(":")[0] for c in cells[1:3]}}
+        row = {"kind": cells[0], "names": cells[1:3], "repos": {c.split(":")[0] for c in cells[1:3]}, "all": {}}
         for cell in cells[3:]:
             name, value = cell.split("=")
+            row["all"][name] = [int(x) for x in value.split(":")[0].split("/")]
             shared, of = map(int, value.split(":")[1].split("/"))
             scale = max(1.0, of / MOST)
             row[name] = (shared / scale, of / scale)
@@ -75,6 +76,12 @@ def judge(job):
     return [index(row, unseen, locus) for locus in LOCI]
 
 
+def usual(rows, locus):
+    """The shared part in the middle 80% of these pairs, in percent."""
+    parts = [100 * r["all"][locus][0] / r["all"][locus][1] for r in rows if r["all"][locus][1] >= 5]
+    return [round(float(x), 1) for x in np.quantile(parts, (0.1, 0.9))] if parts else [0.0, 0.0]
+
+
 def main():
     rows = read(sys.argv[1])
     model = fit(rows)
@@ -106,6 +113,14 @@ def main():
             for locus in LOCI:
                 f.write(f"    (Locus::{locus}, {numbers(model[locus][0])}, {numbers(model[locus][1])}),\n")
             f.write(f"];\n\n/// Turns the sum of the logs into a score.\npub const SLOPE: f64 = {slope:.4f};\n")
+            groups = [[r for r in rows if r["kind"] in g] for g in (PORT, OTHER)]
+            f.write(f"\n/// What the middle 80% of ports and of independent projects share, in percent.\npub const USUAL: [(Locus, [f32; 2], [f32; 2]); {len(LOCI)}] = [\n")
+            for locus in LOCI:
+                f.write(f"    (Locus::{locus}, {usual(groups[0], locus)}, {usual(groups[1], locus)}),\n")
+            f.write("];\n")
+            for name, what, group in (("PORTS", "known ports", groups[0]), ("OTHERS", "independent projects that do the same job", groups[1])):
+                scores = sorted(min(99, max(1, round(r["score"]))) for r in group)
+                f.write(f"\n/// Scores of {what}. No score comes from a fit that has seen the project.\npub const {name}: [u8; {len(scores)}] = {scores};\n")
             # The same numbers as the constants above, or the check would fail on rounding.
             rounded = {x: tuple(np.round(p, 4) for p in model[x]) for x in LOCI}
             counts = [(0, 1), (1, 1), (3, 17), (0, 90), (60, 150), (700, 2100), (5, 4000)]
