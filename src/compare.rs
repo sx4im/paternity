@@ -31,7 +31,7 @@ pub enum Reason {
     Control,
     /// It differs only by a number from one that counts.
     Series,
-    /// Both call it and neither defines it.
+    /// It belongs to a library that both use: they call it, or names like it, and neither defines it.
     Library,
 }
 
@@ -44,7 +44,7 @@ impl Reason {
             Reason::Specified => "the specification mentions it",
             Reason::Control => "the independent project has it too",
             Reason::Series => "they differ only by a number from one that counts",
-            Reason::Library => "both call it and neither defines it, so a library does",
+            Reason::Library => "they belong to a library that both use",
         }
     }
 }
@@ -336,6 +336,12 @@ impl<'a> Sample<'a> {
         &self.entries[m.first as usize..m.last as usize]
     }
 
+    /// A marker as it is written where it was found first.
+    fn text(&self, marker: usize) -> &str {
+        let e = &self.entries(&self.markers[marker])[0];
+        &self.project.files[self.units[e.unit as usize].0 as usize].text[e.start as usize..e.end as usize]
+    }
+
     fn place(&self, e: &Entry) -> Place {
         let (file, func) = self.units[e.unit as usize];
         Place { file, func, line: e.line, start: e.start, end: e.end }
@@ -391,6 +397,45 @@ fn settle_series<'a>(a: &mut Side<'a>, b: &mut Side<'a>, joined: &[(usize, usize
             let m = &side.sample.markers[i];
             if m.series != 0 && side.counts(i) && *kept.entry((m.kind, m.series)).or_insert(m.hash) != m.hash {
                 side.aside[i] = Some(Reason::Series);
+            }
+        }
+    }
+}
+
+/// The first word of a name: `glfw` in `glfwInit`, `GLFW` in `GLFW_PRESS`. Where the next word
+/// starts can be unclear, as in `GLFWwindow` and `XMLParser`, so there can be two.
+fn first_words(name: &str) -> impl Iterator<Item = &str> {
+    let upper = name.bytes().take_while(u8::is_ascii_uppercase).count();
+    let lower = name.bytes().skip(upper).take_while(u8::is_ascii_lowercase).count();
+    let ends = if upper < 2 { [upper + lower, 0] } else { [upper, if lower > 0 { upper - 1 } else { 0 }] };
+    ends.into_iter().filter(|n| *n > 1).map(|n| &name[..n])
+}
+
+/// A library marks its names: `glfwInit`, `GLFW_PRESS`, `GLFWwindow`. If both projects call it, none of
+/// these names count.
+fn settle_libraries<'a>(a: &mut Side<'a>, b: &mut Side<'a>, joined: &[(usize, usize)]) {
+    const CALLS: u32 = 3;
+    let word = |name: &str| first_words(name).next().map(str::to_lowercase);
+    let mut called: HashMap<String, u32> = HashMap::new();
+    for (i, j) in joined {
+        if a.markers[*i].called && b.markers[*j].called {
+            word(a.text(*i)).into_iter().for_each(|w| *called.entry(w).or_default() += 1);
+        }
+    }
+    called.retain(|_, n| *n >= CALLS);
+    for side in [&*a, &*b] {
+        for i in (0..side.markers.len()).filter(|i| side.markers[*i].kind == Kind::Title) {
+            word(side.text(i)).into_iter().for_each(|w| _ = called.remove(&w));
+        }
+    }
+    if called.is_empty() {
+        return;
+    }
+    for side in [a, b] {
+        for i in 0..side.markers.len() {
+            let theirs = |s: &Side| first_words(s.text(i)).any(|w| called.contains_key(&w.to_lowercase()));
+            if side.markers[i].kind == Kind::Name && side.aside[i].is_none() && theirs(side) {
+                side.aside[i] = Some(Reason::Library);
             }
         }
     }
@@ -524,6 +569,7 @@ pub fn compare<'a>(original: &'a Sample<'a>, rewrite: &'a Sample<'a>, rules: &Ru
             }
         }
     }
+    settle_libraries(&mut a, &mut b, &joined);
     settle_series(&mut a, &mut b, &joined);
     let mut shared: Vec<Shared> = joined
         .iter()
@@ -981,6 +1027,38 @@ def flushTail(pendingBuffer, drainLimit):
         assert_eq!(shared(&a, &c, Kind::Name, None), ["probe_ledger"]);
         // Names that only one of them calls and nobody defines are left out as well.
         assert_eq!(all(&c, Locus::Names), (1, 2));
+    }
+
+    #[test]
+    fn a_library_marks_its_constants_and_types_too() {
+        let calls = "vexlInitCanvas(w); vexlSwapSurfaces(w); vexlPollKettles(w);";
+        let uses = "if (w == VEXL_KEY_ESCAPE || VEXLwindow == vexl3) gl = vexled_ledger;";
+        let a = project("a", &[("view.c", &format!("int open_sesame(int w) {{ {calls} {uses} return 0; }}"))]);
+        let b = project("b", &[("app.cpp", &format!("void Launch::pad(int w) {{ {calls} {uses} }}"))]);
+        let c = run(&a, &b);
+        assert_eq!(shared(&a, &c, Kind::Name, None), ["vexled_ledger"]);
+        assert_eq!(shared(&a, &c, Kind::Name, Some(Reason::Library)).len(), 6);
+
+        // Whoever defines names like these is the library.
+        let own = project("a", &[("view.c", &format!("int vexl_drain(int w) {{ {calls} {uses} return 0; }}"))]);
+        assert!(shared(&own, &run(&own, &b), Kind::Name, None).contains(&"VEXL_KEY_ESCAPE"));
+        // Two calls are a coincidence.
+        let two = "vexlInitCanvas(w); vexlSwapSurfaces(w);";
+        let a = project("a", &[("view.c", &format!("int open_sesame(int w) {{ {two} {uses} return 0; }}"))]);
+        assert!(shared(&a, &run(&a, &b), Kind::Name, None).contains(&"VEXL_KEY_ESCAPE"));
+    }
+
+    #[test]
+    fn finds_the_first_word_of_a_name() {
+        let first = |name: &str| first_words(name).map(|w| w.to_lowercase()).collect::<Vec<_>>();
+        assert_eq!(first("glfwInit"), ["glfw"]);
+        assert_eq!(first("GLFW_PRESS"), ["glfw"]);
+        assert_eq!(first("GLFWwindow"), ["glfw", "glf"]);
+        assert_eq!(first("XMLParser"), ["xmlp", "xml"]);
+        assert_eq!(first("glfw3"), ["glfw"]);
+        assert_eq!(first("PyObject"), ["py"]);
+        assert_eq!(first("_private"), Vec::<String>::new());
+        assert_eq!(first("élan"), Vec::<String>::new());
     }
 
     #[test]

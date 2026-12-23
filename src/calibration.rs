@@ -5,13 +5,13 @@ use crate::compare::Locus;
 
 /// For each kind of evidence, the beta distribution of the shared part in ports and in independent projects.
 pub const LOCI: [(Locus, [f64; 2], [f64; 2]); 7] = [
-    (Locus::Names, [1.7974, 1.5597], [1.0543, 43.6437]),
+    (Locus::Names, [1.7974, 1.5596], [1.0543, 43.6422]),
     (Locus::Functions, [1.3475, 1.1539], [0.4975, 28.0149]),
     (Locus::Messages, [0.6700, 1.2293], [0.4552, 39.5294]),
     (Locus::Comments, [0.9109, 1.1543], [4.3513, 5110.2952]),
     (Locus::Flow, [1.4824, 3.8790], [1.8510, 389.4683]),
     (Locus::Twins, [1.1469, 1.6366], [0.3634, 112.9334]),
-    (Locus::Order, [4.1172, 0.5432], [9.2565, 5.8913]),
+    (Locus::Order, [4.1173, 0.5432], [9.2565, 5.8913]),
 ];
 
 /// Turns the sum of the logs into a score.
@@ -29,27 +29,20 @@ pub const USUAL: [(Locus, [f32; 2], [f32; 2]); 7] = [
 ];
 
 /// Scores of known ports. No score comes from a fit that has seen the project.
-pub const PORTS: [u8; 56] = [
-    3, 12, 88, 96, 97, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
-    99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
-];
+pub const PORTS: [u8; 56] = [3, 12, 88, 96, 97, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99];
 
 /// Scores of independent projects that do the same job. No score comes from a fit that has seen the project.
-pub const OTHERS: [u8; 103] = [
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2,
-    3, 3, 4, 5, 6, 8, 9, 10, 11, 15, 28, 32, 34,
-];
+pub const OTHERS: [u8; 103] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3, 3, 4, 5, 6, 8, 9, 10, 11, 15, 28, 32, 34];
 
 /// Some results of the script, to check the Rust version with.
 #[cfg(test)]
 pub const CHECKS: [(Locus, u32, u32, f64); 49] = [
-    (Locus::Names, 0, 1, -0.27318),
+    (Locus::Names, 0, 1, -0.27319),
     (Locus::Names, 1, 1, 1.16530),
-    (Locus::Names, 3, 17, 0.42014),
+    (Locus::Names, 3, 17, 0.42009),
     (Locus::Names, 0, 90, -0.98538),
-    (Locus::Names, 60, 150, 1.74615),
-    (Locus::Names, 700, 2100, 1.71003),
+    (Locus::Names, 60, 150, 1.74613),
+    (Locus::Names, 700, 2100, 1.71001),
     (Locus::Names, 5, 4000, -0.99074),
     (Locus::Functions, 0, 1, -0.27782),
     (Locus::Functions, 1, 1, 1.25443),
@@ -87,10 +80,10 @@ pub const CHECKS: [(Locus, u32, u32, f64); 49] = [
     (Locus::Twins, 700, 2100, 1.78131),
     (Locus::Twins, 5, 4000, -0.95884),
     (Locus::Order, 0, 1, -0.41360),
-    (Locus::Order, 1, 1, 0.14443),
+    (Locus::Order, 1, 1, 0.14444),
     (Locus::Order, 3, 17, -0.00921),
     (Locus::Order, 0, 90, 0.00013),
-    (Locus::Order, 60, 150, 0.02842),
+    (Locus::Order, 60, 150, 0.02841),
     (Locus::Order, 700, 2100, 0.03133),
     (Locus::Order, 5, 4000, 0.00002),
 ];
