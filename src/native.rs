@@ -62,6 +62,10 @@ impl Host for Native {
         }
     }
 
+    fn tags(&mut self, source: &Source) -> Result<Vec<String>, String> {
+        source.remote.as_ref().map_or_else(|| Err("Only a repository on the web has tags.".into()), |remote| tags(remote, PROTOCOLS))
+    }
+
     fn write(&mut self, file: &str, bytes: &[u8]) -> Result<(), String> {
         // Better than to replace somebody's README.md.
         if fs::metadata(file).is_ok_and(|m| m.is_file()) && !is_report(file) {
@@ -136,6 +140,15 @@ fn name_of(root: &Path) -> std::io::Result<String> {
         return Ok(last);
     }
     Ok(typed.iter().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"))
+}
+
+/// All tags of a repository.
+fn tags(remote: &Remote, protocols: &[&str]) -> Result<Vec<String>, String> {
+    let dir = Temporary::new().map_err(|e| format!("There is no place for a temporary folder: {e}."))?;
+    git(&dir.0, protocols, &["init", "--quiet", "--bare", "--template="])?;
+    let list = git(&dir.0, protocols, &["ls-remote", "--quiet", "--tags", "--refs", "--", &remote.url]).map_err(|e| explain(remote, &e))?;
+    let list = String::from_utf8_lossy(&list).into_owned();
+    Ok(list.lines().filter_map(|l| l.split_once("\trefs/tags/")).map(|(_, tag)| tag.to_string()).collect())
 }
 
 /// A folder that is removed when it is no longer needed.
@@ -542,6 +555,17 @@ mod tests {
         assert_eq!(paths, ["../README.md", "LICENSE.txt", "k.c"]);
         remote.folder = Some("pkg/nope".into());
         assert!(fetched(&remote).unwrap_err().contains("pkg/nope"));
+    }
+
+    #[test]
+    fn lists_tags() {
+        let dir = Scratch::new("tags");
+        let remote = repository(&dir);
+        assert_eq!(tags(&remote, &["file"]).unwrap(), [""; 0]);
+        git(&dir.0, &["tag", "-am", "x", "v1.0"]);
+        git(&dir.0, &["tag", "pkg/v2"]);
+        assert_eq!(tags(&remote, &["file"]).unwrap(), ["pkg/v2", "v1.0"]);
+        assert!(tags(&remote, PROTOCOLS).is_err());
     }
 
     #[test]

@@ -39,26 +39,37 @@ pub struct Lineup {
     pub all: usize,
 }
 
+/// Something rare that the rewrite shares with a candidate.
+pub struct Mark {
+    /// Its identity.
+    pub hash: u64,
+    /// Its rarity.
+    pub bits: f32,
+    pub kind: Kind,
+    /// How the candidate writes it.
+    pub text: String,
+}
+
 /// A candidate with its markers, before the others are known.
 pub struct Seen {
-    candidate: Candidate,
-    /// Identity, rarity and spelling of each shared marker, rarest first.
-    marks: Vec<(u64, f32, String)>,
+    pub candidate: Candidate,
+    /// Rarest first, without control flow: that would say little to a reader.
+    pub marks: Vec<Mark>,
 }
 
 impl Seen {
     pub fn new(report: &Report, c: &Comparison, original: &Project) -> Seen {
-        let mut marks: Vec<(u64, f32, String)> = c
+        let mut marks: Vec<Mark> = c
             .shared
             .iter()
             .filter(|s| s.aside.is_none() && s.kind != Kind::Shape)
             .map(|s| {
                 let text = original.files[s.at[0].file as usize].text.get(s.at[0].start as usize..s.at[0].end as usize);
-                let name = matches!(s.kind, Kind::Name | Kind::Title);
-                (s.hash, s.bits, if name { flat(text.unwrap_or_default(), 40) } else { String::new() })
+                Mark { hash: s.hash, bits: s.bits, kind: s.kind, text: flat(text.unwrap_or_default(), 40) }
             })
             .collect();
-        marks.sort_by(|x, y| y.1.total_cmp(&x.1).then(y.2.len().cmp(&x.2.len())).then(x.2.cmp(&y.2)).then(x.0.cmp(&y.0)));
+        let length = |m: &Mark| std::cmp::Reverse(m.text.len());
+        marks.sort_by(|x, y| y.bits.total_cmp(&x.bits).then(length(x).cmp(&length(y))).then(x.text.cmp(&y.text)).then(x.hash.cmp(&y.hash)));
         let party = &report.parties[0];
         let candidate = Candidate {
             name: party.name.clone(),
@@ -77,15 +88,15 @@ impl Seen {
 impl Lineup {
     pub fn new(rewrite: String, commit: Option<String>, seen: Vec<Seen>) -> Lineup {
         let mut holders: HashMap<u64, u32> = HashMap::new();
-        seen.iter().flat_map(|s| &s.marks).for_each(|m| *holders.entry(m.0).or_default() += 1);
+        seen.iter().flat_map(|s| &s.marks).for_each(|m| *holders.entry(m.hash).or_default() += 1);
         let mut candidates: Vec<Candidate> = seen
             .into_iter()
             .map(|s| {
-                let alone: Vec<_> = s.marks.iter().filter(|m| holders[&m.0] == 1).collect();
+                let alone: Vec<&Mark> = s.marks.iter().filter(|m| holders[&m.hash] == 1).collect();
                 let mut examples: Vec<String> = Vec::new();
-                for (_, _, text) in alone.iter().filter(|m| !m.2.is_empty()) {
-                    if examples.len() < EXAMPLES && !examples.contains(text) {
-                        examples.push(text.clone());
+                for m in alone.iter().filter(|m| matches!(m.kind, Kind::Name | Kind::Title)) {
+                    if examples.len() < EXAMPLES && !examples.contains(&m.text) {
+                        examples.push(m.text.clone());
                     }
                 }
                 Candidate { alone: alone.len(), examples, ..s.candidate }
@@ -218,7 +229,8 @@ mod tests {
         let verdict = if score >= 80 { Verdict::Match } else { Verdict::NoMatch };
         let candidate =
             Candidate { name: name.into(), commit: None, score, verdict, twins: 7, shared: marks.len(), alone: 0, examples: vec![] };
-        Seen { candidate, marks: marks.iter().map(|m| (crate::marks::hash(Kind::Name, m), 11.0, m.to_string())).collect() }
+        let mark = |m: &&str| Mark { hash: crate::marks::hash(Kind::Name, m), bits: 11.0, kind: Kind::Name, text: m.to_string() };
+        Seen { candidate, marks: marks.iter().map(mark).collect() }
     }
 
     fn words(from: usize, to: usize) -> Vec<String> {

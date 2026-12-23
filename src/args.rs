@@ -24,6 +24,11 @@ pub enum Command {
         rewrite: Source,
         candidates: Vec<Source>,
     },
+    /// Finds out which version of a project a rewrite was made from.
+    When {
+        rewrite: Source,
+        original: Source,
+    },
     Help,
     Version,
 }
@@ -52,7 +57,8 @@ A paternity test for code. It finds out whether one project was derived from ano
 even if it was rewritten in a different programming language.
 
   paternity <original> <rewrite>            compare two projects
-  paternity who <rewrite> <candidate>...    find the one that a rewrite comes from
+  paternity who <rewrite> <candidate>...    find the project that a rewrite comes from
+  paternity when <rewrite> <original>       find the version that it was made from
 
 A project is a folder, owner/repo on GitHub, or an https link to a git repository.
 Add @ref for a branch, tag or commit, and :folder for a part of the project.
@@ -60,6 +66,7 @@ Add @ref for a branch, tag or commit, and :folder for a part of the project.
   paternity mapbox/earcut mapbox/earcut.hpp
   paternity ./original ./rewrite -o report.html
   paternity owner/repo@v2.1:packages/core ../rewrite --json
+  paternity when executablebooks/markdown-it-py markdown-it/markdown-it
 
 Options
   -o, --out FILE       write a report, as .html, .md, .json, .svg or .txt
@@ -97,7 +104,7 @@ pub fn parse(args: &[String]) -> Result<Request, String> {
         width: None,
     };
     let mut projects: Vec<Source> = Vec::new();
-    let mut who = false;
+    let (mut who, mut when) = (false, false);
     let mut version = false;
     let mut help = args.is_empty();
     let mut args = args.iter();
@@ -105,10 +112,12 @@ pub fn parse(args: &[String]) -> Result<Request, String> {
     while let Some(arg) = args.next() {
         let is_option = arg.starts_with('-') && arg.len() > 1 && !only_projects;
         if !is_option {
+            let command = projects.is_empty() && !who && !when && !only_projects;
             match arg.as_str() {
-                "who" if projects.is_empty() && !who => who = true,
-                "help" if projects.is_empty() => help = true,
-                "version" if projects.is_empty() => version = true,
+                "who" if command => who = true,
+                "when" if command => when = true,
+                "help" if command => help = true,
+                "version" if command => version = true,
                 _ => projects.push(Source::parse(arg)?),
             }
             continue;
@@ -170,6 +179,16 @@ pub fn parse(args: &[String]) -> Result<Request, String> {
         _ if version => Command::Version,
         (Some(rewrite), Some(first)) if who => Command::Who { rewrite, candidates: std::iter::once(first).chain(projects).collect() },
         _ if who => return Err(format!("Give the rewrite and at least one candidate. {HINT}")),
+        (Some(rewrite), Some(original)) if when && count == 2 => {
+            if request.fail_at.is_some() {
+                return Err(format!("--fail-at works with two projects and with who. {HINT}"));
+            }
+            if original.remote.as_ref().is_some_and(|r| r.reference.is_some()) {
+                return Err(format!("Leave out the version of {}. This command tries its releases.", original.text));
+            }
+            Command::When { rewrite, original }
+        }
+        _ if when => return Err(format!("Give the rewrite and the original. {HINT}")),
         (Some(original), Some(rewrite)) if count == 2 => Command::Compare { original, rewrite },
         _ => return Err(format!("Give two projects, the original first. This is {count}. {HINT}")),
     };
@@ -280,5 +299,19 @@ mod tests {
         assert_eq!(run("a b --no-color").unwrap().color, Some(false));
         assert_eq!(run("a b --color").unwrap().color, Some(true));
         assert_eq!(run("a b --width 72").unwrap().width, Some(72));
+    }
+
+    #[test]
+    fn when_takes_a_rewrite_and_an_original() {
+        let r = run("when us/port them/lib --json").unwrap();
+        assert_eq!(r.command, Command::When { rewrite: source("us/port"), original: source("them/lib") });
+        assert!(run("when us/port").unwrap_err().contains("Give the rewrite and the original"));
+        assert!(run("when us/port a/b c/d").is_err());
+        assert!(run("when us/port them/lib@v2").unwrap_err().contains("Leave out the version"));
+        assert!(run("when us/port them/lib --fail-at 80").is_err());
+        // The rewrite can have one.
+        assert!(run("when us/port@v3 them/lib:src").is_ok());
+        // A project can have this name too.
+        assert_eq!(run("-- when who").unwrap().command, Command::Compare { original: source("when"), rewrite: source("who") });
     }
 }

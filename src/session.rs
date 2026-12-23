@@ -4,6 +4,7 @@
 use crate::args::{self, Command, Format, Request};
 use crate::compare::{Rules, Sample, compare};
 use crate::excerpt::clean;
+use crate::history::History;
 use crate::html;
 use crate::json;
 use crate::lineup::{Candidate, Lineup, Seen};
@@ -15,6 +16,8 @@ use crate::report::Report;
 use crate::score::Verdict;
 use crate::source::Source;
 use crate::term::{self, Style};
+use crate::versions;
+use std::collections::BTreeMap;
 
 /// A project that the host has found.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -32,6 +35,8 @@ pub trait Host {
     /// Reads some files of the project that was opened last. Nothing for a file that can't be read.
     fn read(&mut self, files: &[usize]) -> Result<Vec<Option<Vec<u8>>>, String>;
     fn write(&mut self, file: &str, bytes: &[u8]) -> Result<(), String>;
+    /// The names of all tags of a project on the web.
+    fn tags(&mut self, source: &Source) -> Result<Vec<String>, String>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -71,6 +76,7 @@ fn act(request: &Request, terminal: Terminal, host: &mut dyn Host, o: &mut Outco
         Command::Help => o.out = args::HELP.to_string(),
         Command::Version => o.out = format!("paternity {}\n", env!("CARGO_PKG_VERSION")),
         Command::Compare { original, rewrite } => compare_two(request, [original, rewrite], terminal, host, o)?,
+        Command::When { rewrite, original } => history(request, rewrite, original, terminal, host, o)?,
         Command::Who { rewrite, candidates } => line_up(request, rewrite, candidates, terminal, host, o)?,
     }
     Ok(())
@@ -100,6 +106,94 @@ fn compare_two(request: &Request, sources: [&Source; 2], terminal: Terminal, hos
     Ok(())
 }
 
+/// Several projects at once have no page and no picture.
+fn only_text(request: &Request) -> Result<(), String> {
+    if request.files.iter().any(|f| matches!(f.0, Format::Html | Format::Svg)) {
+        return Err("This command writes text, Markdown and JSON. For a page or a picture, compare two projects.".into());
+    }
+    Ok(())
+}
+
+/// Tries the releases of the original.
+fn history(
+    request: &Request,
+    rewrite: &Source,
+    original: &Source,
+    terminal: Terminal,
+    host: &mut dyn Host,
+    o: &mut Outcome,
+) -> Result<(), String> {
+    only_text(request)?;
+    let what = clean(&original.text);
+    let Some(remote) = &original.remote else {
+        return Err(format!("Give {what} as owner/repo or as a link. This command fetches its releases."));
+    };
+    let mut releases = versions::releases(&host.tags(original)?);
+    releases.retain(|tag| remote.at(tag).is_some());
+    if releases.is_empty() {
+        return Err(format!("{what} has no tags that look like versions."));
+    }
+    let table = table()?;
+    let rewrite = load(host, rewrite)?;
+    let controls = request.controls.iter().map(|s| load(host, s)).collect::<Result<Vec<_>, _>>()?;
+    let specs = request.specs.iter().map(|s| load_spec(host, s)).collect::<Result<Vec<_>, _>>()?;
+    let rules = Rules { controls: &controls, specs: &specs };
+    let sample = Sample::new(&rewrite, &table);
+    let mut seen: BTreeMap<usize, Seen> = BTreeMap::new();
+    let mut counts: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut failed = None;
+    loop {
+        let now = versions::next(releases.len(), &counts);
+        if now.is_empty() {
+            break;
+        }
+        for i in now {
+            // Old versions can lack the folder, or hold no code yet.
+            let project = remote.at(&releases[i]).ok_or_else(String::new).and_then(|source| load(host, &source));
+            let count = match project {
+                Ok(original) => {
+                    let comparison = compare(&Sample::new(&original, &table), &sample, &rules);
+                    let new = Seen::new(&Report::new(&original, &rewrite, &comparison, table.families()), &comparison, &original);
+                    let count = new.marks.len();
+                    seen.insert(i, new);
+                    count
+                }
+                Err(e) => {
+                    failed.get_or_insert(e);
+                    0
+                }
+            };
+            counts.insert(i, count);
+        }
+    }
+    if seen.is_empty() {
+        return Err(failed.unwrap_or_default());
+    }
+    let tried = seen.into_iter().map(|(i, s)| (releases[i].clone(), s)).collect();
+    let history = History::new(remote.name.clone(), rewrite.name.clone(), rewrite.commit.clone(), releases.len(), tried);
+    print(request, terminal, host, o, &|format, width| match format {
+        Format::Json => history.json(),
+        Format::Markdown => history.markdown(),
+        _ => history.text(width),
+    })
+}
+
+/// Prints and writes something that comes as text, Markdown or JSON.
+fn print(
+    request: &Request,
+    terminal: Terminal,
+    host: &mut dyn Host,
+    o: &mut Outcome,
+    render: &dyn Fn(Format, usize) -> String,
+) -> Result<(), String> {
+    o.out = render(request.print, request.width.unwrap_or(terminal.width));
+    for (format, file) in &request.files {
+        host.write(file, render(*format, 100).as_bytes())?;
+        o.err.push_str(&format!("Wrote {}\n", clean(file)));
+    }
+    Ok(())
+}
+
 fn line_up(
     request: &Request,
     rewrite: &Source,
@@ -108,10 +202,7 @@ fn line_up(
     host: &mut dyn Host,
     o: &mut Outcome,
 ) -> Result<(), String> {
-    let mut formats = request.files.iter().map(|f| f.0).chain([request.print]);
-    if formats.any(|f| matches!(f, Format::Html | Format::Svg)) {
-        return Err("`paternity who` writes text, Markdown and JSON. For a page or a picture, compare two projects.".into());
-    }
+    only_text(request)?;
     let table = table()?;
     let rewrite = load(host, rewrite)?;
     let controls = request.controls.iter().map(|s| load(host, s)).collect::<Result<Vec<_>, _>>()?;
@@ -125,16 +216,11 @@ fn line_up(
         seen.push(Seen::new(&Report::new(&original, &rewrite, &comparison, table.families()), &comparison, &original));
     }
     let lineup = Lineup::new(rewrite.name.clone(), rewrite.commit.clone(), seen);
-    let render = |format: Format, width: usize| match format {
+    print(request, terminal, host, o, &|format, width| match format {
         Format::Json => lineup.json(),
         Format::Markdown => lineup.markdown(),
         _ => lineup.text(width),
-    };
-    o.out = render(request.print, request.width.unwrap_or(terminal.width));
-    for (format, file) in &request.files {
-        host.write(file, render(*format, 100).as_bytes())?;
-        o.err.push_str(&format!("Wrote {}\n", clean(file)));
-    }
+    })?;
     let related = |c: &Candidate, least: u8| c.verdict == Verdict::Partial || (c.verdict != Verdict::TooSmall && c.score >= least);
     if request.fail_at.is_some_and(|least| lineup.candidates.iter().any(|c| related(c, least))) {
         o.code = 1;
@@ -208,7 +294,6 @@ fn in_batches(host: &mut dyn Host, opened: &Opened, wanted: &[usize], mut take: 
 mod tests {
     use super::*;
     use crate::report::tests::{ORIGINAL, REWRITE};
-    use std::collections::BTreeMap;
 
     type Files = Vec<(String, Vec<u8>)>;
 
@@ -236,6 +321,10 @@ mod tests {
             }
             self.written.insert(file.into(), String::from_utf8(bytes.to_vec()).unwrap());
             Ok(())
+        }
+        fn tags(&mut self, source: &Source) -> Result<Vec<String>, String> {
+            let start = format!("{}@", source.text);
+            Ok(self.projects.keys().filter_map(|k| k.strip_prefix(&start)).map(String::from).collect())
         }
     }
 
@@ -345,5 +434,38 @@ mod tests {
         let (o, host) = go("who new old -o who.html");
         assert_eq!((o.code, host.written.len(), host.reads.len()), (2, 0, 0));
         assert!(o.err.contains("compare two projects"));
+    }
+
+    #[test]
+    fn when_finds_the_version() {
+        let mut host = fake();
+        // The original grew a function at a time, and lost its wording later.
+        let functions: Vec<&str> = ORIGINAL.split_inclusive("\n}\n").collect();
+        let versions = [("v0.1.0", 1, false), ("v0.2.0", 2, false), ("v1.0.0", functions.len(), false), ("v2.0.0", functions.len(), true)];
+        for (tag, count, changed) in versions {
+            let mut text = functions[..count].concat();
+            if changed {
+                text = text.replace("best", "leading").replace("flag", "mark").replace("chain", "strand");
+            }
+            host.projects.insert(format!("a/ring@{tag}"), vec![("ring.c".into(), text.into_bytes())]);
+        }
+        host.projects.insert("a/ring@nightly".into(), vec![]);
+        host.projects.insert("a/ring@v0.0.1".into(), vec![("README".into(), b"Soon.".to_vec())]);
+        let args = |line: &str| line.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let terminal = Terminal { color: false, width: 100 };
+        let o = run(&args("when new a/ring -o when.md -o when.json"), terminal, &mut host);
+        assert_eq!((o.code, o.err.as_str()), (0, "Wrote when.md\nWrote when.json\n"), "{}", o.out);
+        assert!(o.out.contains("v1.0.0 fits best. Check what was fixed after v1.0.0"), "{}", o.out);
+        assert!(o.out.contains("Not newer:") && o.out.contains("no longer in v2.0.0"), "{}", o.out);
+        assert!(!o.out.contains("nightly") && !o.out.contains("v0.0.1"), "{}", o.out);
+        assert!(host.written["when.json"].contains("\"best\": [\n    \"v1.0.0\"\n  ]"), "{}", host.written["when.json"]);
+        for (line, reason) in [
+            ("when new old", "Give old as owner/repo or as a link"),
+            ("when new b/none", "b/none has no tags that look like versions"),
+            ("when new a/ring -o when.html", "compare two projects"),
+        ] {
+            let o = run(&args(line), terminal, &mut host);
+            assert!(o.code == 2 && o.err.contains(reason), "{line}: {}", o.err);
+        }
     }
 }

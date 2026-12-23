@@ -43,6 +43,15 @@ impl Source {
     }
 }
 
+impl Remote {
+    /// The same project at a tag that its server told us about.
+    pub fn at(&self, tag: &str) -> Option<Source> {
+        let repo = &self.name[..self.name.find(['@', ':']).unwrap_or(self.name.len())];
+        let remote = remote(self.url.clone(), repo, Some(tag), self.folder.as_deref()).ok()?;
+        Some(Source { text: remote.name.clone(), remote: Some(remote) })
+    }
+}
+
 const HOSTS: [&str; 5] = ["github.com", "www.github.com", "gitlab.com", "codeberg.org", "bitbucket.org"];
 
 /// Whether a text can only be a path.
@@ -226,5 +235,18 @@ mod tests {
             assert!(!error.is_empty() && !error.contains('\u{1b}'), "{text:?}: {error}");
             assert!(!error.contains("secret"), "{error}");
         }
+    }
+
+    #[test]
+    fn goes_to_a_tag() {
+        let r = Source::parse("a/b:src/core").unwrap().remote.unwrap();
+        let at = r.at("v1.2").unwrap();
+        assert_eq!(at.text, "a/b@v1.2:src/core");
+        assert_eq!(at, Source::parse("a/b@v1.2:src/core").unwrap());
+        // A server can send any name.
+        for tag in ["", "-x", "--upload-pack=x", "a:b", "a b", "+x", "^x", "a..b", "x\n", "refs/../x"] {
+            assert_eq!(r.at(tag), None, "{tag:?}");
+        }
+        assert_eq!(Source::parse("https://gitlab.com/a/b/c").unwrap().remote.unwrap().at("v1").unwrap().text, "a/b/c@v1");
     }
 }
