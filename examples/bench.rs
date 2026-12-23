@@ -1,11 +1,12 @@
 //! Compares every pair in a list and prints what was counted. Feeds `bench/calibrate.py`.
 //!
-//! usage: cargo run --release --example bench -- counts|files|show|cross PAIRS REPOS OUT
+//! usage: cargo run --release --example bench -- counts|files|show|origin|cross PAIRS REPOS OUT
 //!
 //! `files` lists the best matching files, `show` everything two projects share, `cross` compares every project with every other.
 //! A project is `owner/repo`, or `owner/repo:folder`. REPOS holds one folder `owner_repo` for each.
 
-use paternity::compare::{Comparison, Rules, Sample, compare};
+use paternity::compare::{Comparison, Pair, Rules, Sample, compare};
+use paternity::origin;
 use paternity::project::Project;
 use paternity::rarity::Table;
 use paternity::score::score;
@@ -73,27 +74,14 @@ fn describe(c: &Comparison) -> String {
     line
 }
 
-/// The best matching files of a comparison, one per line.
-fn files(a: &Project, b: &Project, c: &Comparison) -> String {
+/// The best matching files, with what they share by kind.
+fn files(a: &Project, b: &Project, c: &Comparison, least: u32) -> String {
     let path = |p: &Project, f: u32| p.files[f as usize].path.clone();
-    c.pairs
-        .iter()
-        .take(12)
-        .map(|p| {
-            let mut kinds = [0u32; 7];
-            for s in c.shared.iter().filter(|s| s.aside.is_none() && s.at[0].file == p.files[0] && s.at[1].file == p.files[1]) {
-                kinds[s.kind as usize] += 1;
-            }
-            format!(
-                "    {}/{} {:.0} bits {kinds:?}  {} ~ {}\n",
-                p.count.shared,
-                p.count.of,
-                p.bits,
-                path(a, p.files[0]),
-                path(b, p.files[1])
-            )
-        })
-        .collect()
+    let line = |p: &Pair| {
+        let (a, b) = (path(a, p.files[0]), path(b, p.files[1]));
+        format!("    {}/{} {:.0} bits {:?}  {a} ~ {b}\n", p.count.shared, p.count.of, p.bits, p.kinds)
+    };
+    c.pairs.iter().filter(|p| p.count.shared >= least).take(12).map(line).collect()
 }
 
 /// Everything the two have in common that counts, by kind, rarest first.
@@ -113,7 +101,7 @@ fn show(a: &Project, b: &Project, c: &Comparison) -> String {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [mode, pairs, repos, out] = args.as_slice() else {
-        eprintln!("usage: bench counts|files|show|cross PAIRS REPOS OUT");
+        eprintln!("usage: bench counts|files|show|origin|cross PAIRS REPOS OUT");
         std::process::exit(2);
     };
     let table = Table::parse(include_bytes!("../data/rarity.bin")).unwrap();
@@ -134,18 +122,27 @@ fn main() {
         }),
         "files" => parallel(&rows, |r| {
             let (a, b) = (&samples[r[1]], &samples[r[2]]);
-            format!("{}\t{}\t{}\n{}", r[0], r[1], r[2], files(a.project, b.project, &compare(a, b, &rules)))
+            format!("{}\t{}\t{}\n{}", r[0], r[1], r[2], files(a.project, b.project, &compare(a, b, &rules), 0))
         }),
         "show" => parallel(&rows, |r| {
             let (a, b) = (&samples[r[1]], &samples[r[2]]);
             format!("{}\t{}\t{}\n{}", r[0], r[1], r[2], show(a.project, b.project, &compare(a, b, &rules)))
+        }),
+        "origin" => parallel(&rows, |r| {
+            let (a, b) = (samples[r[1]].project, samples[r[2]].project);
+            let credits = origin::credits(b, r[1]);
+            let first = credits.first().map_or(String::new(), |c| format!("{}:{}  {}", c.path, c.line, c.text));
+            let kept = origin::copyrights(a).first().map(|c| (c.clone(), origin::keeps(b, c)));
+            let licences = (origin::licence(a), origin::licence(b));
+            format!("{}\t{}\t{}\t{}\t{licences:?}\t{kept:?}\t{first}\n", r[0], r[1], r[2], credits.len())
         }),
         // Every project against every other. Nearly all of these have nothing to do with each other.
         _ => {
             let jobs: Vec<(&str, &str)> = names.iter().flat_map(|a| names.iter().map(move |b| (*a, *b))).filter(|(a, b)| a < b).collect();
             parallel(&jobs, |(a, b)| {
                 let c = compare(&samples[a], &samples[b], &rules);
-                format!("{}\t{a}\t{b}{}\n", score(&c.findings).value, describe(&c))
+                let files = files(samples[a].project, samples[b].project, &c, 12);
+                format!("{}\t{a}\t{b}{}\n{files}", score(&c.findings).value, describe(&c))
             })
         }
     };

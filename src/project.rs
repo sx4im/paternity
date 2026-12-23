@@ -48,6 +48,8 @@ pub struct Project {
     pub public_words: String,
     /// Documentation as written, with its path.
     pub prose: Vec<(String, String)>,
+    /// Package manifests and odd licence files, as written. They take no part in the comparison.
+    pub manifests: Vec<(String, String)>,
 }
 
 impl Project {
@@ -63,6 +65,9 @@ impl Project {
                 c.too_large += 1
             }
         };
+        if matches!(role, Role::Other | Role::Code) && is_manifest(path) && bytes.len() <= MAX_PROSE {
+            self.manifests.push((path.replace('\\', "/"), String::from_utf8_lossy(bytes).into_owned()));
+        }
         match role {
             Role::Other => {}
             Role::Vendored => self.counts.vendored += 1,
@@ -133,6 +138,7 @@ impl Project {
         self.public_words.push(' ');
         self.files.sort_by(|a, b| (a.test, &a.path).cmp(&(b.test, &b.path)));
         self.prose.sort();
+        self.manifests.sort();
     }
 
     /// Which of these phrases the documentation contains, word for word.
@@ -150,6 +156,16 @@ impl Project {
         }
         found
     }
+}
+
+/// Files that describe a package, and licence files with an unusual name.
+pub(crate) fn is_manifest(path: &str) -> bool {
+    let file = path.rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
+    matches!(
+        file.as_str(),
+        "package.json" | "cargo.toml" | "pyproject.toml" | "setup.py" | "setup.cfg" | "composer.json" | "pom.xml" | "pubspec.yaml"
+    ) || [".gemspec", ".nuspec", ".csproj", ".podspec", ".cabal", ".opam"].iter().any(|e| file.ends_with(e))
+        || ["license.", "licence.", "copying.", "notice."].iter().any(|s| file.starts_with(s))
 }
 
 #[cfg(test)]

@@ -95,7 +95,22 @@ pub struct Twin {
 pub struct Pair {
     pub files: [u32; 2],
     pub count: Count,
+    /// What is shared, by [`Kind`].
+    pub kinds: [u32; 7],
     pub bits: f32,
+}
+
+impl Pair {
+    /// Do the two files share code, whatever the rest of the projects do?
+    ///
+    /// Files that follow the same standard can share a hundred names or a table of numbers. Those
+    /// that share code also share comments or control flow. `bench/README.md` has the measurements.
+    pub fn is_strong(&self) -> bool {
+        let of = |kind: Kind| self.kinds[kind as usize];
+        let (shapes, others) = (of(Kind::Shape), self.count.shared - of(Kind::Shape));
+        let substance = of(Kind::Comment) >= 5 || (shapes >= 10 && others >= 3) || shapes >= 60;
+        self.count.shared >= 20 && self.count.shared * 4 >= self.count.of && substance
+    }
 }
 
 #[derive(Debug, Default)]
@@ -590,7 +605,7 @@ fn pairs(a: &Side, b: &Side, joined: &[(usize, usize)], shared: &[Shared]) -> Ve
         n
     };
     let (in_a, in_b) = (sizes(a), sizes(b));
-    let mut found: BTreeMap<(u32, u32), (u32, f32)> = BTreeMap::new();
+    let mut found: BTreeMap<(u32, u32), ([u32; 7], f32)> = BTreeMap::new();
     for (&(i, j), s) in joined.iter().zip(shared).filter(|(_, s)| s.aside.is_none()) {
         let (left, right) = (a.files(&a.markers[i]), b.files(&b.markers[j]));
         if left.len() * right.len() > PAIR as usize {
@@ -599,14 +614,18 @@ fn pairs(a: &Side, b: &Side, joined: &[(usize, usize)], shared: &[Shared]) -> Ve
         for x in &left {
             for y in &right {
                 let sum = found.entry((*y, *x)).or_default();
-                sum.0 += 1;
+                sum.0[s.kind as usize] += 1;
                 sum.1 += s.bits;
             }
         }
     }
     let mut best: Vec<Pair> = Vec::new();
-    for ((y, x), (n, bits)) in found.into_iter().filter(|(_, (n, _))| *n >= PAIR) {
-        let pair = Pair { files: [x, y], count: Count { shared: n, of: in_a[x as usize].min(in_b[y as usize]) }, bits };
+    for ((y, x), (kinds, bits)) in found {
+        let shared = kinds.iter().sum();
+        if shared < PAIR {
+            continue;
+        }
+        let pair = Pair { files: [x, y], count: Count { shared, of: in_a[x as usize].min(in_b[y as usize]) }, kinds, bits };
         match best.last_mut() {
             Some(last) if last.files[1] == y => {
                 if pair.bits > last.bits {
@@ -885,6 +904,22 @@ def flushTail(pendingBuffer, drainLimit):
         assert_eq!(all(&run(&a, &same), Locus::Order), (7, 7));
         let (k, n) = all(&run(&a, &mixed), Locus::Order);
         assert!(n == 7 && k <= 4, "{k} of {n}");
+    }
+
+    #[test]
+    fn a_file_pair_needs_more_than_names() {
+        let pair = |shared: u32, of: u32, kinds: [u32; 7]| Pair { files: [0, 0], count: Count { shared, of }, kinds, bits: 0.0 };
+        // Two programs that list the same CSS properties, or draw the same table of reversed bits.
+        assert!(!pair(106, 116, [106, 0, 0, 0, 0, 0, 0]).is_strong());
+        assert!(!pair(102, 351, [0, 0, 0, 0, 102, 0, 0]).is_strong());
+        assert!(!pair(26, 79, [0, 0, 0, 0, 0, 0, 26]).is_strong());
+        // Real ones: wording, or control flow together with something else, or a lot of control flow.
+        assert!(pair(21, 54, [3, 0, 0, 0, 0, 18, 0]).is_strong());
+        assert!(pair(22, 51, [2, 2, 2, 0, 0, 0, 16]).is_strong());
+        assert!(pair(64, 96, [4, 0, 0, 0, 0, 0, 60]).is_strong());
+        // Too few, or a small part of both files.
+        assert!(!pair(12, 14, [0, 0, 0, 0, 0, 12, 0]).is_strong());
+        assert!(!pair(136, 818, [3, 0, 0, 1, 0, 1, 131]).is_strong());
     }
 
     #[test]

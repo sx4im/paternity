@@ -1,0 +1,839 @@
+//! What a project says about where it comes from: credits, licence and copyright lines.
+
+use crate::project::Project;
+
+/// A sentence that names another project as a source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Credit {
+    pub path: String,
+    pub line: u32,
+    pub text: String,
+    /// The sentence says that it does not come from there.
+    pub denied: bool,
+}
+
+/// Credits shown per project.
+pub const MOST: usize = 6;
+/// Longest sentence shown.
+const WIDTH: usize = 240;
+/// Words between the verb and the name, at most.
+const REACH: usize = 10;
+
+/// These say where code comes from when `from` stands between them and the name.
+const MOVED: &[&str] = &[
+    "ported",
+    "port",
+    "translated",
+    "transliterated",
+    "rewritten",
+    "converted",
+    "adapted",
+    "derived",
+    "copied",
+    "taken",
+    "borrowed",
+    "forked",
+    "lifted",
+    "extracted",
+];
+/// These do when `of` stands there.
+const NOUNS: &[&str] = &[
+    "port",
+    "ports",
+    "porting",
+    "translation",
+    "transliteration",
+    "conversion",
+    "rewrite",
+    "reimplementation",
+    "adaptation",
+    "derivative",
+    "fork",
+];
+/// Weaker words, with what must follow them.
+const LEANS: &[(&str, &[&str])] = &[
+    ("based", &["on", "off", "upon", "from"]),
+    ("inspired", &["by"]),
+    ("modeled", &["on", "after"]),
+    ("modelled", &["on", "after"]),
+    ("clone", &["of"]),
+    ("implementation", &["of"]),
+    ("mirror", &["the"]),
+    ("mirrors", &["the"]),
+    ("follows", &[]),
+];
+/// Names of formats and standards. A project with such a name has to be named with its owner.
+const FORMATS: &[&str] = &[
+    "yaml",
+    "toml",
+    "json",
+    "xml",
+    "html",
+    "css",
+    "markdown",
+    "commonmark",
+    "sql",
+    "http",
+    "graphql",
+    "regex",
+    "semver",
+    "csv",
+    "protobuf",
+];
+/// "Client IP and port", as opposed to a port of something.
+const NETWORK: &[&str] = &["ip", "host", "hostname", "client", "server", "address", "tcp", "udp", "serial", "socket"];
+const DENIALS: &[&str] = &["not", "never", "isn", "nor", "neither", "without", "no"];
+/// Wording of a claim of independence. A `*` stands for up to four words.
+const CLAIMS: &[&str] = &[
+    "clean room",
+    "cleanroom",
+    "written from scratch",
+    "rewritten from scratch",
+    "implemented from scratch",
+    "implementation from scratch",
+    "built from scratch",
+    "from scratch implementation",
+    "independent implementation",
+    "independent reimplementation",
+    "independently written",
+    "without looking at * source",
+    "without reading * source",
+    "never looked at * source",
+    "not looked at * source",
+    "shares no code",
+    "contains no code from",
+    "does not contain * code from",
+    "no source code was",
+];
+/// Endings of project names that people leave out.
+const SUFFIXES: &[&str] = &[
+    "js", "ts", "py", "rs", "go", "c", "cc", "cpp", "h", "hpp", "java", "lua", "rb", "php", "net", "cs", "swift", "python", "rust", "lib",
+];
+
+/// Sentences in `project` that say it comes from, or is modelled on, a project called `name`.
+pub fn credits(project: &Project, name: &str) -> Vec<Credit> {
+    let mut full = name_words(name);
+    if let [only] = full.as_slice()
+        && FORMATS.contains(&only.as_str())
+    {
+        let Some(owner) = owner(name) else { return Vec::new() };
+        full = owner.into_iter().chain(full).collect();
+    }
+    if full.is_empty() {
+        return Vec::new();
+    }
+    let short = match full.split_last() {
+        Some((last, rest)) if !rest.is_empty() && SUFFIXES.contains(&last.as_str()) && !FORMATS.contains(&rest[0].as_str()) => {
+            rest.to_vec()
+        }
+        _ => Vec::new(),
+    };
+    let documents = project.prose.iter().map(|(p, t)| (p.as_str(), t.as_str(), Source::Prose));
+    let manifests = project.manifests.iter().map(|(p, t)| (p.as_str(), t.as_str(), Source::Fields));
+    let code = project.files.iter().filter(|f| !f.test).map(|f| (f.path.as_str(), f.text.as_str(), Source::Code));
+    // Where it stands, the credit, and its words, to leave out repetitions.
+    type Hit = ((usize, usize, usize), Credit, Vec<String>);
+    let mut found: Vec<Hit> = Vec::new();
+    for (path, text, source) in documents.chain(manifests).chain(code) {
+        if !contains_word(text, &full[0]) {
+            continue;
+        }
+        for sentence in sentences(text, source) {
+            let words = sentence.words();
+            let strength =
+                [(&full, false), (&short, true)].iter().filter_map(|(n, strict)| credit(&words, &sentence.text, n, *strict)).min();
+            let Some((strength, at)) = strength else { continue };
+            let said: Vec<String> = words.iter().map(|w| w.text.clone()).collect();
+            if found.iter().all(|f| f.2 != said) {
+                let line = sentence.line_at(at);
+                let denied = strength == DENIED;
+                let credit = Credit { path: path.to_string(), line, text: cut(&sentence.text, at), denied };
+                found.push(((weight(path), strength, path.matches('/').count()), credit, said));
+            }
+        }
+    }
+    found.sort_by(|a, b| (a.0, &a.1.path, a.1.line).cmp(&(b.0, &b.1.path, b.1.line)));
+    found.into_iter().take(MOST).map(|f| f.1).collect()
+}
+
+/// Where a reader looks first.
+fn weight(path: &str) -> usize {
+    let file = path.rsplit('/').next().unwrap_or("").to_lowercase();
+    let starts = |names: &[&str]| names.iter().any(|n| file.starts_with(n));
+    if starts(&["readme"]) {
+        0
+    } else if starts(&["license", "licence", "copying", "copyright", "notice", "authors", "credits"]) {
+        1
+    } else if file.contains(".") && crate::project::is_manifest(path) {
+        2
+    } else if crate::roles::by_path(path) == crate::roles::Role::Code {
+        3
+    } else if starts(&["change", "history", "news", "release"]) {
+        5
+    } else {
+        4
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Prose,
+    /// One field per line.
+    Fields,
+    Code,
+}
+
+/// Sentences in the documentation that claim independence, such as "a clean-room implementation".
+pub fn claims(project: &Project) -> Vec<Credit> {
+    let claims: Vec<Vec<&str>> = CLAIMS.iter().map(|c| c.split(' ').collect()).collect();
+    let mut found: Vec<Credit> = Vec::new();
+    for (path, text) in project.prose.iter().chain(&project.manifests) {
+        for sentence in sentences(text, Source::Prose) {
+            let words = sentence.words();
+            let Some(first) = (0..words.len()).find(|&i| claims.iter().any(|c| says(&words[i..], c))) else { continue };
+            let (at, text) = (words[first].start, cut(&sentence.text, words[first].start));
+            if found.iter().all(|f| f.text != text) {
+                found.push(Credit { path: path.clone(), line: sentence.line_at(at), text, denied: false });
+            }
+        }
+    }
+    found.sort_by(|a, b| (a.path.matches('/').count(), &a.path, a.line).cmp(&(b.path.matches('/').count(), &b.path, b.line)));
+    found.truncate(MOST);
+    found
+}
+
+/// Do these words start with the pattern?
+fn says(words: &[Word], pattern: &[&str]) -> bool {
+    match pattern {
+        [] => true,
+        ["*", rest @ ..] => (0..=4.min(words.len())).any(|skip| says(&words[skip..], rest)),
+        [first, rest @ ..] => words.first().is_some_and(|w| w.text == *first) && says(&words[1..], rest),
+    }
+}
+
+/// The owner in `owner/repo`, or in the address of a repository.
+fn owner(name: &str) -> Option<Vec<String>> {
+    let path = name.split("://").last()?.split(':').next()?.trim_matches('/');
+    let mut parts = path.rsplit('/');
+    parts.next()?;
+    let owner = split_words(parts.next()?).into_iter().map(|w| w.text).collect::<Vec<_>>();
+    (!owner.is_empty()).then_some(owner)
+}
+
+/// `https://github.com/janl/mustache.js.git` is called `mustache js`.
+fn name_words(name: &str) -> Vec<String> {
+    let name = name.trim_end_matches('/').trim_end_matches(".git");
+    let name = match name.rfind(':') {
+        // A folder within a repository, but not the scheme of an address.
+        Some(at) if !name[at..].starts_with("://") => &name[..at],
+        _ => name,
+    };
+    let last = name.trim_end_matches('/').rsplit(['/', '\\']).next().unwrap_or("");
+    split_words(last).into_iter().map(|w| w.text).collect()
+}
+
+struct Word {
+    text: String,
+    start: usize,
+    end: usize,
+}
+
+fn split_words(text: &str) -> Vec<Word> {
+    let mut words: Vec<Word> = Vec::new();
+    for (i, c) in text.char_indices().filter(|(_, c)| c.is_alphanumeric()) {
+        let end = i + c.len_utf8();
+        match words.last_mut() {
+            Some(w) if w.end == i => {
+                w.end = end;
+                w.text.extend(c.to_lowercase());
+            }
+            _ => words.push(Word { text: c.to_lowercase().collect(), start: i, end }),
+        }
+    }
+    words
+}
+
+/// A cheap test that saves looking at most files in detail.
+fn contains_word(text: &str, word: &str) -> bool {
+    let Some(first) = word.bytes().next() else { return false };
+    if !word.is_ascii() {
+        return text.to_lowercase().contains(word);
+    }
+    let bytes = text.as_bytes();
+    let same = |i: usize| bytes.get(i..i + word.len()).is_some_and(|s| s.eq_ignore_ascii_case(word.as_bytes()));
+    bytes.iter().enumerate().any(|(i, b)| b.eq_ignore_ascii_case(&first) && same(i))
+}
+
+/// The rank of a sentence that says the opposite.
+const DENIED: usize = 2;
+
+/// How strong the credit is, lowest first, and where the name stands.
+fn credit(words: &[Word], text: &str, name: &[String], strict: bool) -> Option<(usize, usize)> {
+    if name.is_empty() {
+        return None;
+    }
+    let at = |i: usize| words.get(i).map_or("", |w| w.text.as_str());
+    let mut best: Option<(usize, usize)> = None;
+    for i in (0..words.len()).filter(|&i| (0..name.len()).all(|k| at(i + k) == name[k])) {
+        let (start, end) = (words[i].start, words[i + name.len() - 1].end);
+        // `semver` is not `semver-utils`, and `mustache.js` is not `mustache.java`.
+        let joined = |c: Option<char>, next: Option<char>| {
+            matches!(c, Some('-' | '_')) && next.is_some_and(char::is_alphanumeric)
+                || strict && c == Some('.') && next.is_some_and(char::is_alphanumeric)
+        };
+        let (mut after, mut before) = (text[end..].chars(), text[..start].chars().rev());
+        let prefixed = matches!(before.next(), Some('-' | '_')) && !(i > 0 && SUFFIXES.contains(&at(i - 1)));
+        if joined(after.next(), after.next()) || prefixed {
+            continue;
+        }
+        let from = i.saturating_sub(REACH);
+        let between = |k: usize, link: &str| (k + 1..i).any(|j| at(j) == link);
+        let before = |k: usize, n: usize, words: &[&str]| (k.saturating_sub(n)..k).any(|j| words.contains(&at(j)));
+        let source = (from..i).find(|&k| {
+            (MOVED.contains(&at(k)) && between(k, "from"))
+                || (NOUNS.contains(&at(k)) && between(k, "of") && !before(k, 3, NETWORK))
+                || (at(k) == "implementation" && before(k, 1, &["re"]) && between(k, "of"))
+                || (at(k) == "version" && before(k, 2, SUFFIXES) && between(k, "of"))
+                || (matches!(at(k), "port" | "translate" | "rewrite" | "convert") && before(k, 1, &["to"]) && i - k <= 4)
+                || (at(k) == "porting" && i - k <= 3)
+        });
+        let strong = source.is_some();
+        let denied = source.is_some_and(|k| before(k, 3, DENIALS));
+        // "zlib port to JavaScript", "X was rewritten in Rust"
+        let next = i + name.len();
+        let moved = (next..next + 4).any(|k| {
+            matches!(at(k), "port" | "ported" | "rewrite" | "rewritten" | "translated" | "converted")
+                && matches!(at(k + 1), "to" | "in" | "into")
+        });
+        let leans = || {
+            (from..i).any(|k| {
+                let follows = |links: &[&str]| links.is_empty() || (k + 1..(k + 3).min(i)).any(|j| links.contains(&at(j)));
+                LEANS.iter().any(|(word, links)| at(k) == *word && follows(links))
+            })
+        };
+        let rank = if denied {
+            DENIED
+        } else if strong || moved {
+            0
+        } else if !strict && leans() {
+            1
+        } else {
+            continue;
+        };
+        if best.is_none_or(|b| rank < b.0) {
+            best = Some((rank, start));
+        }
+    }
+    best
+}
+
+/// A sentence with the line on which each part of it starts.
+struct Sentence {
+    text: String,
+    lines: Vec<(usize, u32)>,
+}
+
+impl Sentence {
+    fn words(&self) -> Vec<Word> {
+        split_words(&self.text)
+    }
+
+    fn line_at(&self, at: usize) -> u32 {
+        self.lines.iter().take_while(|(start, _)| *start <= at).last().map_or(1, |l| l.1)
+    }
+}
+
+/// Splits a text into sentences, without the decoration of comments.
+fn sentences(text: &str, source: Source) -> Vec<Sentence> {
+    let code = source == Source::Code;
+    let mut out = Vec::new();
+    let mut open = Sentence { text: String::new(), lines: Vec::new() };
+    let mut was_comment = false;
+    for (n, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        let bare = if source == Source::Fields { line.trim_end_matches(',') } else { undecorated(line) };
+        let is_comment = code && bare.len() < line.len();
+        let heading = source == Source::Prose && line.starts_with('#');
+        if bare.is_empty() || heading || is_comment != was_comment || (code && !is_comment) || source == Source::Fields {
+            close(&mut out, &mut open);
+        }
+        was_comment = is_comment;
+        // Lines of data are not sentences.
+        if bare.is_empty() || bare.len() > 4000 {
+            continue;
+        }
+        if !open.text.is_empty() {
+            open.text.push(' ');
+        }
+        open.lines.push((open.text.len(), n as u32 + 1));
+        open.text.push_str(bare);
+        if heading || open.text.len() > 8000 {
+            close(&mut out, &mut open);
+        }
+    }
+    close(&mut out, &mut open);
+    out
+}
+
+/// A line without the marks of a comment, a list, a quotation or a heading.
+fn undecorated(line: &str) -> &str {
+    let mut line = line;
+    loop {
+        let before = line.len();
+        line = line.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '/' | '*' | '#' | ';' | '%' | '!' | '-' | '"' | '\''));
+        line = line.strip_prefix("<!--").unwrap_or(line);
+        line = line.strip_prefix("> ").unwrap_or(line);
+        line = line.trim_end_matches(['*', '/', ' ']);
+        line = line.strip_suffix("-->").unwrap_or(line).trim_end();
+        if line.len() == before {
+            return line;
+        }
+    }
+}
+
+/// `<summary>`, `</p>`, `<see cref="x"/>`: a tag at the start of the text, and its length.
+fn tag(text: &str) -> Option<usize> {
+    let name = text.strip_prefix('<')?.trim_start_matches('/');
+    let end = text.find('>')?;
+    let known = ["summary", "see", "para", "remarks", "p", "br", "b", "i", "em", "strong", "code", "c", "a", "h1", "h2", "h3", "li", "ul"];
+    let word: String = name.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+    (end < 200 && known.contains(&word.to_ascii_lowercase().as_str())).then_some(end + 1)
+}
+
+/// Splits collected lines where a sentence ends.
+fn close(out: &mut Vec<Sentence>, open: &mut Sentence) {
+    let text = std::mem::take(&mut open.text);
+    let lines = std::mem::take(&mut open.lines);
+    let mut start = 0;
+    for (i, _) in text.char_indices().filter(|(_, c)| matches!(c, '.' | '!' | '?')) {
+        let next = text[i + 1..].strip_prefix(' ').and_then(|rest| rest.chars().next());
+        if next.is_some_and(|n| !n.is_lowercase()) {
+            push(out, &text, &lines, start, i + 1);
+            start = i + 1;
+        }
+    }
+    push(out, &text, &lines, start, text.len());
+}
+
+fn push(out: &mut Vec<Sentence>, text: &str, lines: &[(usize, u32)], from: usize, to: usize) {
+    let mut sentence = Sentence { text: String::new(), lines: Vec::new() };
+    let mut at = from;
+    let mut lines = lines.iter().filter(|(start, _)| *start < to).peekable();
+    while let Some(c) = text[at..to].chars().next() {
+        while let Some((_, n)) = lines.next_if(|(start, _)| *start <= at) {
+            sentence.lines.push((sentence.text.len(), *n));
+        }
+        if let Some(length) = tag(&text[at..to]) {
+            at += length;
+            continue;
+        }
+        // One space between words, none at the start.
+        if c != ' ' || !(sentence.text.is_empty() || sentence.text.ends_with(' ')) {
+            sentence.text.push(c);
+        }
+        at += c.len_utf8();
+    }
+    sentence.text.truncate(sentence.text.trim_end().len());
+    if !sentence.text.is_empty() {
+        out.push(sentence);
+    }
+}
+
+/// Shortens a sentence to the part around `at`.
+fn cut(text: &str, at: usize) -> String {
+    let total = text.chars().count();
+    if total <= WIDTH {
+        return text.to_string();
+    }
+    let middle = text[..at].chars().count();
+    let from = middle.saturating_sub(WIDTH / 2).min(total - (WIDTH - 2));
+    let piece: String = text.chars().skip(from).take(WIDTH - 2).collect();
+    let (left, right) = (if from > 0 { "…" } else { "" }, if from + WIDTH - 2 < total { "…" } else { "" });
+    format!("{left}{}{right}", piece.trim())
+}
+
+/// The licence of a project, as an SPDX identifier.
+pub fn licence(project: &Project) -> Option<String> {
+    let mut names: Vec<&str> = licence_files(project).iter().filter_map(|(_, t)| identify(t)).collect();
+    names.sort_unstable();
+    names.dedup();
+    if !names.is_empty() {
+        return Some(names.join(" OR "));
+    }
+    let mut manifests: Vec<_> = project.manifests.iter().collect();
+    manifests.sort_by_key(|(p, _)| (p.matches('/').count(), p.clone()));
+    manifests.iter().find_map(|(_, text)| declared(text))
+}
+
+/// The files that hold the licence, from the folder that is closest to the root.
+fn licence_files(project: &Project) -> Vec<&(String, String)> {
+    let is_licence = |p: &str| {
+        let file = p.rsplit('/').next().unwrap_or("").to_lowercase();
+        ["license", "licence", "copying", "unlicense"].iter().any(|n| file.starts_with(n))
+    };
+    let depth = |p: &str| p.matches('/').count();
+    let files: Vec<_> = project.prose.iter().chain(&project.manifests).filter(|(p, _)| is_licence(p)).collect();
+    let least = files.iter().map(|(p, _)| depth(p)).min();
+    files.into_iter().filter(|(p, _)| Some(depth(p)) == least).collect()
+}
+
+/// Recognizes a licence by its wording. When a file holds several, the first one counts.
+fn identify(text: &str) -> Option<&'static str> {
+    let words: Vec<String> = split_words(text).into_iter().take(12_000).map(|w| w.text).collect();
+    let text = format!(" {} ", words.join(" "));
+    let find = |s: &str| text.find(s);
+    let after = |s: &str| find(s).map_or("", |i| text[i + s.len()..].trim_start());
+    let version = |s: &str| after(s).split("version ").nth(1).unwrap_or("").chars().take(3).collect::<String>();
+    let gnu = |s: &str, names: [&'static str; 3]| match version(s).as_str() {
+        "2 1" => names[1],
+        v if v.starts_with('2') => names[0],
+        _ => names[2],
+    };
+    let affero = " gnu affero general public license ";
+    let lesser = " gnu lesser general public license ";
+    let library = " gnu library general public license ";
+    let general = " gnu general public license ";
+    let bsd = " redistribution and use in source and binary forms ";
+    let candidates = [
+        (find(affero), "AGPL-3.0"),
+        (find(lesser), gnu(lesser, ["LGPL-2.0", "LGPL-2.1", "LGPL-3.0"])),
+        (find(library), "LGPL-2.0"),
+        (find(general), gnu(general, ["GPL-2.0", "GPL-2.0", "GPL-3.0"])),
+        (find(" mozilla public license version 2 0 "), "MPL-2.0"),
+        (find(" apache license "), "Apache-2.0"),
+        (find(" permission is hereby granted free of charge to any person "), "MIT"),
+        (find(" permission to use copy modify and or distribute this software for any purpose "), "ISC"),
+        (find(" permission to use copy modify and distribute this software for any purpose "), "ISC"),
+        (find(bsd), if text.contains(" neither the name ") { "BSD-3-Clause" } else { "BSD-2-Clause" }),
+        (find(" without any express or implied warranty in no event will the authors be held liable "), "Zlib"),
+        (find(" free and unencumbered software released into the public domain "), "Unlicense"),
+        (find(" boost software license version 1 0 "), "BSL-1.0"),
+        (find(" cc0 1 0 universal "), "CC0-1.0"),
+        (find(" eclipse public license v 2 0 "), "EPL-2.0"),
+    ];
+    candidates.iter().filter_map(|(at, name)| at.map(|at| (at, *name))).min().map(|(_, name)| name)
+}
+
+/// The value of a `license` field in a manifest.
+fn declared(text: &str) -> Option<String> {
+    let mut rest = text;
+    while let Some(at) = rest.find("license") {
+        rest = &rest[at + "license".len()..];
+        let value = rest.trim_start_matches(['"', '\'', ' ', '\t']);
+        let Some(value) = value.strip_prefix([':', '=']) else { continue };
+        let value = value.trim_start_matches([' ', '\t', '{', '[', '\n', '\r']);
+        let value = value.strip_prefix("text = ").unwrap_or(value);
+        let Some(quote) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) else { continue };
+        let name = value[1..].split(quote).next().unwrap_or("");
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '+' | ' ' | '(' | ')' | '/');
+        if (2..=60).contains(&name.len()) && name.chars().all(plain) {
+            return Some(name.trim_end_matches(" License").to_string());
+        }
+    }
+    None
+}
+
+/// Copyright holders shown per project.
+const HOLDERS: usize = 8;
+
+/// Copyright lines from the licence files and file headers, without repetitions.
+pub fn copyrights(project: &Project) -> Vec<String> {
+    let mut found: Vec<(String, Vec<String>, usize)> = Vec::new();
+    let mut add = |line: &str, weight: usize| {
+        let Some(holder) = holder(line) else { return };
+        match found.iter_mut().find(|f| f.1 == holder) {
+            Some(f) => f.2 += 1,
+            None => found.push((shown(line), holder, weight)),
+        }
+    };
+    for (_, text) in licence_files(project) {
+        // The licences of the GNU project carry a copyright line about their own text.
+        let gnu = identify(text).is_some_and(|n| n.contains("GPL"));
+        for line in text.lines().filter(|l| !(gnu && l.contains("Free Software Foundation"))) {
+            add(line, 1_000_000);
+        }
+    }
+    for notice in project.files.iter().filter(|f| !f.test).flat_map(|f| &f.reading.notices) {
+        notice.lines().for_each(|l| add(l, 1));
+    }
+    found.sort_by_key(|f| std::cmp::Reverse(f.2));
+    found.into_iter().take(HOLDERS).map(|f| f.0).collect()
+}
+
+/// Does the project repeat this copyright line, or at least name its holder in one of its own?
+pub fn keeps(project: &Project, line: &str) -> bool {
+    let Some(holder) = holder(line) else { return false };
+    let named = |text: &str| {
+        text.lines().filter(|l| is_copyright(l)).any(|l| {
+            let words: Vec<String> = split_words(l).into_iter().map(|w| w.text).collect();
+            words.windows(holder.len()).any(|w| w == holder)
+        })
+    };
+    let documents = project.prose.iter().chain(&project.manifests).map(|(_, t)| t.as_str());
+    documents.chain(project.files.iter().map(|f| f.text.as_str())).any(named)
+}
+
+fn is_copyright(line: &str) -> bool {
+    line.to_lowercase().contains("copyright") || line.contains('©') || (line.contains("(c)") || line.contains("(C)")) && has_year(line)
+}
+
+fn has_year(line: &str) -> bool {
+    split_words(line).iter().any(|w| is_year(&w.text))
+}
+
+fn is_year(word: &str) -> bool {
+    word.len() == 4 && word.parse::<u32>().is_ok_and(|y| (1970..2100).contains(&y))
+}
+
+fn shown(line: &str) -> String {
+    let line = line.trim().trim_start_matches(|c: char| !c.is_alphanumeric() && !matches!(c, '(' | '©'));
+    line.trim_end_matches(['*', '/', ' ']).chars().take(160).collect()
+}
+
+/// Who holds the copyright, as words, if this is a copyright line.
+fn holder(line: &str) -> Option<Vec<String>> {
+    if line.len() > 400 || !is_copyright(line) || line.contains(['<', '[', '{']) && !line.contains("://") && !line.contains('@') {
+        return None;
+    }
+    let words = split_words(line);
+    let start = words.iter().position(|w| matches!(w.text.as_str(), "copyright" | "c") || is_year(&w.text)).unwrap_or(0);
+    // The line has to start with it. "The above copyright notice" is something else.
+    if start > 2 || !(has_year(line) || line.to_lowercase().contains("(c)") || line.contains('©')) {
+        return None;
+    }
+    let filler = |w: &str| {
+        matches!(w, "copyright" | "copyrights" | "c" | "by" | "present" | "the" | "all" | "rights" | "reserved" | "and" | "contributors")
+    };
+    let mut holder: Vec<String> = Vec::new();
+    for w in words[start..].iter().map(|w| &w.text) {
+        if matches!(w.as_str(), "http" | "https" | "all") && !holder.is_empty() {
+            break;
+        }
+        if !(holder.is_empty() && filler(w)) && !w.chars().all(|c| c.is_ascii_digit()) {
+            holder.push(w.clone());
+        }
+    }
+    while holder.last().is_some_and(|w| filler(w) || matches!(w.as_str(), "inc" | "llc" | "ltd" | "gmbh" | "authors")) && holder.len() > 1 {
+        holder.pop();
+    }
+    let vague = ["notice", "holder", "holders", "owner", "law", "license", "year", "yyyy", "fullname"];
+    (!holder.is_empty() && !vague.contains(&holder[0].as_str()) && holder.iter().any(|w| w.len() > 1)).then_some(holder)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(files: &[(&str, &str)]) -> Project {
+        let mut p = Project::new("rewrite");
+        for (path, text) in files {
+            p.add(path, text.as_bytes());
+        }
+        p.finish();
+        p
+    }
+
+    fn found(path: &str, text: &str, name: &str) -> Vec<(u32, String)> {
+        credits(&project(&[(path, text)]), name).into_iter().map(|c| (c.line, c.text)).collect()
+    }
+
+    fn credited(text: &str, name: &str) -> bool {
+        !found("README.md", text, name).is_empty()
+    }
+
+    #[test]
+    fn finds_credits_in_documentation() {
+        let text = "# fuzzy\n\nThis is a port of SeatGeek's [fuzzywuzzy](https://github.com/seatgeek/fuzzywuzzy), a string library.\n";
+        let expected = "This is a port of SeatGeek's [fuzzywuzzy](https://github.com/seatgeek/fuzzywuzzy), a string library.";
+        assert_eq!(found("README.md", text, "seatgeek/fuzzywuzzy"), [(3, expected.to_string())]);
+        assert!(credited("A pure Python port of the earcut JavaScript triangulation library.", "mapbox/earcut"));
+        assert!(credited("SwiftSoup was ported to Swift from Java [Jsoup](https://jsoup.org/) library.", "jhy/jsoup"));
+        assert!(credited("delaunator-cpp is a C++ port from https://github.com/mapbox/delaunator a library", "mapbox/delaunator"));
+        assert!(credited("Chroma is based heavily on [Pygments](http://pygments.org/), and includes", "pygments/pygments"));
+        assert!(credited("zlib port to javascript - fast, modularized", "madler/zlib"));
+        assert!(credited("Fuzzy matching for java based on the [FuzzyWuzzy](https://x) Python algorithm.", "seatgeek/fuzzywuzzy"));
+        assert!(credited("An implementation inspired by\nmarkdown-it.", "markdown-it/markdown-it"));
+    }
+
+    #[test]
+    fn finds_credits_in_code() {
+        let text =
+            "const x = 1;\n/**\n * Refine a triangulation.\n * Adapted from delaunator's edge legalization.\n */\nfunction refine() {}\n";
+        assert_eq!(found("src/earcut.js", text, "mapbox/delaunator"), [(4, "Adapted from delaunator's edge legalization.".to_string())]);
+    }
+
+    #[test]
+    fn a_mention_is_not_a_credit() {
+        assert!(!credited("Faster than fuzzywuzzy in every benchmark.", "seatgeek/fuzzywuzzy"));
+        assert!(!credited("This is a port of libfoo. It is faster than libbar.", "a/libbar"));
+        assert!(!credited("Transport of earcuts by sea.", "mapbox/earcut"));
+        assert!(!credited("We support libbar, which was ported to Windows from Linux.", "x/other"));
+        // The name must be the whole name.
+        assert!(!credited("A port of node-semver-utils.", "x/semver-extra"));
+    }
+
+    #[test]
+    fn a_language_suffix_can_be_missing() {
+        assert!(credited("A Go port of mustache", "janl/mustache.js"));
+        assert!(credited("Ported from GraphQL.js", "graphql/graphql-js"));
+        assert!(credited("a port of llama2.c", "karpathy/llama2.c"));
+        // Folders and addresses.
+        assert!(credited("A port of the Opus library.", "xiph/opus:src"));
+        assert!(credited("A port of zlib.", "/home/me/code/zlib/"));
+        assert!(credited("A port of zlib.", "https://github.com/madler/zlib.git"));
+    }
+
+    #[test]
+    fn a_language_prefix_belongs_to_the_name() {
+        let text = "It is a partial port of the rrule module from the excellent [python-dateutil](http://x/) library.";
+        assert!(credited(text, "dateutil/dateutil"));
+        assert!(!credited("A port of better-dateutil.", "dateutil/dateutil"));
+    }
+
+    #[test]
+    fn more_ways_to_say_it() {
+        assert!(credited("This project is an effort to port the Opus reference library to other languages.", "xiph/opus"));
+        assert!(credited("An implementation of [docopt](http://docopt.org/) in the Go programming language.", "docopt/docopt"));
+        assert!(credited("The Java version of jieba.", "fxsjy/jieba"));
+        assert!(!credited("The supported version of libfoo is 2.1.", "x/libfoo"));
+    }
+
+    #[test]
+    fn the_readme_comes_first() {
+        let p = project(&[
+            ("CHANGELOG.md", "Port of zlib 1.3 fixes."),
+            ("README.md", "This project is heavily based on zlib."),
+            ("package.json", "{\n  \"name\": \"pako\",\n  \"description\": \"zlib port to javascript\",\n  \"version\": \"3.0.3\"\n}"),
+            ("src/a.js", "// Ported from zlib.\nlet x = 1;\n"),
+            ("LICENSE", "The files in src were ported from zlib."),
+        ]);
+        let found: Vec<(String, String)> = credits(&p, "madler/zlib").into_iter().map(|c| (c.path, c.text)).collect();
+        let expected = [
+            ("README.md", "This project is heavily based on zlib."),
+            ("LICENSE", "The files in src were ported from zlib."),
+            ("package.json", "\"description\": \"zlib port to javascript\""),
+            ("src/a.js", "Ported from zlib."),
+            ("CHANGELOG.md", "Port of zlib 1.3 fixes."),
+        ];
+        assert_eq!(found, expected.map(|(p, t)| (p.to_string(), t.to_string())));
+    }
+
+    #[test]
+    fn leaves_out_tags() {
+        let text = "/// <summary>\n/// Port of redis crc64 from <see cref=\"x\"/> here\n/// </summary>\nclass A {}\n";
+        assert_eq!(found("src/A.cs", text, "redis/redis")[0].1, "Port of redis crc64 from here");
+        let text = "<!-- Ported from redis. -->\n";
+        assert_eq!(found("README.md", text, "redis/redis")[0].1, "Ported from redis.");
+    }
+
+    #[test]
+    fn a_network_port_is_not_a_port() {
+        assert!(!credited("A tuple with the client IP and port of incoming requests.", "psf/requests"));
+        assert!(credited("A port of requests to Go.", "psf/requests"));
+    }
+
+    #[test]
+    fn a_format_is_not_a_project() {
+        assert!(!credited("Uses a custom fork of the YAML Test Suite.", "go-yaml/yaml"));
+        assert!(!credited("Ported from the JSON grammar.", "x/json"));
+        assert!(credited("Ported from https://github.com/go-yaml/yaml.", "go-yaml/yaml"));
+    }
+
+    #[test]
+    fn a_denial_is_marked() {
+        let denied = |text: &str| credits(&project(&[("README.md", text)]), "coreutils/coreutils").first().map(|c| c.denied);
+        assert_eq!(denied("This code is not derived from GNU coreutils."), Some(true));
+        assert_eq!(denied("This isn't a port of coreutils."), Some(true));
+        assert_eq!(denied("This code is derived from GNU coreutils, not from toybox."), Some(false));
+    }
+
+    #[test]
+    fn finds_claims_of_independence() {
+        let claimed = |text: &str| claims(&project(&[("README.md", text)])).into_iter().map(|c| (c.line, c.text)).collect::<Vec<_>>();
+        let text = "# app\n\nFast. A clean-room implementation of the editor in Rust. Enjoy!\n";
+        assert_eq!(claimed(text), [(3, "A clean-room implementation of the editor in Rust.".to_string())]);
+        assert_eq!(claimed("It was written from scratch by people who never looked at the source.").len(), 1);
+        assert!(claimed("Clean the room. Build from the scratch directory. Start from scratch if the install fails.").is_empty());
+    }
+
+    #[test]
+    fn does_not_repeat_itself() {
+        let text = "A port of zlib.\n\nA port of zlib.\n";
+        assert_eq!(found("README.md", text, "madler/zlib").len(), 1);
+        let many: String = (0..100).map(|i| format!("Part {i} is a port of zlib.\n\n")).collect();
+        assert_eq!(found("README.md", &many, "madler/zlib").len(), MOST);
+    }
+
+    #[test]
+    fn long_sentences_are_cut_around_the_credit() {
+        let text = format!("{} this is a port of zlib {}", "before ".repeat(200), "after ".repeat(200));
+        let c = found("README.md", &text, "madler/zlib");
+        assert!(c[0].1.chars().count() <= 240 && c[0].1.contains("port of zlib"), "{c:?}");
+    }
+
+    #[test]
+    fn recognizes_licences() {
+        let of = |text: &str| licence(&project(&[("LICENSE", text)]));
+        let mit = "MIT License\n\nCopyright (c) 2020 A\n\nPermission is hereby granted, free of charge, to any person obtaining a copy";
+        assert_eq!(of(mit).as_deref(), Some("MIT"));
+        assert_eq!(of("Apache License\nVersion 2.0, January 2004").as_deref(), Some("Apache-2.0"));
+        assert_eq!(of("GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007").as_deref(), Some("GPL-3.0"));
+        assert_eq!(of("GNU GENERAL PUBLIC LICENSE\n Version 2, June 1991").as_deref(), Some("GPL-2.0"));
+        assert_eq!(of("GNU LESSER GENERAL PUBLIC LICENSE\nVersion 2.1, February 1999").as_deref(), Some("LGPL-2.1"));
+        assert_eq!(of("GNU AFFERO GENERAL PUBLIC LICENSE\nVersion 3").as_deref(), Some("AGPL-3.0"));
+        assert_eq!(of("Mozilla Public License Version 2.0").as_deref(), Some("MPL-2.0"));
+        let bsd = "Redistribution and use in source and binary forms, with or without modification, are permitted";
+        assert_eq!(of(bsd).as_deref(), Some("BSD-2-Clause"));
+        assert_eq!(of(&format!("{bsd}\nNeither the name of X nor the names")).as_deref(), Some("BSD-3-Clause"));
+        let isc = "ISC License\nPermission to use, copy, modify, and/or distribute this software for any purpose\nwith or without fee is hereby granted, provided that";
+        assert_eq!(of(isc).as_deref(), Some("ISC"));
+        assert_eq!(of("This is free and unencumbered software released into the public domain.").as_deref(), Some("Unlicense"));
+        assert_eq!(of("All rights reserved. Ask me."), None);
+    }
+
+    #[test]
+    fn two_licence_files_are_a_choice() {
+        let apache = "Apache License\nVersion 2.0, January 2004";
+        let mit = "Permission is hereby granted, free of charge, to any person";
+        let p = project(&[("LICENSE-MIT", mit), ("LICENSE-APACHE", apache)]);
+        assert_eq!(licence(&p).as_deref(), Some("Apache-2.0 OR MIT"));
+        // The licence of a part does not count when there is one for the whole.
+        let p = project(&[("docs/LICENSE", apache), ("LICENSE", mit)]);
+        assert_eq!(licence(&p).as_deref(), Some("MIT"));
+    }
+
+    #[test]
+    fn a_manifest_names_the_licence_when_there_is_no_file() {
+        assert_eq!(licence(&project(&[("package.json", "{\n  \"license\": \"MIT\"\n}")])).as_deref(), Some("MIT"));
+        let cargo = "[package]\nname = \"x\"\nlicense = \"MIT OR Apache-2.0\"\n";
+        assert_eq!(licence(&project(&[("Cargo.toml", cargo)])).as_deref(), Some("MIT OR Apache-2.0"));
+        assert_eq!(licence(&project(&[("setup.py", "setup(name='x', license='MIT License')")])).as_deref(), Some("MIT"));
+        assert_eq!(licence(&project(&[("README.md", "nothing")])), None);
+    }
+
+    #[test]
+    fn collects_copyright_lines() {
+        let p = project(&[
+            ("LICENSE", "MIT License\n\nCopyright (c) 2016-2024, Mapbox\n\nPermission is hereby granted, free of charge"),
+            ("src/a.c", "/*\n * Copyright (C) 1995-2013 Jean-loup Gailly and Mark Adler\n * For conditions see LICENSE\n */\nint x;\n"),
+            ("src/b.c", "/*\n * Copyright (C) 1995-2013 Jean-loup Gailly and Mark Adler\n * For conditions see LICENSE\n */\nint y;\n"),
+        ]);
+        assert_eq!(copyrights(&p), ["Copyright (c) 2016-2024, Mapbox", "Copyright (C) 1995-2013 Jean-loup Gailly and Mark Adler"]);
+    }
+
+    #[test]
+    fn a_licence_text_is_not_a_copyright_holder() {
+        let gpl = "GNU GENERAL PUBLIC LICENSE\nVersion 3\nCopyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>\n\n\
+                   Copyright (C) <year>  <name of author>\n(c) You must retain, in the Source form\nCopyright [yyyy] [name of copyright owner]\nthe above copyright notice 2 times";
+        assert_eq!(copyrights(&project(&[("COPYING", gpl)])), Vec::<String>::new());
+    }
+
+    #[test]
+    fn checks_whether_a_copyright_line_was_kept() {
+        let line = "Copyright (c) 2016-2024, Mapbox";
+        assert!(keeps(&project(&[("LICENSE", "Copyright (c) 2016, Mapbox\nCopyright (c) 2020 Me\n")]), line));
+        assert!(keeps(&project(&[("src/a.c", "// Copyright Mapbox 2016\nint x;\n")]), line));
+        assert!(!keeps(&project(&[("LICENSE", "Copyright (c) 2020 Me\n")]), line));
+        assert!(!keeps(&project(&[("LICENSE", "Copyright (c) 2020 Mapboxer\n")]), line));
+    }
+}
