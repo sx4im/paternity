@@ -1,0 +1,187 @@
+# kind	original	rewrite	why
+# port: the rewrite, its README, its licence file or its headers say it is a port of the original
+# fork: the history says so
+# sibling: both come from a third project, or one author wrote both
+# independent: same job, no known common source
+# api: an independent project that promises the same interface as the original
+# unsure: not used for calibration
+port	google/diff-match-patch:javascript	google/diff-match-patch:python3	one project in several languages
+port	google/diff-match-patch:java	google/diff-match-patch:lua	one project in several languages
+port	google/diff-match-patch:cpp	google/diff-match-patch:dart	one project in several languages
+port	google/diff-match-patch:java	google/diff-match-patch:csharp	one project in several languages
+port	nayuki/QR-Code-generator:typescript-javascript	nayuki/QR-Code-generator:python	one project in several languages
+port	nayuki/QR-Code-generator:java	nayuki/QR-Code-generator:rust	one project in several languages
+port	nayuki/QR-Code-generator:cpp	nayuki/QR-Code-generator:c	one project in several languages
+port	markdown-it/markdown-it	executablebooks/markdown-it-py	README: Python port of markdown-it
+port	markdown-it/linkify-it	tsutsu3/linkify-it-py	README: Python port of linkify-it
+port	madler/zlib	nodeca/pako	README: zlib port to JavaScript
+port	madler/zlib	trifectatechfoundation/zlib-rs	headers: ported from stock zlib and zlib-ng
+port	richgel999/miniz	Frommi/miniz_oxide:miniz_oxide	README: pure Rust port of miniz
+port	graphql/graphql-js	graphql-python/graphql-core	README: Python port of GraphQL.js
+port	graphql/graphql-js	vektah/gqlparser	README: mirrors the graphql-js reference implementation
+port	github/cmark-gfm	kivikakk/comrak	COPYING: derived from cmark
+port	jhy/jsoup	scinfu/SwiftSoup	README: ported to Swift from Jsoup
+port	jquery/esprima	Kronuz/esprima-python	README: line-by-line manual translation
+port	seatgeek/fuzzywuzzy	nol13/fuzzball.js	README: mostly a JavaScript port of TheFuzz
+port	seatgeek/fuzzywuzzy	paul-mannino/go-fuzzywuzzy	README: port of SeatGeek's fuzzywuzzy
+port	seatgeek/fuzzywuzzy	xdrop/fuzzywuzzy	README: Java implementation based on FuzzyWuzzy
+port	mozilla/readability	go-shiori/go-readability	README: written line by line from Readability.js
+port	highlightjs/highlight.js	scrivo/highlight.php	README: port of highlight.js
+port	pygments/pygments	alecthomas/chroma	README: based heavily on Pygments
+port	slembcke/Chipmunk2D	jakecoffman/cp	README: Go port of Chipmunk2D
+port	mrdoob/three.js	markaren/threepp	README: C++ library with the API of three.js r129
+port	mapbox/earcut	mapbox/earcut.hpp	README: C++ port of earcut.js
+port	mapbox/earcut	joshuaskelly/earcut-python	README: pure Python port of earcut
+port	mapbox/delaunator	mourner/delaunator-rs	README: port of Delaunator
+port	mapbox/delaunator	delfrrr/delaunator-cpp	README: C++ port of Delaunator
+port	dateutil/dateutil	jakubroztocil/rrule	README: partial port of the rrule module
+port	dateutil/dateutil	teambition/rrule-go	README: partial port of the rrule module
+port	yaml/libyaml	go-yaml/yaml	README: pure Go port of libyaml
+unsure	google/re2	google/re2j	port of the Go package, which is a second design by the RE2 author
+port	google/re2j	le0pard/re2js	README: JavaScript port of RE2, from RE2J
+port	google/brotli	dropbox/rust-brotli	README: Rust port of brotli
+port	google/leveldb	dain/leveldb	README: rewrite (port) of LevelDB in Java
+unsure	google/leveldb	syndtr/goleveldb	README says implementation, not port
+port	AngusJohnson/Clipper2:CPP	AngusJohnson/Clipper2:CSharp	one project in several languages
+port	jhasse/poly2tri	r3mi/poly2tri.js	headers: JavaScript port
+port	memononen/libtess2	memononen/tess2.js	README: port of libtess2
+port	recastnavigation/recastnavigation	ikpil/DotRecast	README: port of recastnavigation
+port	fxsjy/jieba	huaban/jieba-analysis	README: Java version of jieba
+unsure	fxsjy/jieba	messense/jieba-rs	README does not say port
+unsure	fxsjy/jieba	yanyiwu/cppjieba	README does not say port
+port	mapbox/geojson-vt	mapbox/geojson-vt-cpp	README: port to C++ of geojson-vt
+port	lua/lua	fengari-lua/fengari	README: the Lua VM in JavaScript
+port	lvandeve/lodepng	kornelski/lodepng-rust	README: Rust rewrite of LodePNG
+port	xiph/opus	lostromb/concentus:CSharp	README: port of the Opus reference library
+port	karpathy/llama2.c	tairov/llama2.py	README: fork that implements llama2.c in Python
+port	karpathy/llama2.c	nikolaydubina/llama2.go	README: ported from llama2.c
+port	npm/node-semver	podhmo/python-semver	setup.py: port of node-semver
+port	docopt/docopt	docopt/docopt.go	README: docopt in Go
+port	docopt/docopt	docopt/docopt.cpp	README: a C++11 port
+port	apache/logging-log4j1	apache/logging-log4net	project site: port of log4j to .NET
+port	antlr/antlr4:runtime/Java	antlr/antlr4:runtime/Go	one project in several languages
+port	antlr/antlr4:runtime/Java	antlr/antlr4:runtime/Python3	one project in several languages
+port	antlr/antlr4:runtime/Java	antlr/antlr4:runtime/Cpp	one project in several languages
+port	antlr/antlr4:runtime/Java	antlr/antlr4:runtime/Swift	one project in several languages
+port	antlr/antlr4:runtime/Java	antlr/antlr4:runtime/Dart	one project in several languages
+port	commonmark/commonmark.js	readthedocs/commonmark.py	README: pure Python port of commonmark.js
+fork	redis/redis	valkey-io/valkey	forked in 2024
+fork	mishoo/UglifyJS	terser/terser	forked by way of uglify-es
+sibling	ByteArena/box2d	piqnt/planck.js	both rewrite Box2D
+sibling	jakubroztocil/rrule	teambition/rrule-go	both port dateutil
+sibling	soldair/node-qrcode	lincolnloop/python-qrcode	both based on QRCode for JavaScript by Kazuhiko Arase
+sibling	github/cmark-gfm	commonmark/commonmark.js	one author wrote both
+sibling	yaml/pyyaml	yaml/libyaml	one author wrote both
+unsure	yaml/pyyaml	nodeca/js-yaml	early versions ported PyYAML, the current one is rewritten
+unsure	facebook/zstd	klauspost/compress	parts are ported, says the source
+unsure	handlebars-lang/handlebars.js	aymerick/raymond	same features, no statement about the source
+unsure	markedjs/marked	lepture/mistune	the first version took its patterns from marked
+unsure	commonmark/commonmark.js	markdown-it/markdown-it	may share early parsing code
+unsure	pygments/pygments	rouge-ruby/rouge	some lexers are ported
+unsure	redis/redis	dragonflydb/dragonfly	contains files from Redis
+unsure	lua/lua	yuin/gopher-lua	parts of the standard library are ported
+independent	google/diff-match-patch:javascript	kpdecker/jsdiff	text differences
+independent	nayuki/QR-Code-generator:typescript-javascript	soldair/node-qrcode	QR codes
+independent	nayuki/QR-Code-generator:python	lincolnloop/python-qrcode	QR codes
+independent	markdown-it/markdown-it	markedjs/marked	Markdown
+independent	markdown-it/markdown-it	lepture/mistune	Markdown
+independent	markdown-it/markdown-it	yuin/goldmark	Markdown
+independent	markdown-it/markdown-it	pulldown-cmark/pulldown-cmark	Markdown
+independent	github/cmark-gfm	markedjs/marked	Markdown
+independent	github/cmark-gfm	pulldown-cmark/pulldown-cmark	Markdown
+independent	github/cmark-gfm	yuin/goldmark	Markdown
+independent	github/cmark-gfm	lepture/mistune	Markdown
+independent	markedjs/marked	yuin/goldmark	Markdown
+independent	markedjs/marked	pulldown-cmark/pulldown-cmark	Markdown
+independent	kivikakk/comrak	pulldown-cmark/pulldown-cmark	Markdown
+independent	kivikakk/comrak	yuin/goldmark	Markdown
+independent	lepture/mistune	executablebooks/markdown-it-py	Markdown
+independent	madler/zlib	101arrowz/fflate	DEFLATE
+independent	madler/zlib	ebiggers/libdeflate	DEFLATE
+independent	nodeca/pako	101arrowz/fflate	DEFLATE
+independent	richgel999/miniz	ebiggers/libdeflate	DEFLATE
+independent	101arrowz/fflate	ebiggers/libdeflate	DEFLATE
+independent	101arrowz/fflate	Frommi/miniz_oxide:miniz_oxide	DEFLATE
+independent	jquery/esprima	acornjs/acorn	JavaScript parsers
+independent	acornjs/acorn	Kronuz/esprima-python	JavaScript parsers
+independent	graphql/graphql-js	async-graphql/async-graphql	GraphQL
+independent	graphql-python/graphql-core	async-graphql/async-graphql	GraphQL
+independent	aadsm/jschardet	jawah/charset_normalizer	encoding detection
+independent	highlightjs/highlight.js	PrismJS/prism	syntax highlighting
+independent	scrivo/highlight.php	PrismJS/prism	syntax highlighting
+independent	pygments/pygments	highlightjs/highlight.js	syntax highlighting
+independent	alecthomas/chroma	highlightjs/highlight.js	syntax highlighting
+independent	liabru/matter-js	piqnt/planck.js	physics
+independent	liabru/matter-js	slembcke/Chipmunk2D	physics
+independent	liabru/matter-js	jakecoffman/cp	physics
+independent	slembcke/Chipmunk2D	ByteArena/box2d	physics
+independent	jakecoffman/cp	ByteArena/box2d	physics
+independent	yaml/pyyaml	eemeli/yaml	YAML
+independent	yaml/libyaml	eemeli/yaml	YAML
+independent	go-yaml/yaml	eemeli/yaml	YAML
+independent	google/re2	rust-lang/regex	regular expressions
+independent	google/re2j	rust-lang/regex	regular expressions
+independent	lvandeve/lodepng	randy408/libspng	PNG
+independent	kornelski/lodepng-rust	randy408/libspng	PNG
+independent	npm/node-semver	Masterminds/semver	version numbers
+independent	npm/node-semver	dtolnay/semver	version numbers
+independent	Masterminds/semver	dtolnay/semver	version numbers
+independent	podhmo/python-semver	Masterminds/semver	version numbers
+independent	date-fns/date-fns	moment/luxon	dates
+independent	date-fns/date-fns	iamkun/dayjs	dates
+independent	moment/luxon	iamkun/dayjs	dates
+independent	sodiray/radash	toss/es-toolkit	utilities
+sibling	expressjs/express	koajs/koa	same authors; doc comments of request.js are shared
+independent	expressjs/express	fastify/fastify	web servers
+independent	koajs/koa	fastify/fastify	web servers
+independent	pallets/flask	bottlepy/bottle	web servers
+independent	coreutils/coreutils	landley/toybox	command-line tools
+independent	landley/toybox	uutils/coreutils	command-line tools
+independent	DaveGamble/cJSON	akheron/jansson	JSON
+independent	DaveGamble/cJSON	json-c/json-c	JSON
+independent	DaveGamble/cJSON	kgabis/parson	JSON
+independent	akheron/jansson	kgabis/parson	JSON
+independent	akheron/jansson	json-c/json-c	JSON
+independent	json-c/json-c	kgabis/parson	JSON
+independent	BurntSushi/toml	pelletier/go-toml	TOML
+independent	BurntSushi/toml	hukkin/tomli	TOML
+independent	hukkin/tomli	squirrelchat/smol-toml	TOML
+independent	pelletier/go-toml	squirrelchat/smol-toml	TOML
+independent	isaacs/minimatch	gobwas/glob	globs
+independent	leethomason/tinyxml2	zeux/pugixml	XML
+independent	tj/commander.js	yargs/yargs	command lines
+independent	tj/commander.js	spf13/cobra	command lines
+independent	yargs/yargs	clap-rs/clap	command lines
+independent	spf13/cobra	clap-rs/clap	command lines
+independent	docopt/docopt	tj/commander.js	command lines
+independent	isomorphic-git/isomorphic-git	go-git/go-git	Git
+independent	isomorphic-git/isomorphic-git	jelmer/dulwich	Git
+independent	go-git/go-git	jelmer/dulwich	Git
+independent	boa-dev/boa	dop251/goja	JavaScript engines
+independent	bellard/quickjs	svaarala/duktape	JavaScript engines
+independent	bellard/quickjs	boa-dev/boa	JavaScript engines
+independent	dop251/goja	svaarala/duktape	JavaScript engines
+independent	jqlang/jq	01mf02/jaq	jq
+independent	jqlang/jq	itchyny/gojq	jq
+independent	itchyny/gojq	01mf02/jaq	jq
+independent	KaTeX/KaTeX	mathjax/MathJax-src	math typesetting
+independent	facebook/zstd	KillingSpark/zstd-rs	Zstandard
+independent	less/less.js	sass/dart-sass	style sheets
+independent	mitsuhiko/minijinja	mozilla/nunjucks	templates
+independent	mapbox/earcut	jhasse/poly2tri	triangulation
+independent	mapbox/earcut	memononen/libtess2	triangulation
+independent	mapbox/delaunator	jhasse/poly2tri	triangulation
+independent	AngusJohnson/Clipper2:CPP	memononen/libtess2	polygons
+independent	erincatto/box2d-lite	liabru/matter-js	physics
+independent	google/leveldb	tantivy-search/tantivy	storage
+api	madler/zlib	richgel999/miniz	drop-in zlib subset
+api	seatgeek/fuzzywuzzy	rapidfuzz/RapidFuzz	compatible with fuzzywuzzy
+api	facebook/react	preactjs/preact	compatible with React
+unsure	moment/moment	iamkun/dayjs	compatible API; the locale files share their text
+api	moment/moment	moment/luxon	same team, new library
+api	psf/requests	encode/httpx	broadly compatible with requests
+api	redis/redis	microsoft/garnet	speaks the Redis protocol
+api	coreutils/coreutils	uutils/coreutils	drop-in replacement for GNU coreutils
+api	pallets/jinja	mitsuhiko/minijinja	same template language, same author
+api	pallets/jinja	mozilla/nunjucks	inspired by Jinja
+api	janl/mustache.js	handlebars-lang/handlebars.js	superset of Mustache

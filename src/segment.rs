@@ -766,7 +766,7 @@ impl<'a> Scan<'a> {
         let mut k = 0;
         // Tokens before this one belong to a header that has been read already.
         let mut skip = 0;
-        // Lines inside brackets are continuations.
+        // Lines before this token are inside brackets, so they continue the line above.
         let mut inside = 0;
         while k < self.len() {
             if self.fresh(k) && k >= inside {
@@ -778,7 +778,7 @@ impl<'a> Scan<'a> {
                 }
             }
             if matches!(self.text(k), "(" | "[" | "{") && k >= inside {
-                inside = self.close(k).unwrap_or(k);
+                inside = self.close(k).map_or(k, |c| c + 1);
             }
             if k >= skip {
                 let header = if self.lang.name == "CoffeeScript" { self.arrow_header(k) } else { self.header(k, words) };
@@ -1158,6 +1158,14 @@ mod tests {
             ["B", "D"]
         );
         assert_eq!(names("Dart", "class A { int b(int x) { return x; } Future<void> c() async { } int d(x) => x * 2; }"), ["b", "c", "d"]);
+    }
+
+    #[test]
+    fn a_signature_may_close_on_a_line_of_its_own() {
+        let src = "class A:\n    def one(\n        self,\n        x,\n    ) -> int:\n        y = [\n            1,\n        ]\n        return y\n\n    def two(\n        self,\n    ):\n        return 2\n\n\ndef three(\n    x,\n):\n    return x\n";
+        let f = funcs("Python", src);
+        let got: Vec<_> = f.iter().map(|f| (f.name.as_str(), f.line, f.end_line)).collect();
+        assert_eq!(got, [("one", 2, 9), ("two", 11, 14), ("three", 17, 20)]);
     }
 
     #[test]

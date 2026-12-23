@@ -1,0 +1,220 @@
+//! A project as the engine sees it: its own code, and what the public can read about it.
+
+use crate::lang::{self, Lang};
+use crate::marks::{self, Kind, Reading};
+use crate::phrase;
+use crate::roles::{self, Role};
+use crate::words;
+use std::collections::HashSet;
+
+/// Files larger than this are data.
+pub const MAX_FILE: usize = 1_500_000;
+/// Documentation read per project, as words.
+const MAX_WORDS: usize = 12_000_000;
+/// Kept of a document that may say where the project comes from.
+const MAX_PROSE: usize = 300_000;
+
+#[derive(Debug)]
+pub struct File {
+    pub path: String,
+    pub lang: &'static Lang,
+    pub text: String,
+    pub reading: Reading,
+    /// Tests and examples are read, but reported apart.
+    pub test: bool,
+}
+
+/// How many files were set aside, and why.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Counts {
+    pub code: usize,
+    pub tests: usize,
+    pub docs: usize,
+    pub vendored: usize,
+    pub generated: usize,
+    pub minified: usize,
+    pub too_large: usize,
+    pub lines: usize,
+}
+
+#[derive(Debug, Default)]
+pub struct Project {
+    pub name: String,
+    pub files: Vec<File>,
+    pub counts: Counts,
+    /// Names that the documentation, type declarations or public headers mention.
+    pub public_names: HashSet<u64>,
+    /// The documentation as lowercase words, to look phrases up in.
+    pub public_words: String,
+    /// Documentation as written, with its path.
+    pub prose: Vec<(String, String)>,
+}
+
+impl Project {
+    pub fn new(name: &str) -> Self {
+        Project { name: name.to_string(), ..Default::default() }
+    }
+
+    /// Adds a file. The order in which files arrive does not matter.
+    pub fn add(&mut self, path: &str, bytes: &[u8]) {
+        let mut role = roles::by_path(path);
+        let sized = |c: &mut Counts| {
+            if bytes.len() > MAX_FILE {
+                c.too_large += 1
+            }
+        };
+        match role {
+            Role::Other => {}
+            Role::Vendored => self.counts.vendored += 1,
+            Role::Generated => self.counts.generated += 1,
+            Role::Minified => self.counts.minified += 1,
+            Role::Docs if bytes.len() <= MAX_FILE => self.add_docs(path, &String::from_utf8_lossy(bytes)),
+            Role::Docs => sized(&mut self.counts),
+            Role::Code | Role::Test => {
+                let text = String::from_utf8_lossy(bytes);
+                let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
+                let Some(lang) = lang::detect(path, text) else { return };
+                if bytes.len() > MAX_FILE {
+                    return sized(&mut self.counts);
+                }
+                match roles::by_content(text) {
+                    Role::Code => {}
+                    other => role = other,
+                }
+                match role {
+                    Role::Generated => self.counts.generated += 1,
+                    Role::Minified => self.counts.minified += 1,
+                    Role::Code | Role::Test => self.add_code(path, lang, text, role == Role::Test),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn add_code(&mut self, path: &str, lang: &'static Lang, text: &str, test: bool) {
+        if test {
+            self.counts.tests += 1;
+        } else {
+            self.counts.code += 1;
+            self.counts.lines += text.lines().count();
+            // What a C library publishes in its headers is no secret.
+            if path.split(['/', '\\']).any(|d| d == "include") && path.rsplit('.').next().is_some_and(|e| e.starts_with('h')) {
+                self.publish_names(text);
+            }
+        }
+        let reading = marks::read(text, lang);
+        self.files.push(File { path: path.replace('\\', "/"), lang, text: text.to_string(), reading, test });
+    }
+
+    fn add_docs(&mut self, path: &str, text: &str) {
+        self.counts.docs += 1;
+        self.publish_names(text);
+        if self.public_words.len() < MAX_WORDS {
+            for word in phrase::from_comment(text) {
+                self.public_words.push(' ');
+                self.public_words.push_str(&word);
+            }
+            // Phrases do not run from one document into the next.
+            self.public_words.push_str(" |");
+        }
+        self.prose.push((path.replace('\\', "/"), text.chars().take(MAX_PROSE).collect()));
+    }
+
+    fn publish_names(&mut self, text: &str) {
+        for word in text.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+            if let Some(name) = words::canonical(word) {
+                self.public_names.insert(marks::hash(Kind::Name, &name));
+            }
+        }
+    }
+
+    /// Call this after the last file.
+    pub fn finish(&mut self) {
+        self.public_words.push(' ');
+        self.files.sort_by(|a, b| (a.test, &a.path).cmp(&(b.test, &b.path)));
+        self.prose.sort();
+    }
+
+    /// Does the documentation contain these words, in this order?
+    pub fn documents(&self, words: &[String]) -> bool {
+        !words.is_empty() && self.public_words.contains(&format!(" {} ", words.join(" ")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::marks::{Kind, hash};
+
+    fn project(files: &[(&str, &str)]) -> Project {
+        let mut p = Project::new("demo");
+        for (path, text) in files {
+            p.add(path, text.as_bytes());
+        }
+        p.finish();
+        p
+    }
+
+    #[test]
+    fn sorts_files_by_role() {
+        let p = project(&[
+            ("src/b.js", "function one() {}\nfunction two() {}\n"),
+            ("src/a.js", "function three() {}\n"),
+            ("test/a.js", "test('x', one)"),
+            ("node_modules/x/i.js", "function four() {}"),
+            ("dist/a.js", "x()"),
+            ("a.min.js", "x()"),
+            ("README.md", "# Demo\nCall `oneName`."),
+            ("logo.png", "\u{0}"),
+        ]);
+        let paths: Vec<_> = p.files.iter().map(|f| (f.path.as_str(), f.test)).collect();
+        assert_eq!(paths, [("src/a.js", false), ("src/b.js", false), ("test/a.js", true)]);
+        let want = Counts { code: 2, tests: 1, docs: 1, vendored: 1, generated: 1, minified: 1, too_large: 0, lines: 3 };
+        assert_eq!(p.counts, want);
+    }
+
+    #[test]
+    fn documentation_makes_names_public() {
+        let p = project(&[
+            ("README.md", "Use `parseInline(text)` and set `max_nesting`.\n\nThrows \"Maximum nesting depth exceeded\"."),
+            ("index.d.ts", "export declare function renderTokens(x: Token): string;"),
+            ("include/api.h", "int api_open_file(const char *name);"),
+            ("src/api.c", "static int hidden_helper(void) { return 1; }"),
+        ]);
+        for name in ["parse_inline", "max_nesting", "render_tokens", "api_open_file"] {
+            assert!(p.public_names.contains(&hash(Kind::Name, name)), "{name}");
+        }
+        assert!(!p.public_names.contains(&hash(Kind::Name, "hidden_helper")));
+        let words = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
+        assert!(p.documents(&words("maximum nesting depth exceeded")));
+        assert!(p.documents(&words("nesting depth")));
+        assert!(!p.documents(&words("nesting dep")));
+        assert!(!p.documents(&words("depth nesting")));
+        assert!(!p.documents(&[]));
+    }
+
+    #[test]
+    fn scripts_without_an_extension_are_code() {
+        let p = project(&[("bin/run", "#!/usr/bin/env python3\ndef main_loop():\n    pass\n"), ("Makefile", "all:\n\tcc x.c\n")]);
+        assert_eq!(p.files.len(), 1);
+        assert_eq!(p.files[0].lang.name, "Python");
+    }
+
+    #[test]
+    fn odd_bytes_and_huge_files_do_no_harm() {
+        let mut p = Project::new("demo");
+        p.add("a.c", b"int caf\xE9(void) { return 1; }");
+        p.add("b.c", &vec![b'x'; MAX_FILE + 1]);
+        p.add("", b"");
+        p.add("../../etc/passwd.c", b"int x;");
+        p.finish();
+        assert_eq!(p.counts.too_large, 1);
+        assert_eq!(p.counts.code, 2);
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_not_code() {
+        let p = project(&[("a.cs", "\u{FEFF}class A { void openFile() { } }")]);
+        assert_eq!(p.files[0].reading.funcs[0].name, "openFile");
+    }
+}
