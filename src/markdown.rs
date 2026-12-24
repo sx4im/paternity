@@ -58,7 +58,8 @@ pub fn render(r: &Report) -> String {
     if r.score.verdict == Verdict::Partial {
         line("Files that share code:\n");
         for f in strong {
-            line(&format!("- {} and {}, {} of {} markers", code(&f.paths[0]), code(&f.paths[1]), f.count.shared, f.count.of));
+            let same = if f.same { ", the same file" } else { "" };
+            line(&format!("- {} and {}, {} of {} markers{same}", code(&f.paths[0]), code(&f.paths[1]), f.count.shared, f.count.of));
         }
         line("");
     }

@@ -87,6 +87,10 @@ export async function run(module, args, host, { color = false, width = 100 } = {
       crash = error;
     }
     const [verb, ...fields] = unpack(new Uint8Array(memory.buffer, output() >>> 0, output_length() >>> 0));
+    // Four gigabytes are all that WebAssembly can have.
+    if (crash && memory.buffer.byteLength > 3_500_000_000) {
+      throw new Error("The two need more memory than there is. Name a folder in each, or use the native program.", { cause: crash });
+    }
     if (crash) {
       const reason = verb === "panic" ? fields[0] : crash.message;
       throw new Error(`This is a bug in paternity. Please report it with the two projects. ${reason}`, { cause: crash });

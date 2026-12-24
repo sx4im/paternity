@@ -124,22 +124,28 @@ fn has_flow_types(src: &str) -> bool {
     });
     // None of these is JavaScript.
     const ONLY_TYPES: [&str; 5] = ["import type ", "import typeof ", "export type ", "export opaque type ", "declare export "];
-    says_so
-        || src.lines().any(|l| ONLY_TYPES.iter().any(|t| l.starts_with(t)))
-        || src.match_indices("function").any(|(i, _)| returns_type(src, i))
+    says_so || src.lines().any(|l| ONLY_TYPES.iter().any(|t| l.starts_with(t))) || declarations(src).take(2000).any(returns_type)
 }
 
-/// Whether the function that is declared at `i` names the type of its result, as in `function f(a: A): B {`.
-fn returns_type(src: &str, i: usize) -> bool {
-    let line = src[..i].rfind('\n').map_or(0, |n| n + 1);
-    if !src[line..i].split_whitespace().all(|w| matches!(w, "export" | "default" | "async")) {
-        return false;
-    }
+/// The text from each `function` on that begins a declaration, which is the first thing in its line.
+fn declarations(src: &str) -> impl Iterator<Item = &str> {
+    let starts = std::iter::once(0).chain(src.match_indices('\n').map(|(i, _)| i + 1));
+    starts.filter_map(|start| {
+        let mut rest = src[start..].trim_start_matches([' ', '\t']);
+        for word in ["export ", "default ", "async "] {
+            rest = rest.strip_prefix(word).unwrap_or(rest).trim_start_matches([' ', '\t']);
+        }
+        rest.starts_with("function").then_some(rest)
+    })
+}
+
+/// Whether the function that is declared here names the type of its result, as in `function f(a: A): B {`.
+fn returns_type(src: &str) -> bool {
     let mut depth = 0;
-    for (n, c) in src[i..].char_indices().take(1000) {
+    for (n, c) in src.char_indices().take(1000) {
         match c {
             '(' => depth += 1,
-            ')' if depth == 1 => return src[i + n + 1..].trim_start().starts_with(':'),
+            ')' if depth == 1 => return src[n + 1..].trim_start().starts_with(':'),
             ')' => depth -= 1,
             '{' | ';' if depth == 0 => return false,
             _ => {}

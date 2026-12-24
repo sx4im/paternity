@@ -53,6 +53,8 @@ impl Remote {
             format!("{url} has no branch, tag or full commit hash {reference}.")
         } else if says("username") || says("authentication") || says("not found") || says("prompts disabled") {
             format!("{url} does not exist, or it is private. Clone a private repository and give the folder instead.")
+        } else if says("far too many files") {
+            format!("{url} lists far too many files.")
         } else if says("git is needed") || says("can't be started") {
             message.to_string()
         } else {

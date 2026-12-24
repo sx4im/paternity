@@ -118,6 +118,29 @@ test("reads a repository without a checkout, and leaves nothing behind", async (
   assert.deepEqual(leftovers(), before);
 });
 
+test("defuses a bomb: a few hundred bytes that unfold to ten billion paths", async () => {
+  const dir = join(place, "bomb");
+  put("bomb/a.c", "int a;");
+  git(dir, "init", "-q");
+  let entry = `100644 blob ${git(dir, "hash-object", "-w", "a.c")}`;
+  for (let level = 0; level < 10; level++) {
+    const input = Array.from({ length: 10 }, (_, i) => `${entry}\t${i}.c\n`).join("");
+    entry = `040000 tree ${execFileSync("git", ["mktree"], { cwd: dir, input, encoding: "utf8" }).trim()}`;
+  }
+  git(dir, "update-ref", "refs/heads/main", git(dir, "commit-tree", "-m", "boom", entry.split(" ")[2]));
+  const { Host } = await import("../lib/host.js");
+  const host = new Host({ protocols: ["file"] });
+  await assert.rejects(host.open({ text: "t/t", url: `file://${dir}`, reference: "main", name: "t/t", most: 1_500_000 }), /far too many files/);
+});
+
+test("deep nesting does not exhaust the small stack of WebAssembly", async () => {
+  const opened = { js: "(function(){\n", ts: "[{a:(\n", py: "f([\n", c: "{(\n", rs: "{ if (\n", rb: "if x then [\n", go: "func(){\n", hs: "(let (\n", lua: "(function()\n", sh: "$( (\n", php: "<?php (function(){\n", swift: '"\\(\n', kt: '"${\n', cs: '$"{\n', html: "<div>\n", ex: "fn -> (\n" };
+  for (const [ending, text] of Object.entries(opened)) put(`deep/a.${ending}`, RING + text.repeat(60_000));
+  const { code, out, err } = await paternity([join(place, "deep"), both[1], "--json"]);
+  assert.deepEqual([code, err], [0, ""]);
+  assert.equal(JSON.parse(out).original.files, Object.keys(opened).length - 1); // HTML is no code.
+});
+
 test("works as a program", () => {
   const go = (...args) => spawnSync(process.execPath, [program, ...args], { encoding: "utf8", cwd: place });
   const { status, stdout, stderr } = go("old", "new");

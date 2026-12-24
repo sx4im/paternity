@@ -23,6 +23,10 @@ const SETTINGS = [
   "http.lowSpeedTime=60",
 ];
 
+// What git may say about a project, in bytes. A few folders that hold each other many times can
+// stand for billions of files.
+const MAX_LIST = 150_000_000;
+
 const DROPPED = [
   "GIT_DIR",
   "GIT_WORK_TREE",
@@ -49,7 +53,7 @@ function newFolder() {
   return dir;
 }
 
-function git(dir, args, { protocols = [], input = "" } = {}) {
+function git(dir, args, { protocols = [], input = "", most = MAX_LIST } = {}) {
   const env = { ...process.env };
   DROPPED.forEach((name) => delete env[name]);
   Object.assign(env, { GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_NO_LAZY_FETCH: "1", LC_ALL: "C" });
@@ -58,13 +62,20 @@ function git(dir, args, { protocols = [], input = "" } = {}) {
     const child = spawn("git", ["--git-dir", dir, ...settings, ...args], { env, shell: false, windowsHide: true });
     const out = [];
     const err = [];
-    child.stdout.on("data", (d) => out.push(d));
-    child.stderr.on("data", (d) => err.push(d));
+    let size = 0;
+    child.stdout.on("data", (d) => {
+      size += d.length;
+      if (size <= most) return out.push(d);
+      child.kill("SIGKILL");
+    });
+    let said = 0;
+    child.stderr.on("data", (d) => (said += d.length) < 100_000 && err.push(d));
     child.on("error", (e) => {
       const missing = "Git is needed to fetch a repository. Install it, or give folders instead.";
       fail(new Error(e.code === "ENOENT" ? missing : `Git can't be started: ${e.message}.`));
     });
     child.on("close", (code) => {
+      if (size > most) return fail(new GitError("it lists far too many files"));
       if (code === 0) return done(Buffer.concat(out));
       const lines = Buffer.concat(err).toString().split("\n").map((l) => l.trim()).filter(Boolean);
       // The first line often says more than the last.
@@ -136,7 +147,8 @@ export class Repository {
     const wanted = indexes.map((i) => this.files[i]);
     const here = wanted.filter((f) => f?.size !== undefined);
     const input = here.map((f) => `${f.hash}\n`).join("");
-    const out = here.length > 0 ? await git(this.dir, ["cat-file", "--batch", "--buffer"], { input }) : Buffer.alloc(0);
+    const most = here.reduce((sum, f) => sum + f.size + 200, 0);
+    const out = here.length > 0 ? await git(this.dir, ["cat-file", "--batch", "--buffer"], { input, most }) : Buffer.alloc(0);
     let at = 0;
     // Each file is a line with the hash, the type and the size, and then the bytes.
     return wanted.map((f) => {

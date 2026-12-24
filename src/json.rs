@@ -138,6 +138,7 @@ pub fn render(r: &Report) -> String {
             ("shared", int(f.count.shared as usize)),
             ("of", int(f.count.of as usize)),
             ("strong", Value::Bool(f.strong)),
+            ("same", Value::Bool(f.same)),
         ])
     });
     let value = Value::Map(vec![
@@ -157,6 +158,7 @@ pub fn render(r: &Report) -> String {
         ("functions", functions),
         ("order", Value::Map(vec![("kept", int(order.shared as usize)), ("of", int(order.of as usize))])),
         ("files", files),
+        ("same_files", int(r.same_files)),
         ("defence", defence(r)),
     ]);
     value.pretty() + "\n"

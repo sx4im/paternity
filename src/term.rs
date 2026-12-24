@@ -354,7 +354,8 @@ impl Page {
         let width = (self.style.width - 24) / 2;
         for f in r.files.iter().filter(|f| f.strong).take(10) {
             let paths = [0, 1].map(|n| pad(&place(&f.paths[n], 0, width - 1), width));
-            let count = format!("{} of {}", number(f.count.shared as usize), number(f.count.of as usize));
+            let count =
+                if f.same { "the same".into() } else { format!("{} of {}", number(f.count.shared as usize), number(f.count.of as usize)) };
             self.line(&[("    ", PLAIN), (&paths[0], PLAIN), (&paths[1], PLAIN), (&count, SHARED)]);
         }
     }

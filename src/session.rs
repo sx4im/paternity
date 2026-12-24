@@ -66,6 +66,8 @@ pub const MARKS: [&str; 3] = ["\"paternity\": ", "Paternity test", "Made with pa
 const BATCH: u64 = 32_000_000;
 /// A specification can be one large page.
 const MAX_SPEC: u64 = 30_000_000;
+/// Largest project, in bytes. Reading one takes about four times as much memory.
+const MAX_SUM: u64 = 600_000_000;
 
 pub async fn run<H: Host>(args: &[String], terminal: Terminal, host: &mut H) -> Outcome {
     let mut o = Outcome::default();
@@ -366,6 +368,11 @@ async fn in_batches<H: Host>(
     wanted: &[usize],
     mut take: impl FnMut(Vec<(String, Vec<u8>)>),
 ) -> Result<(), String> {
+    let size: u64 = wanted.iter().map(|i| opened.files[*i].1).sum();
+    if size > MAX_SUM {
+        let name = clean(&opened.name);
+        return Err(format!("{name} holds {} MB of code and text, too much for one test. Name a folder in it.", size / 1_000_000));
+    }
     let mut rest = wanted;
     while !rest.is_empty() {
         let mut size = 0;
@@ -397,12 +404,14 @@ mod tests {
         last: Files,
         written: BTreeMap<String, String>,
         reads: Vec<String>,
+        /// The size of each file, if it is not the real one.
+        pretend: Option<u64>,
     }
 
     impl Host for Fake {
         async fn open(&mut self, source: &Source, _: u64) -> Result<Opened, String> {
             self.last = self.projects.get(&source.text).cloned().ok_or(format!("There is no folder {}.", source.text))?;
-            let files = self.last.iter().map(|(p, b)| (p.clone(), b.len() as u64)).collect();
+            let files = self.last.iter().map(|(p, b)| (p.clone(), self.pretend.unwrap_or(b.len() as u64))).collect();
             let commit = Some("0123456789abcdef0123456789abcdef01234567".into());
             Ok(Opened { fetched: source.remote.is_some(), name: source.text.clone(), commit, files })
         }
@@ -567,6 +576,19 @@ mod tests {
             let o = run_now(&args(line), terminal, &mut host);
             assert!(o.code == 2 && o.err.contains(reason), "{line}: {}", o.err);
         }
+    }
+
+    #[test]
+    fn a_project_that_does_not_fit_is_not_read() {
+        let mut host = fake();
+        // One file under many names costs its sender nothing.
+        let same = (0..600).map(|i| (format!("src/{i}.c"), ORIGINAL.as_bytes().to_vec())).collect();
+        host.projects.insert("vast".into(), same);
+        host.pretend = Some(1_400_000);
+        let args = |line: &str| line.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let o = run_now(&args("vast new"), Terminal { color: false, width: 100 }, &mut host);
+        assert_eq!((o.code, o.err.as_str()), (2, "vast holds 840 MB of code and text, too much for one test. Name a folder in it.\n"));
+        assert_eq!(host.reads, [""; 0]);
     }
 
     #[test]

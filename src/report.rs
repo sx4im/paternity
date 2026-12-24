@@ -8,7 +8,7 @@ use crate::marks::{Kind, TOP};
 use crate::origin::{self, Credit};
 use crate::project::{Counts, File, Project};
 use crate::score::{Score, Verdict, score};
-use crate::term::short_name;
+use crate::term::{self, short_name};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Items kept for each exhibit.
@@ -127,6 +127,8 @@ pub struct FilePair {
     /// Shared markers by [`Kind`].
     pub kinds: [u32; 7],
     pub strong: bool,
+    /// The two hold the same text.
+    pub same: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -171,6 +173,8 @@ pub struct Report {
     pub tracks: [Vec<Track>; 2],
     pub side_by_side: Vec<SideBySide>,
     pub files: Vec<FilePair>,
+    /// How many files of the rewrite are in the original too, word for word.
+    pub same_files: usize,
     pub defence: Defence,
     /// Whether the score leaves out the file that matches best.
     pub trimmed: bool,
@@ -214,7 +218,12 @@ impl Report {
     /// One or two sentences that say what the verdict means.
     pub fn headline(&self) -> String {
         let strong = self.files.iter().filter(|f| f.strong).count();
-        match self.score.verdict {
+        let same = match self.same_files {
+            0 => String::new(),
+            1 => " One file is the same in both.".into(),
+            n => format!(" {} files are the same in both.", term::number(n)),
+        };
+        let meaning: String = match self.score.verdict {
             Verdict::Match => "The two share an origin: one comes from the other, or both come from a third project.".into(),
             Verdict::Partial if strong == 1 => {
                 "As a whole the two are not related, but one file in each shares code with the other.".into()
@@ -226,7 +235,8 @@ impl Report {
                     .into()
             }
             Verdict::TooSmall => "There is too little distinctive code to tell.".into(),
-        }
+        };
+        meaning + &same
     }
 
     /// Order of the neighbouring twins: how many keep it, of how many.
@@ -263,6 +273,7 @@ impl Report {
             matches,
             tracks,
             files,
+            same_files: same_files(projects),
             defence: defence(projects, c),
             trimmed: c.findings.iter().any(|f| f.all != f.trimmed),
             families,
@@ -308,7 +319,23 @@ fn party(p: &Project, c: &Comparison, side: usize) -> Party {
 
 fn file_pair(projects: [&Project; 2], p: &Pair) -> FilePair {
     let path = |n: usize| clean(&projects[n].files[p.files[n] as usize].path);
-    FilePair { paths: [path(0), path(1)], count: p.count, kinds: p.kinds, strong: p.is_strong() }
+    let [a, b] = [0, 1].map(|n| projects[n].files[p.files[n] as usize].text.as_str());
+    FilePair { paths: [path(0), path(1)], count: p.count, kinds: p.kinds, strong: p.is_strong(), same: content(a).eq(content(b)) }
+}
+
+/// A text without the differences that git makes on some systems.
+fn content(text: &str) -> impl Iterator<Item = &str> {
+    text.lines()
+}
+
+fn same_files([original, rewrite]: [&Project; 2]) -> usize {
+    // Files with a line or two can be the same by chance.
+    const LEAST: usize = 200;
+    let texts = |p: &'_ Project| -> HashSet<Vec<String>> {
+        let long = p.files.iter().filter(|f| !f.test && f.text.len() >= LEAST);
+        long.map(|f| content(&f.text).map(String::from).collect()).collect()
+    };
+    texts(original).intersection(&texts(rewrite)).count()
 }
 
 /// The source text that a place covers.
@@ -342,19 +369,43 @@ fn exhibits(projects: [&Project; 2], c: &Comparison, families: u32) -> Vec<Exhib
     let ours: Vec<&Shared> = c.shared.iter().filter(|s| s.aside.is_none()).collect();
     let of = |kinds: &[Kind]| ours.iter().copied().filter(|s| kinds.contains(&s.kind)).collect::<Vec<_>>();
     let all = [
-        (Topic::Names, names(projects, &of(&[Kind::Title, Kind::Name]), families)),
-        (Topic::Messages, wording(projects, &of(&[Kind::Text]))),
-        (Topic::Comments, wording(projects, &of(&[Kind::Comment]))),
-        (Topic::Numbers, numbers(projects, &of(&[Kind::Number, Kind::Table]), families)),
+        (Topic::Names, names(projects, &of(&[Kind::Title, Kind::Name]), families), 0),
+        with(Topic::Messages, wording(projects, &of(&[Kind::Text]))),
+        with(Topic::Comments, wording(projects, &of(&[Kind::Comment]))),
+        (Topic::Numbers, numbers(projects, &of(&[Kind::Number, Kind::Table]), families), 0),
     ];
     all.into_iter()
-        .filter(|(_, items)| !items.is_empty())
-        .map(|(topic, mut items)| {
-            let total = items.len();
-            items.truncate(ITEMS);
-            Exhibit { topic, items, total }
+        .filter(|(_, drafts, _)| !drafts.is_empty())
+        .map(|(topic, mut drafts, more)| {
+            let total = drafts.len() + more;
+            let place = |d: &Draft| (projects[0].files.get(d.at[0].0 as usize).map(|f| f.path.clone()), d.at[0].1.start);
+            drafts.sort_by(|x, y| y.rank.total_cmp(&x.rank).then_with(|| (place(x), &x.text).cmp(&(place(y), &y.text))));
+            drafts.truncate(ITEMS);
+            Exhibit { topic, items: drafts.into_iter().map(|d| d.finish(projects)).collect(), total }
         })
         .collect()
+}
+
+fn with(topic: Topic, (drafts, more): (Vec<Draft>, usize)) -> (Topic, Vec<Draft>, usize) {
+    (topic, drafts, more)
+}
+
+/// An item before its lines are looked up, which takes time and is needed only for those that are shown.
+struct Draft {
+    rank: f32,
+    text: [String; 2],
+    /// The file and the bytes.
+    at: [(u32, std::ops::Range<usize>); 2],
+    weight: u32,
+    seen: Option<u32>,
+}
+
+impl Draft {
+    fn finish(self, projects: [&Project; 2]) -> Item {
+        let [a, b] = self.at;
+        let at = [spot(projects[0], a.0, a.1), spot(projects[1], b.0, b.1)];
+        Item { text: self.text, at, weight: self.weight, seen: self.seen }
+    }
 }
 
 /// About how many families have a marker with this many bits, if the table lists it.
@@ -363,9 +414,9 @@ fn seen(bits: f32, families: u32) -> Option<u32> {
     (n >= crate::rarity::FLOOR as f32).then_some(n.round() as u32)
 }
 
-fn names(projects: [&Project; 2], shared: &[&Shared], families: u32) -> Vec<Item> {
+fn names(projects: [&Project; 2], shared: &[&Shared], families: u32) -> Vec<Draft> {
     let mut known: HashSet<String> = HashSet::new();
-    let mut found: Vec<(f32, Item)> = Vec::new();
+    let mut found = Vec::new();
     // Titles first, so that the name of a function points to its definition.
     let (titles, plain): (Vec<&&Shared>, Vec<&&Shared>) = shared.iter().partition(|s| s.kind == Kind::Title);
     for s in titles.into_iter().chain(plain) {
@@ -382,22 +433,17 @@ fn names(projects: [&Project; 2], shared: &[&Shared], families: u32) -> Vec<Item
         if words.is_empty() || !known.insert(words.join(" ")) {
             continue;
         }
-        let at = [0, 1].map(|n| spot(projects[n], s.at[n].file, s.at[n].start as usize..s.at[n].end as usize));
+        let at = s.at.map(|p| (p.file, p.start as usize..p.end as usize));
         let letters = text[0].chars().count().min(30) as f32;
         let rank = s.bits + 1.2 * words.len().min(5) as f32 + 0.05 * letters;
-        found.push((rank, Item { text, at, weight: 1, seen: seen(s.bits, families) }));
+        found.push(Draft { rank, text, at, weight: 1, seen: seen(s.bits, families) });
     }
-    sorted(found)
-}
-
-fn sorted(mut found: Vec<(f32, Item)>) -> Vec<Item> {
-    let place = |i: &Item| (i.at[0].path.clone(), i.at[0].line, i.text[0].clone());
-    found.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| place(&a.1).cmp(&place(&b.1))));
-    found.into_iter().map(|f| f.1).collect()
+    found
 }
 
 /// Sentences that both have. Each is made of many markers, so they are put back together.
-fn wording(projects: [&Project; 2], shared: &[&Shared]) -> Vec<Item> {
+/// Also returns how many more there are.
+fn wording(projects: [&Project; 2], shared: &[&Shared]) -> (Vec<Draft>, usize) {
     let mut groups: BTreeMap<[(u32, u32, u32); 2], u32> = BTreeMap::new();
     for s in shared {
         *groups.entry(s.at.map(|p| (p.file, p.start, p.end))).or_default() += 1;
@@ -419,25 +465,19 @@ fn wording(projects: [&Project; 2], shared: &[&Shared]) -> Vec<Item> {
             continue;
         }
         let [a, b] = whole;
-        let spots = [spot(projects[0], at[0].0, a), spot(projects[1], at[1].0, b)];
         let words = text[0].split(' ').count() as f32;
-        found.push((words, Item { text, at: spots, weight, seen: None }));
+        found.push(Draft { rank: words, text, at: [(at[0].0, a), (at[1].0, b)], weight, seen: None });
     }
-    let mut items = sorted(found);
-    // Keeps the total right when not all of them were looked at.
-    if total > ITEMS * 3 {
-        let missing = total - ITEMS * 3;
-        items.extend(std::iter::repeat_n(Item { text: Default::default(), at: Default::default(), weight: 0, seen: None }, missing));
-    }
-    items
+    (found, total.saturating_sub(ITEMS * 3))
 }
 
-fn numbers(projects: [&Project; 2], shared: &[&Shared], families: u32) -> Vec<Item> {
-    let mut found: Vec<(f32, Item)> = Vec::new();
+fn numbers(projects: [&Project; 2], shared: &[&Shared], families: u32) -> Vec<Draft> {
+    let mut found = Vec::new();
     for s in shared.iter().filter(|s| s.kind == Kind::Number) {
         let text = [0, 1].map(|n| flat(source(projects[n], &s.at[n]), 60));
-        let at = [0, 1].map(|n| spot(projects[n], s.at[n].file, s.at[n].start as usize..s.at[n].end as usize));
-        found.push((s.bits + text[0].len().min(20) as f32 * 0.1, Item { text, at, weight: 1, seen: seen(s.bits, families) }));
+        let at = s.at.map(|p| (p.file, p.start as usize..p.end as usize));
+        let rank = s.bits + text[0].len().min(20) as f32 * 0.1;
+        found.push(Draft { rank, text, at, weight: 1, seen: seen(s.bits, families) });
     }
     // A long table is many markers in a row.
     type Functions = [(u32, u32); 2];
@@ -456,10 +496,9 @@ fn numbers(projects: [&Project; 2], shared: &[&Shared], families: u32) -> Vec<It
             flat(file.and_then(|f| f.text.get(whole[n].clone())).unwrap_or(""), 90)
         });
         let [a, b] = whole;
-        let spots = [spot(projects[0], at[0].0, a), spot(projects[1], at[1].0, b)];
-        found.push((100.0 + weight as f32, Item { text, at: spots, weight, seen: None }));
+        found.push(Draft { rank: 100.0 + weight as f32, text, at: [(at[0].0, a), (at[1].0, b)], weight, seen: None });
     }
-    sorted(found)
+    found
 }
 
 /// The twins as points on a map, with the files along both sides.
@@ -475,7 +514,8 @@ fn map_of(projects: [&Project; 2], twins: &[Twin]) -> (Vec<Match>, [Vec<Track>; 
     let mut right: Vec<(usize, u32)> = middle.into_iter().map(|(file, at)| (at[at.len() / 2], file)).collect();
     right.sort_unstable();
     let files = [left, right.into_iter().map(|r| r.1).collect::<Vec<u32>>()];
-    let index = |n: usize, file: u32| files[n].iter().position(|f| *f == file).unwrap_or(0) as u32;
+    let places = files.each_ref().map(|list| list.iter().zip(0u32..).map(|(f, i)| (*f, i)).collect::<HashMap<u32, u32>>());
+    let index = |n: usize, file: u32| places[n].get(&file).copied().unwrap_or(0);
     let matches = twins
         .iter()
         .map(|t| Match {
@@ -780,6 +820,26 @@ pub(crate) mod tests {
         let strong: Vec<_> = r.files.iter().filter(|f| f.strong).map(|f| f.paths.clone()).collect();
         assert_eq!(strong, [["ring.c".to_string(), "hole.py".to_string()]]);
         assert!(r.trimmed && !example().trimmed, "{:?} {:?}", r.files, r.rows);
+    }
+
+    #[test]
+    fn says_which_files_are_the_same() {
+        assert_eq!(example().same_files, 0);
+        let tiny = "from .ring import *\n";
+        let a = project("a", &[("lib/ring.c", ORIGINAL), ("a/__init__.py", tiny)]);
+        let b = project("b", &[("src/copy.c", &ORIGINAL.replace('\n', "\r\n")), ("b/__init__.py", tiny), ("hole.py", REWRITE)]);
+        let r = report(&a, &b);
+        // Files with a line or two are the same by chance.
+        assert_eq!(r.same_files, 1);
+        assert!(r.headline().ends_with(" One file is the same in both."), "{}", r.headline());
+        let same: Vec<_> = r.files.iter().map(|f| (f.paths[1].as_str(), f.same)).collect();
+        assert_eq!(same, [("src/copy.c", true), ("hole.py", false)]);
+        assert!(crate::json::render(&r).contains("\"same_files\": 1"));
+        for text in [crate::html::render(&r), crate::markdown::render(&r)] {
+            assert!(text.contains("One file is the same in both."), "{text}");
+        }
+        let r = report(&a, &a);
+        assert!(r.headline().ends_with(" One file is the same in both."), "{}", r.headline());
     }
 
     #[test]

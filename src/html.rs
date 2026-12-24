@@ -347,9 +347,10 @@ fn files(out: &mut String, r: &Report) {
         let [a, b] = f.paths.each_ref().map(|p| escape(p).replace('/', "/<wbr>"));
         let _ = writeln!(
             out,
-            "<tr><td>{a}</td><td>{b}</td><td class=\"number\">{} of {}</td></tr>",
+            "<tr><td>{a}</td><td>{b}</td><td class=\"number\">{} of {}{}</td></tr>",
             number(f.count.shared as usize),
-            number(f.count.of as usize)
+            number(f.count.of as usize),
+            if f.same { ", the same file" } else { "" }
         );
     }
     out.push_str("</tbody></table></div>\n");

@@ -1,6 +1,7 @@
 //! What a project says about where it comes from: credits, licence and copyright lines.
 
 use crate::project::Project;
+use std::collections::HashSet;
 
 /// A sentence that names another project as a source.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,9 +132,9 @@ pub fn credits(project: &Project, name: &str) -> Vec<Credit> {
     let documents = project.prose.iter().map(|(p, t)| (p.as_str(), t.as_str(), Source::Prose));
     let manifests = project.manifests.iter().map(|(p, t)| (p.as_str(), t.as_str(), Source::Fields));
     let code = project.files.iter().filter(|f| !f.test).map(|f| (f.path.as_str(), f.text.as_str(), Source::Code));
-    // Where it stands, the credit, and its words, to leave out repetitions.
-    type Hit = ((usize, usize, usize), Credit, Vec<String>);
-    let mut found: Vec<Hit> = Vec::new();
+    // Where it stands, and the credit.
+    let mut found: Vec<((usize, usize, usize), Credit)> = Vec::new();
+    let mut known: HashSet<Vec<String>> = HashSet::new();
     for (path, text, source) in documents.chain(manifests).chain(code) {
         if !contains_word(text, &full[0]) {
             continue;
@@ -143,12 +144,12 @@ pub fn credits(project: &Project, name: &str) -> Vec<Credit> {
             let strength =
                 [(&full, false), (&short, true)].iter().filter_map(|(n, strict)| credit(&words, &sentence.text, n, *strict)).min();
             let Some((strength, at)) = strength else { continue };
-            let said: Vec<String> = words.iter().map(|w| w.text.clone()).collect();
-            if found.iter().all(|f| f.2 != said) {
+            // The same words again are no news.
+            if known.insert(words.iter().map(|w| w.text.clone()).collect()) {
                 let line = sentence.line_at(at);
                 let denied = strength == DENIED;
                 let credit = Credit { path: path.to_string(), line, text: cut(&sentence.text, at), denied };
-                found.push(((weight(path), strength, path.matches('/').count()), credit, said));
+                found.push(((weight(path), strength, path.matches('/').count()), credit));
             }
         }
     }
@@ -187,12 +188,13 @@ enum Source {
 pub fn claims(project: &Project) -> Vec<Credit> {
     let claims: Vec<Vec<&str>> = CLAIMS.iter().map(|c| c.split(' ').collect()).collect();
     let mut found: Vec<Credit> = Vec::new();
+    let mut known: HashSet<String> = HashSet::new();
     for (path, text) in project.prose.iter().chain(&project.manifests) {
         for sentence in sentences(text, Source::Prose) {
             let words = sentence.words();
             let Some(first) = (0..words.len()).find(|&i| claims.iter().any(|c| says(&words[i..], c))) else { continue };
             let (at, text) = (words[first].start, cut(&sentence.text, words[first].start));
-            if found.iter().all(|f| f.text != text) {
+            if known.insert(text.clone()) {
                 found.push(Credit { path: path.clone(), line: sentence.line_at(at), text, denied: false });
             }
         }

@@ -673,11 +673,13 @@ fn twins(a: &Side, b: &Side, joined: &[(usize, usize)], shared: &[Shared]) -> (V
             return 0.0;
         }
         let bits = m.bits.min(11.0 - 1.5 * (occurrences as f32).log2()).max(0.0);
-        match m.kind {
+        let bits = match m.kind {
             Kind::Shape => bits / 4.0,
             Kind::Comment => bits / 3.0,
             _ => bits,
-        }
+        };
+        // Whole parts add up to the same sum in any sequence, on any computer.
+        (bits * 256.0).round() / 256.0
     };
     let occurrences = |m: &Marker| m.last - m.first;
     let mut weights: [Vec<f32>; 2] = [a, b].map(|s| s.markers.iter().zip(&s.aside).map(|(m, x)| weight(m, *x, occurrences(m))).collect());
@@ -1194,6 +1196,14 @@ def flushTail(pendingBuffer, drainLimit):
         // An enum in one language is often a string in another. That counts.
         let c = run(&project("a", &[("k.c", "enum { DIGITAL_WRITE, ANALOG_READ, PIN_MODE, SHIFT_OUT };\n")]), &b);
         assert_eq!(all(&c, Locus::Names).0, 4);
+    }
+
+    /// Each platform rounds logarithms in its own way. That must not decide between equals.
+    #[test]
+    fn sums_are_exact() {
+        let a = project("a", &[("one/buf.c", LIST_C), ("two/buf.c", LIST_C)]);
+        let c = run(&a, &project("b", &[("buf.py", LIST_PY)]));
+        assert!(c.twins.len() == 2 && c.twins.iter().all(|t| t.at[0].file == 0 && (t.bits * 256.0).fract() == 0.0), "{:?}", c.twins);
     }
 
     #[test]

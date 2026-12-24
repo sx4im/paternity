@@ -20,6 +20,9 @@ const PROTOCOLS: &[&str] = &["https", "ssh"];
 const SKIPPED: [&str; 8] = [".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", ".tox"];
 const MAX_DEPTH: usize = 100;
 const MAX_FILES: usize = 1_000_000;
+/// What git may say about a project, in bytes. A few folders that hold each other many times can
+/// stand for billions of files.
+const MAX_LIST: u64 = 150_000_000;
 
 #[derive(Default)]
 pub struct Native {
@@ -299,11 +302,37 @@ fn command(dir: &Path, protocols: &[&str], args: &[&str]) -> Command {
 }
 
 fn git(dir: &Path, protocols: &[&str], args: &[&str]) -> Result<Vec<u8>, String> {
-    let out = command(dir, protocols, args).stdin(Stdio::null()).output().map_err(|e| missing(&e))?;
-    if out.status.success() {
-        return Ok(out.stdout);
+    let mut child = command(dir, protocols, args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| missing(&e))?;
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    // Whoever writes to a pipe waits until somebody reads it.
+    let said = std::thread::spawn(move || {
+        let mut said = Vec::new();
+        if let Some(mut err) = err {
+            let _ = err.by_ref().take(100_000).read_to_end(&mut said);
+            let _ = std::io::copy(&mut err, &mut std::io::sink());
+        }
+        said
+    });
+    let mut list = Vec::new();
+    let read = out.map(|out| out.take(MAX_LIST + 1).read_to_end(&mut list));
+    let too_much = list.len() as u64 > MAX_LIST;
+    if too_much {
+        let _ = child.kill();
     }
-    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    let status = child.wait().map_err(|e| format!("git stopped: {e}"))?;
+    let said = said.join().unwrap_or_default();
+    if too_much {
+        return Err("it lists far too many files".into());
+    }
+    if status.success() && matches!(read, Some(Ok(_))) {
+        return Ok(list);
+    }
+    let said = String::from_utf8_lossy(&said).into_owned();
     let last = said.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("it gave no reason");
     // The first line often says more than the last.
     let first = said.lines().map(str::trim).find(|l| l.starts_with("fatal:") || l.starts_with("error:")).unwrap_or(last);
@@ -530,6 +559,34 @@ mod tests {
         assert!(!place.exists());
         let missing = Remote { url: format!("file://{}/gone", dir.path()), ..remote };
         assert!(Repository::fetch(&missing, &["file"], 100).is_err());
+    }
+
+    /// A few hundred bytes that unfold to ten billion paths.
+    #[test]
+    fn a_bomb_is_defused() {
+        let dir = Scratch::new("bomb");
+        let remote = repository(&dir);
+        let mut object = git(&dir.0, &["rev-parse", "HEAD:src/a.c"]);
+        let mut entry = "100644 blob";
+        for _ in 0..10 {
+            let lines: String = (0..10).map(|i| format!("{entry} {object}\t{i}.c\n")).collect();
+            let mut mktree = std::process::Command::new("git")
+                .arg("mktree")
+                .current_dir(&dir.0)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            mktree.stdin.take().unwrap().write_all(lines.as_bytes()).unwrap();
+            object = String::from_utf8(mktree.wait_with_output().unwrap().stdout).unwrap().trim().into();
+            entry = "040000 tree";
+        }
+        let commit = git(&dir.0, &["commit-tree", "-m", "boom", &object]);
+        git(&dir.0, &["update-ref", "refs/heads/main", &commit]);
+        let start = std::time::Instant::now();
+        let error = Repository::fetch(&remote, &["file"], 1_500_000).err().unwrap();
+        assert_eq!(error, "it lists far too many files");
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
 
     #[test]
