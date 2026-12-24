@@ -64,7 +64,7 @@ each of these shares real code. three.js ships a copy of earcut, for example, an
 | 2 | Mistakes. Two NES emulators explain the processor's instructions in the words of the same reference (84), and two HTML parsers have the names and the order of the HTML standard (99). |
 
 `matches.tsv` has the reason for each. `--spec` helps with the second mistake: with the text of the HTML standard, the two parsers go from
-99 to 35, while justjshtml and its port to Swift stay at 99. Most of these pairs don't even do the same job, so this is easier than telling rivals apart. It
+99 to 32, while justjshtml and its port to Swift stay at 99. Most of these pairs don't even do the same job, so this is easier than telling rivals apart. It
 was done before the last three changes below.
 
 The 18,502 pairs served for a second rule. Two unrelated projects can share one file, and the report then says PARTIAL. A pair of
@@ -86,7 +86,8 @@ once, at the end.
 | Second half, different frameworks | 21,402 | 2 |
 
 11 of the 16 are pairs of Rails apps. They contain a `config/puma.rb` and other files from a version of the generator that the table doesn't
-know well. The others share copied components or a tutorial. With a fresh app from the same generator as `--control`, such files don't count.
+know well. The others share copied components or a tutorial. A fresh app as `--control` helps if it comes from the same version of the generator.
+One pair then went from 99 to 9. For two others the version was another one, and they stayed above 90.
 
 ## Translations by an AI
 

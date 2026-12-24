@@ -115,9 +115,9 @@ or both hold the same code, one is unexplained, and two are mistakes.
   every comment, and the score was 1.
 - It can't judge a tiny library. With fewer than 30 rare names, comments and functions it says that there is too little to compare.
 - Two projects that follow the same standard share its words, which can be enough for a match. With the text of the standard as `--spec`,
-  two unrelated HTML parsers went from 99 to 35, and a real port stayed at 99.
+  two unrelated HTML parsers went from 99 to 32, and a real port stayed at 99.
 - Two apps made with the same generator, or with the same copied components, can match. Of 1,331 pairs of unrelated small apps with the same
-  framework, 16 did, most of them Rails apps. Give a fresh app from the generator as `--control`.
+  framework, 16 did, most of them Rails apps. A fresh app from the same version of the generator helps as `--control`.
 - It can't say whether a licence was broken. Most ports are welcome, and many are better than the original.
 
 If a report goes against you, look at "For the defence" at its end. It lists what was left out and why, what the projects say about
