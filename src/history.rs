@@ -41,6 +41,8 @@ pub struct History {
     pub releases: usize,
     /// Those that were tried, oldest first.
     pub versions: Vec<Version>,
+    /// Those that could not be read, with the reason.
+    pub unread: Vec<(String, String)>,
     /// The first and the last version that fit best.
     pub best: (usize, usize),
     /// What the rewrite shares with the first of the best versions, and not with the one tried before it.
@@ -51,7 +53,13 @@ pub struct History {
 
 impl History {
     /// From the versions that were tried, oldest first. There has to be one.
-    pub fn new(original: String, rewrite: String, commit: Option<String>, releases: usize, tried: Vec<(String, Seen)>) -> History {
+    pub fn new(
+        [original, rewrite]: [String; 2],
+        commit: Option<String>,
+        releases: usize,
+        tried: Vec<(String, Seen)>,
+        unread: Vec<(String, String)>,
+    ) -> History {
         let count = |i: usize| tried[i].1.marks.len();
         let most = (0..tried.len()).map(count).max().unwrap_or(0);
         let top = (0..tried.len()).find(|i| count(*i) == most).unwrap_or(0);
@@ -74,7 +82,7 @@ impl History {
             verdict: s.candidate.verdict,
             shared: s.marks.len(),
         });
-        History { original, rewrite, commit, releases, versions: versions.collect(), best: (first, last), not_older, not_newer }
+        History { original, rewrite, commit, releases, versions: versions.collect(), unread, best: (first, last), not_older, not_newer }
     }
 
     /// Whether the best version matches at all.
@@ -129,9 +137,20 @@ impl History {
         format!("Which version of {} was {} made from?", name(&self.original), name(&self.rewrite))
     }
 
-    fn tried(&self) -> String {
-        let all = self.versions.len() == self.releases;
-        if all { String::new() } else { format!("{} of {} releases were tried.", number(self.versions.len()), number(self.releases)) }
+    fn tried(&self, name: &dyn Fn(&str) -> String) -> String {
+        let count = self.versions.len() + self.unread.len();
+        let mut out = Vec::new();
+        if count < self.releases {
+            out.push(format!("{} of {} releases were tried.", number(count), number(self.releases)));
+        }
+        match &self.unread[..] {
+            [] => {}
+            [(tag, why)] => out.push(format!("{} could not be read: {}", name(tag), name(why))),
+            [(tag, why), ..] => {
+                out.push(format!("{} could not be read. The first is {}: {}", number(self.unread.len()), name(tag), name(why)));
+            }
+        }
+        out.join(" ")
     }
 
     pub fn text(&self, width: usize) -> String {
@@ -165,8 +184,9 @@ impl History {
             }
         }
         out.push('\n');
-        if !self.tried().is_empty() {
-            say(&mut out, &self.tried(), 2);
+        let tried = self.tried(&str::to_string);
+        if !tried.is_empty() {
+            say(&mut out, &tried, 2);
         }
         say(&mut out, DISCLAIMER, 2);
         out
@@ -187,7 +207,8 @@ impl History {
             let _ =
                 write!(out, "\n{reason}{}\n", if examples.is_empty() { ".".into() } else { format!(", such as {}", examples.join(", ")) });
         }
-        let _ = write!(out, "\n{}{}{DISCLAIMER}\n", self.tried(), if self.tried().is_empty() { "" } else { " " });
+        let tried = self.tried(&code);
+        let _ = write!(out, "\n{tried}{}{DISCLAIMER}\n", if tried.is_empty() { "" } else { " " });
         out
     }
 
@@ -204,6 +225,7 @@ impl History {
                 ("verdict", text(verdict_id(v.verdict))),
             ])
         });
+        let unread = self.unread.iter().map(|(tag, why)| Value::Map(vec![("version", text(tag)), ("reason", text(why))]));
         let neighbour = |n: &Option<Neighbour>| {
             n.as_ref().map_or(Value::Null, |n| {
                 let examples = n.examples.iter().map(|e| text(e)).collect();
@@ -223,6 +245,7 @@ impl History {
             ("not_newer", neighbour(&self.not_newer)),
             ("releases", count(self.releases)),
             ("versions", Value::List(versions.collect())),
+            ("not_read", Value::List(unread.collect())),
         ])
         .pretty()
             + "\n"
@@ -284,7 +307,7 @@ mod tests {
             };
             (tag.to_string(), Seen { candidate, marks })
         });
-        History::new("a/original".into(), "b/port".into(), None, 40, tried.collect())
+        History::new(["a/original", "b/port"].map(String::from), None, 40, tried.collect(), Vec::new())
     }
 
     #[test]

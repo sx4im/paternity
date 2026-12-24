@@ -176,14 +176,13 @@ async fn history<H: Host>(
     let sample = Sample::new(&rewrite, &table);
     let mut seen: BTreeMap<usize, Seen> = BTreeMap::new();
     let mut counts: BTreeMap<usize, usize> = BTreeMap::new();
-    let mut failed = None;
+    let mut unread: BTreeMap<usize, String> = BTreeMap::new();
     loop {
         let now = versions::next(releases.len(), &counts);
         if now.is_empty() {
             break;
         }
         for i in now {
-            // Old versions can lack the folder, or hold no code yet.
             let project = match remote.at(&releases[i]) {
                 Some(source) => load(host, &source).await,
                 None => continue,
@@ -196,8 +195,9 @@ async fn history<H: Host>(
                     seen.insert(i, new);
                     count
                 }
+                // Old versions can lack the folder, or hold no code yet.
                 Err(e) => {
-                    failed.get_or_insert(e);
+                    unread.insert(i, clean(&e));
                     0
                 }
             };
@@ -205,10 +205,11 @@ async fn history<H: Host>(
         }
     }
     if seen.is_empty() {
-        return Err(failed.unwrap_or_default());
+        return Err(unread.into_values().next().unwrap_or_default());
     }
+    let unread = unread.into_iter().map(|(i, why)| (releases[i].clone(), why)).collect();
     let tried = seen.into_iter().map(|(i, s)| (releases[i].clone(), s)).collect();
-    let history = History::new(remote.name.clone(), rewrite.name.clone(), rewrite.commit.clone(), releases.len(), tried);
+    let history = History::new([remote.name.clone(), rewrite.name.clone()], rewrite.commit.clone(), releases.len(), tried, unread);
     print(request, terminal, host, o, &|format, width| match format {
         Format::Json => history.json(),
         Format::Markdown => history.markdown(),
@@ -577,7 +578,15 @@ mod tests {
         assert_eq!((o.code, o.err.as_str()), (0, "Wrote when.md\nWrote when.json\n"), "{}", o.out);
         assert!(o.out.contains("v1.0.0 fits best. Check what was fixed after v1.0.0"), "{}", o.out);
         assert!(o.out.contains("Not newer:") && o.out.contains("no longer in v2.0.0"), "{}", o.out);
-        assert!(!o.out.contains("nightly") && !o.out.contains("v0.0.1"), "{}", o.out);
+        assert!(!o.out.contains("nightly"), "{}", o.out);
+        // A version that can't be read could have been the best one, so the reader has to know.
+        assert!(o.out.contains("v0.0.1 could not be read: There is no source code in a/ring@v0.0.1"), "{}", o.out);
+        assert!(host.written["when.md"].contains("`v0.0.1` could not be read: `There is no source code in"), "{}", host.written["when.md"]);
+        assert!(
+            host.written["when.json"].contains("\"not_read\": [\n    {\n      \"version\": \"v0.0.1\""),
+            "{}",
+            host.written["when.json"]
+        );
         assert!(host.written["when.json"].contains("\"best\": [\n    \"v1.0.0\"\n  ]"), "{}", host.written["when.json"]);
         for (line, reason) in [
             ("when new old", "Give old as owner/repo or as a link"),

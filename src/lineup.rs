@@ -124,6 +124,13 @@ impl Lineup {
             [] => "None of them matches.".into(),
             [one] if self.candidates.len() == 1 => format!("{} matches.", name(&one.name)),
             [one] => format!("{} matches, and none of the others does.", name(&one.name)),
+            // Relatives share the same things with the rewrite.
+            [_, ref rest @ ..] if rest.iter().any(|c| (c.shared - c.alone) * 4 < c.shared) => format!(
+                "{} of them match. They have hardly anything in common, so {} may come from {}.",
+                number(matching.len()),
+                name(&self.rewrite),
+                if matching.len() == 2 { "both" } else { "several of them" }
+            ),
             [first, second, ..] => {
                 let related = format!("{} of them match, so they are probably related to each other.", number(matching.len()));
                 // One line that differs is worth a few markers.
@@ -254,6 +261,14 @@ mod tests {
         assert_eq!(names, [("a/parent", 16), ("a/sibling", 0), ("b/stranger", 0)]);
         assert_eq!(l.candidates[0].examples.len(), EXAMPLES);
         assert!(l.headline().contains("The closest is a/parent: it has 24 of the 24 markers"), "{}", l.headline());
+    }
+
+    #[test]
+    fn two_sources_need_not_be_related() {
+        let l = lineup(&[("a/parser", 99, 0..14), ("b/printer", 99, 14..24)]);
+        let text = l.headline();
+        assert!(text.starts_with("2 of them match. They have hardly anything in common, so"), "{text}");
+        assert!(text.contains("the/rewrite may come from both") && !text.contains("related"), "{text}");
     }
 
     #[test]
