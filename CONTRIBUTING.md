@@ -48,7 +48,7 @@ node --test web/test/page.test.mjs                         # needs Playwright wi
 
 ## A new version
 
-1. Change the version in `Cargo.toml`, `wasm/Cargo.toml`, `npm/package.json`, `.claude-plugin/plugin.json` and `action.yml`, and add it to
-   `CHANGELOG.md`.
+1. Change the version in `Cargo.toml`, `wasm/Cargo.toml`, `npm/package.json`, `.claude-plugin/plugin.json`, `action.yml`,
+   `skills/paternity/SKILL.md` and the example in `README.md`, and add it to `CHANGELOG.md`.
 2. Make a release on GitHub. The workflows publish the npm package and the web page from it.
 3. `cargo publish`.

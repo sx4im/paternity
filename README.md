@@ -20,23 +20,28 @@ it uploads nothing.
 
 ## What it is for
 
-**Somebody published "your library, rewritten in Rust".** They say it is clean-room work. An agent can translate a project in a
-weekend, and checkers for plagiarism mostly compare files in the same language. paternity compares any two of about 50 languages, and
-every claim it makes has a file and a line on both sides:
+### Somebody published "your library, rewritten in Rust"
+
+They say it is clean-room work. An agent can translate a project in a weekend, and checkers for plagiarism mostly compare files in the
+same language. paternity compares any two of about 50 languages, and every claim it makes has a file and a line on both sides:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/twins-dark.png">
   <img src="docs/img/twins.png" alt="The function normalizeReference of markdown-it in TypeScript next to its port in Python. The comments have the same wording.">
 </picture>
 
-**You wrote the rewrite,** with an agent or without, and want to know what is left of the original before you call it independent.
-Agents write things down that nobody showed them, see [below](#can-an-ai-do-a-clean-room-rewrite).
+### You wrote the rewrite
 
-**You depend on a port,** and want to know which version it was made from. It lacks every fix that the original got after that
-version, and no scanner tells you:
+Maybe with an agent. Before you call it independent, find out what is left of the original. Agents write things down that nobody
+showed them, see [below](#can-an-ai-do-a-clean-room-rewrite).
+
+### You depend on a port
+
+It lacks every fix that the original got after the port was made, and a scanner that looks up package names won't tell you. This finds
+the version:
 
 ```
-$ paternity when joshuaskelly/earcut-python mapbox/earcut
+paternity when joshuaskelly/earcut-python mapbox/earcut
 ```
 
 It answers "v2.1.0 to v2.1.2". The README of that port says 2.1.1.
@@ -66,7 +71,7 @@ Two options make a comparison stricter. What they contain no longer counts as ev
 - `--spec` takes a specification that both projects follow, as a file, folder or repository.
 - `--control` takes an independent project that does the same job.
 
-In a workflow on GitHub, this fails if a pull request brings in code of another project:
+In a workflow on GitHub, this step fails if your repository scores 80 or more against the other one:
 
 ```yaml
 - uses: OWNER/paternity@v0.1.0
@@ -96,12 +101,12 @@ seen. A pair counts as a port only if the rewrite itself says so.
 
 ### What it can't tell
 
-- **Which came first.** Two projects that both come from a third one also match.
-- **Whether somebody read the code.** It measures similarity. An AI that was trained on the original can write its names from memory.
-- **That a rewrite is clean.** Whoever renames everything and rewrites every comment gets a low score. We had an agent disguise a
-  port on purpose, and it scored 1.
-- **Anything about a tiny library.** Below 30 rare names, comments and functions it says that there is too little to compare.
-- **Whether a licence was broken.** That is for people to decide. Most ports are welcome, and many are better than the original.
+- It can't tell which project came first. Two that both come from a third one also match.
+- It can't tell whether somebody read the code. An AI that was trained on the original can write its names from memory.
+- A low score doesn't prove that a rewrite is clean. We had an agent disguise a port on purpose. It renamed everything and rewrote
+  every comment, and the score was 1.
+- It can't judge a tiny library. With fewer than 30 rare names, comments and functions it says that there is too little to compare.
+- It can't say whether a licence was broken. Most ports are welcome, and many are better than the original.
 
 If a report goes against you, look at "For the defence" at its end. It lists what was left out and why, what the projects say about
 each other, and which copyright lines were kept.

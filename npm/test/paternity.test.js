@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { run } from "../lib/engine.js";
@@ -34,6 +34,16 @@ const git = (dir, ...args) =>
     env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" },
     encoding: "utf8",
   }).trim();
+
+test("every file names the same version", () => {
+  const files = ["Cargo.toml", "wasm/Cargo.toml", "npm/package.json", ".claude-plugin/plugin.json", "action.yml", "skills/paternity/SKILL.md", "README.md"];
+  const named = files.map((path) => {
+    const text = readFileSync(join(here, "../..", path), "utf8");
+    return [path, ...new Set([...text.matchAll(/(?:version\W+|paternity@v?)(\d+\.\d+\.\d+)/g)].map((m) => m[1]))].join(" ");
+  });
+  const { version } = JSON.parse(readFileSync(join(here, "../package.json"), "utf8"));
+  assert.deepEqual(named, files.map((path) => `${path} ${version}`));
+});
 
 test("the engine can't reach anything", () => {
   assert.deepEqual(WebAssembly.Module.imports(engine), []);
@@ -153,7 +163,8 @@ test("works as a program", () => {
 });
 
 test("says the same as the native program", { skip: !process.env.PATERNITY && "set PATERNITY to compare" }, async () => {
-  const native = (args) => spawnSync(process.env.PATERNITY, args, { encoding: "utf8", cwd: place, env: { ...process.env, COLUMNS: "100" } });
+  const other = resolve(process.env.PATERNITY);
+  const native = (args) => spawnSync(other, args, { encoding: "utf8", cwd: place, env: { ...process.env, COLUMNS: "100" } });
   const cwd = process.cwd();
   process.chdir(place);
   try {
