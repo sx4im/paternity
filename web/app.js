@@ -9,6 +9,7 @@ const PLACES = ["The original", "The rewrite"];
 
 let worker;
 let page = "";
+let png = "";
 
 function say(text, kind = "") {
   status.textContent = text;
@@ -68,8 +69,24 @@ frame.addEventListener("load", () => {
   fit();
 });
 
-function show(report) {
+/** Turns the picture into a PNG, because hardly any place to share one takes an SVG. */
+async function draw(picture) {
+  $("picture").hidden = true;
+  const image = new Image();
+  image.src = URL.createObjectURL(new Blob([picture], { type: "image/svg+xml" }));
+  await image.decode();
+  const canvas = Object.assign(document.createElement("canvas"), { width: 2400, height: 1260 });
+  canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+  URL.revokeObjectURL(image.src);
+  URL.revokeObjectURL(png);
+  png = URL.createObjectURL(await new Promise((done) => canvas.toBlob(done)));
+  $("picture").href = png;
+  $("picture").hidden = false;
+}
+
+function show(report, picture) {
   drawFilm(report);
+  draw(picture);
   URL.revokeObjectURL(page);
   page = URL.createObjectURL(new Blob([report], { type: "text/html" }));
   $("save").href = page;
@@ -120,7 +137,7 @@ function start() {
   worker.onmessage = ({ data }) => {
     if (data.name) return working(data.name, data.done, data.all);
     stop();
-    if (data.report) return show(data.report);
+    if (data.report) return show(data.report, data.picture);
     film.replaceChildren();
     say(data.error, "wrong");
   };
@@ -164,13 +181,13 @@ for (const button of document.querySelectorAll("[data-example]")) {
   button.addEventListener("click", async () => {
     stop();
     const name = button.dataset.example;
-    const answer = await fetch(`examples/${name}.html`).catch(() => undefined);
-    if (!answer?.ok) return say("This example did not load. Are you online?", "wrong");
+    const [report, picture] = await Promise.all(["html", "svg"].map((kind) => fetch(`examples/${name}.${kind}`).catch(() => undefined)));
+    if (!report?.ok || !picture?.ok) return say("This example did not load. Are you online?", "wrong");
     const { original, rewrite } = (await (await fetch("examples/names.json")).json())[name];
     [$("original").value, $("rewrite").value] = [original, rewrite];
     history.replaceState(null, "", location.pathname);
     $("share").hidden = true;
-    show(await answer.text());
+    show(await report.text(), await picture.text());
   });
 }
 

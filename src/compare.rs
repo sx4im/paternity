@@ -1333,6 +1333,20 @@ def flushTail(pendingBuffer, drainLimit):
     }
 
     #[test]
+    fn names_that_every_function_uses_pair_none_of_them() {
+        let file = |call: &str| {
+            let function = |c| format!("int {call}_{c}(int x) {{\n  return quorum_ledger[x] + shard_epoch - lease_drift;\n}}\n");
+            ('a'..='t').map(function).collect::<String>()
+        };
+        let c = run(&project("a", &[("a.c", &file("tally_votes"))]), &project("b", &[("b.c", &file("count_hands"))]));
+        assert!(c.twins.is_empty(), "{:?}", c.twins);
+        // Two functions that use them and nothing else do correspond.
+        let one = |call: &str| format!("int {call}(int x) {{\n  return quorum_ledger[x] + shard_epoch - lease_drift;\n}}\n");
+        let c = run(&project("a", &[("a.c", &one("tally_votes"))]), &project("b", &[("b.c", &one("count_hands"))]));
+        assert_eq!(c.twins.len(), 1);
+    }
+
+    #[test]
     fn empty_projects() {
         let nothing = project("a", &[]);
         let something = project("b", &[("buf.py", LIST_PY)]);

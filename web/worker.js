@@ -9,8 +9,8 @@ onmessage = async ({ data: { original, rewrite, folders } }) => {
   const host = new Host({ folders, progress: (name, done, all) => postMessage({ name, done, all }) });
   try {
     engine ??= await WebAssembly.compile(await (await fetch("paternity.wasm")).arrayBuffer());
-    const { code, err } = await run(engine, ["-o", "report.html", "--", original, rewrite], host);
-    postMessage(code === 0 ? { report: host.written.get("report.html") } : { error: err.trim() });
+    const { code, err } = await run(engine, ["-o", "report.html", "-o", "picture.svg", "--", original, rewrite], host);
+    postMessage(code === 0 ? { report: host.written.get("report.html"), picture: host.written.get("picture.svg") } : { error: err.trim() });
   } catch (error) {
     postMessage({ error: error.message });
   }

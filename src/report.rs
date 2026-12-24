@@ -238,8 +238,8 @@ impl Report {
                 format!("{} files share code. Apart from them there is too little to connect the two projects.", term::number(self.strong))
             }
             Verdict::Inconclusive if self.score.only_names() => {
-                "Only names match, which also happens when two projects follow the same standard. Give its text with --spec, and its words \
-                 no longer count."
+                "Only names match, which also happens when two projects follow the same standard. On the command line, --spec takes its \
+                 text, and then its words no longer count."
                     .into()
             }
             Verdict::Inconclusive => "There are traces of a common origin, but too few to tell.".into(),
@@ -842,6 +842,14 @@ pub(crate) mod tests {
             format!("def {tag}{w}Handler(self):\n    {tag}{w}State = self.{w}{tag}Count + {number}\n    return {tag}{w}State\n")
         };
         (0..n).map(function).collect()
+    }
+
+    #[test]
+    fn a_shared_file_counts_even_if_the_rest_says_nothing() {
+        // Hundreds of lines without a single rare name, and one file in common.
+        let plain = "x = x + 1\n".repeat(400);
+        let r = report(&project("a", &[("m.py", &plain), ("ring.c", ORIGINAL)]), &project("b", &[("m.py", &plain), ("hole.py", REWRITE)]));
+        assert_eq!((r.score.verdict, r.strong), (Verdict::Partial, 1), "{:?} {:?}", r.score, r.files);
     }
 
     #[test]

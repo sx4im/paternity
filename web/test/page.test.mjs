@@ -112,6 +112,19 @@ test("compares two repositories, and says the same as the command line", async (
   assert.equal(plain(await report()), plain(readFileSync(file, "utf8")));
 });
 
+test("saves a picture to share, in a format that every site takes", async () => {
+  for (const show of [() => compare("holes/ring", "holes/hole"), () => page.click("[data-example=port]")]) {
+    await page.goto(address);
+    await show();
+    const saved = page.waitForEvent("download");
+    await page.click("#picture");
+    const png = readFileSync(await (await saved).path());
+    assert.deepEqual([png.toString("latin1", 1, 4), png.readUInt32BE(16), png.readUInt32BE(20)], ["PNG", 2400, 1260]);
+    assert.ok(png.length > 50_000, "it is not empty");
+  }
+  assert.deepEqual(trouble, []);
+});
+
 test("compares folders without a word to anybody", async (t) => {
   const place = mkdtempSync(join(tmpdir(), "paternity-test-"));
   t.after(() => rmSync(place, { recursive: true, force: true }));

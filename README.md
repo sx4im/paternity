@@ -107,6 +107,7 @@ seen. A pair counts as a port only if the rewrite itself says so.
 - A low score doesn't prove that a rewrite is clean. We had an agent disguise a port on purpose. It renamed everything and rewrote
   every comment, and the score was 1.
 - It can't judge a tiny library. With fewer than 30 rare names, comments and functions it says that there is too little to compare.
+- Two projects that follow the same standard share its words. Names alone never make a match, but quoted comments can. `--spec` helps.
 - It can't say whether a licence was broken. Most ports are welcome, and many are better than the original.
 
 If a report goes against you, look at "For the defence" at its end. It lists what was left out and why, what the projects say about
@@ -129,13 +130,13 @@ repository, with what the agent was told, what it was given and what it wrote.
 
 ## How it works
 
-A paternity test in a lab doesn't compare whole genomes. It looks at a few places that differ a lot between people, checks how common
-each variant is, and asks how likely a match is by chance. This does the same:
+A paternity test in a lab looks at a few places in the genome that differ a lot between people, checks how common each variant is, and
+asks how likely a match is by chance. This does the same:
 
-1. Read both projects. Tests, bundled libraries and generated files are left out.
+1. Read both projects. Tests, bundled libraries, generated files and files that both have copied are left out.
 2. Collect names, messages, comments and the steps inside functions. `parseLinkLabel` and `parse_link_label` are the same name.
 3. Drop what is common. A table made from 2,965 popular packages says how many of them have a name. What the original's own documentation
-   mentions is dropped too, because anybody could have it from there.
+   contains is dropped too, because anybody could have it from there.
 4. Pair up the functions that share rare things, and look whether they come in the same order.
 5. Ask how likely the counts are for a port and for an independent project. The ratio becomes the score.
 

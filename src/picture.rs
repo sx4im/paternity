@@ -167,8 +167,10 @@ pub fn card(r: &Report) -> String {
     out.push_str(
         r#"<rect class="ink" x="196" y="566" width="3" height="26" rx="1"/><text class="note" x="209" y="586">only this one</text>"#,
     );
-    out.push_str(r#"<text class="note" x="1160" y="586" text-anchor="end">paternity, a paternity test for code</text></svg>"#);
-    out.push('\n');
+    for (y, text) in [(576, "npx paternity, a paternity test for code"), (604, "It measures similarity and can't tell who read what.")] {
+        let _ = write!(out, r#"<text class="note" x="1160" y="{y}" text-anchor="end">{text}</text>"#);
+    }
+    out.push_str("</svg>\n");
     out
 }
 
@@ -360,6 +362,12 @@ pub(crate) mod tests {
         }
         r.matches.iter_mut().for_each(|m| m.names = ["\"><script>".into(), "</svg>".into()]);
         r
+    }
+
+    #[test]
+    fn a_shared_picture_says_what_it_can_not_tell() {
+        let picture = card(&example());
+        assert!(picture.contains("npx paternity") && picture.contains("can't tell who read what"), "{picture}");
     }
 
     #[test]

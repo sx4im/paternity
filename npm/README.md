@@ -12,6 +12,8 @@ npx paternity when executablebooks/markdown-it-py markdown-it/markdown-it
 
 It needs no account and no API key. It never runs the code that it reads, and it uploads nothing. To read repositories it needs git.
 
+Start `npx` from a folder of your own. Inside somebody else's project it would run a program of that project if one has the right name.
+
 The engine is a WebAssembly module that imports nothing, so it can't open a file or a connection by itself. The few hundred lines of
 JavaScript in `lib/` do that, and there are no other dependencies.
 

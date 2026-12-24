@@ -13,6 +13,7 @@ Rust 1.88 or later is all you need for the engine and the command line. There ar
 
 ```
 cargo test --release          # about a minute, most of it for hostile input
+FUZZ=1000 cargo test --release --test hostile -- --include-ignored   # some minutes, also run by CI
 cargo clippy --release --workspace --all-targets
 ```
 

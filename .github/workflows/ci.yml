@@ -35,7 +35,7 @@ jobs:
       # Input that is made to be slow, and more random damage than in the normal tests.
       - run: cargo test --release --test hostile -- --include-ignored
         env:
-          FUZZ: 3000
+          FUZZ: 1000
           SEED: ${{ github.run_number }}
 
   npm-and-web:

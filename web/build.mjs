@@ -28,7 +28,7 @@ for (const font of ["body.woff2", "head.woff2", "OFL.txt"]) cpSync(join(root, "a
 const reports = {};
 for (const [name, { original, rewrite, from }] of Object.entries(EXAMPLES)) {
   const file = join(dist, "examples", `${name}.html`);
-  const { code, err } = await paternity([original, from ?? rewrite, "-o", file]);
+  const { code, err } = await paternity([original, from ?? rewrite, "-o", file, "-o", file.replace(/html$/, "svg")]);
   if (code !== 0) throw new Error(err);
   reports[name] = readFileSync(file, "utf8");
 }

@@ -42,9 +42,10 @@ The third one is what paternity does.
    - unusual numbers, and tables of numbers
    - the steps of a function, six in a row: its loops, branches, comparisons and calls, without any names
 4. **Leave out what proves nothing** (`compare.rs`). A marker is worth more bits the fewer popular projects have it (`rarity.rs`). Below 8
-   bits it doesn't count, which means that one family in 250 has it. The same goes for names that the original's documentation mentions, names that both only call but don't define,
-   numbered series after the first, long lists of data, and whatever a `--spec` or `--control` contains. Shared but uncounted
-   markers are listed in the report under "For the defence".
+   bits it doesn't count, which means that one family in 250 has it. Four other groups don't count either: names and wording that the
+   original's documentation contains, names that both only call but don't define, numbered series after the first, and long lists of data.
+   The same goes for whatever a `--spec` or `--control` contains. Shared but uncounted markers are listed in the report under "For the
+   defence".
 5. **Pair the functions** (`compare.rs`). Two functions can be twins if the markers that they share add up to 30 bits and to a quarter of what
    both contain. The best pairs choose first, and each function gets one twin at most. Then it counts how many neighbours among the twins come
    in the same order in both projects. In genetics that is called synteny. Two people who solve the same problem don't put forty functions
@@ -52,10 +53,13 @@ The third one is what paternity does.
 6. **Score** (`score.rs`). For each of the seven kinds of evidence there are two distributions, one of known ports and one of independent
    projects. The logarithms of the ratios are added up. [bench/README.md](../bench/README.md) says how they were fitted and checked.
 
-If one file is the best match by far and small compared to the project, the score is made without it. Otherwise a bundled helper would make two
-unrelated projects match. The report then says PARTIAL and names the file.
+Copied files are left out of the score, because a bundled helper would make two unrelated projects match. A file counts as copied if it
+is in the same language on both sides and four fifths of its markers are shared, or if it is the only file that the projects share and at
+most a seventh of the code. If the two projects consist of such copies for the most part, the copies stay in. When the rest is no match, the
+report says PARTIAL and lists the files.
 
-80 or more is a match, below 20 is no match. Fewer than 30 markers in one of the projects are too few to say anything.
+80 or more is a match, below 20 is no match. If only names speak for a common origin, the score stops at 79, because two projects that
+follow one standard share its vocabulary. Fewer than 30 markers in one of the projects are too few to say anything.
 
 ## `who` and `when`
 

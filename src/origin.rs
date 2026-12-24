@@ -803,6 +803,7 @@ mod tests {
             "This is no toy, nor is it derived from coreutils.",
             "Written without code taken from coreutils.",
             "There is no code taken from coreutils.",
+            "This is no port of coreutils.",
             "No part of this code was copied from coreutils.",
         ] {
             assert_eq!(denied(text), Some(true), "{text}");
