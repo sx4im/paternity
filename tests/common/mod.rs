@@ -25,7 +25,7 @@ impl Host for Memory {
         self.open = self.projects.get(&source.text).cloned().ok_or(format!("There is no folder {}.", source.text))?;
         let files = self.open.iter().map(|(p, b)| (p.clone(), b.len() as u64)).collect();
         let name = self.names.get(&source.text).unwrap_or(&source.text).clone();
-        Ok(Opened { fetched: false, name, commit: None, files })
+        Ok(Opened { fetched: source.remote.is_some(), name, commit: None, files })
     }
     async fn read(&mut self, files: &[usize]) -> Result<Vec<Option<Vec<u8>>>, String> {
         Ok(files.iter().map(|i| Some(self.open[*i].1.clone())).collect())
@@ -34,8 +34,9 @@ impl Host for Memory {
         self.written.insert(file.into(), String::from_utf8(bytes.to_vec()).expect("a report is text"));
         Ok(())
     }
-    async fn tags(&mut self, _: &Source) -> Result<Vec<String>, String> {
-        Ok(Vec::new())
+    async fn tags(&mut self, source: &Source) -> Result<Vec<String>, String> {
+        let start = format!("{}@", source.text);
+        Ok(self.projects.keys().filter_map(|k| k.strip_prefix(&start)).map(String::from).collect())
     }
 }
 

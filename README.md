@@ -67,6 +67,8 @@ paternity who ./rewrite one/lib two/lib           find the project that a rewrit
 paternity when b/rewrite a/original               find the version that it was made from
 ```
 
+With `--json`, other programs can use the result. [docs/JSON.md](docs/JSON.md) describes the fields.
+
 Two options make a comparison stricter. What they contain no longer counts as evidence:
 
 - `--spec` takes a specification that both projects follow, as a file, folder or repository.
