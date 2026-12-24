@@ -376,7 +376,11 @@ impl Page {
                 self.line(&[("      ", PLAIN), (&format!("{}:{}", c.path, c.line), DIM)]);
             }
             if credits.is_empty() {
-                self.paragraph(4, "Nothing found in its documentation, manifests and comments.", PLAIN);
+                let text = match &d.named {
+                    Some(place) => format!("Its name is in {place}, but no sentence was found that says what the code owes to it."),
+                    None => "Nothing. The name is not in its documentation, manifests or comments.".into(),
+                };
+                self.paragraph(4, &text, PLAIN);
             }
         }
         let claims: Vec<_> = d.claims.iter().filter(|c| !d.credits[1].iter().any(|o| o.text == c.text)).take(3).collect();

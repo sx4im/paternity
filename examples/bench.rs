@@ -131,7 +131,7 @@ fn main() {
         }),
         "origin" => parallel(&rows, |r| {
             let (a, b) = (samples[r[1]].project, samples[r[2]].project);
-            let credits = origin::credits(b, r[1]);
+            let (credits, _) = origin::credits(b, r[1]);
             let first = credits.first().map_or(String::new(), |c| format!("{}:{}  {}", c.path, c.line, c.text));
             let kept = origin::copyrights(a).first().map(|c| (c.clone(), origin::keeps(b, c)));
             let licences = (origin::licence(a), origin::licence(b));

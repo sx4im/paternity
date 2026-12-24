@@ -1,6 +1,7 @@
 //! What a project says about where it comes from: credits, licence and copyright lines.
 
 use crate::project::Project;
+use crate::roles;
 use std::collections::HashSet;
 
 /// A sentence that names another project as a source.
@@ -111,18 +112,15 @@ const SUFFIXES: &[&str] = &[
     "js", "ts", "py", "rs", "go", "c", "cc", "cpp", "h", "hpp", "java", "lua", "rb", "php", "net", "cs", "swift", "python", "rust", "lib",
 ];
 
-/// Sentences in `project` that say it comes from, or is modelled on, a project called `name`.
-pub fn credits(project: &Project, name: &str) -> Vec<Credit> {
-    let mut full = name_words(name);
-    if let [only] = full.as_slice()
-        && FORMATS.contains(&only.as_str())
-    {
-        let Some(owner) = owner(name) else { return Vec::new() };
-        full = owner.into_iter().chain(full).collect();
-    }
-    if full.is_empty() {
-        return Vec::new();
-    }
+/// Sentences in `project` that say it comes from, or is modelled on, a project called `name`, and the
+/// first place that has the name without saying so.
+pub fn credits(project: &Project, name: &str) -> (Vec<Credit>, Option<(String, u32)>) {
+    let plain = name_words(name);
+    let full = match plain.as_slice() {
+        [] => return (Vec::new(), None),
+        [only] if FORMATS.contains(&only.as_str()) => owner(name).map_or(Vec::new(), |o| [o, plain.clone()].concat()),
+        _ => plain.clone(),
+    };
     let short = match full.split_last() {
         Some((last, rest)) if !rest.is_empty() && SUFFIXES.contains(&last.as_str()) && !FORMATS.contains(&rest[0].as_str()) => {
             rest.to_vec()
@@ -135,26 +133,34 @@ pub fn credits(project: &Project, name: &str) -> Vec<Credit> {
     // Where it stands, and the credit.
     let mut found: Vec<((usize, usize, usize), Credit)> = Vec::new();
     let mut known: HashSet<Vec<String>> = HashSet::new();
+    let mut named: Option<(usize, usize, &str, u32)> = None;
     for (path, text, source) in documents.chain(manifests).chain(code) {
-        if !contains_word(text, &full[0]) {
+        if !contains_word(text, &plain[0]) {
             continue;
         }
+        let (weight, depth) = (weight(path), path.matches('/').count());
         for sentence in sentences(text, source) {
             let words = sentence.words();
             let strength =
                 [(&full, false), (&short, true)].iter().filter_map(|(n, strict)| credit(&words, &sentence.text, n, *strict)).min();
-            let Some((strength, at)) = strength else { continue };
+            let only_named = || credit(&words, &sentence.text, &plain, false).map(|(_, at)| (NAMED, at));
+            let Some((strength, at)) = strength.or_else(only_named) else { continue };
+            if strength == NAMED {
+                let here = (weight, depth, path, sentence.line_at(at));
+                named = Some(named.map_or(here, |n| n.min(here)));
+                continue;
+            }
             // The same words again are no news.
             if known.insert(words.iter().map(|w| w.text.clone()).collect()) {
                 let line = sentence.line_at(at);
                 let denied = strength == DENIED;
                 let credit = Credit { path: path.to_string(), line, text: cut(&sentence.text, at), denied };
-                found.push(((weight(path), strength, path.matches('/').count()), credit));
+                found.push(((weight, strength, depth), credit));
             }
         }
     }
     found.sort_by(|a, b| (a.0, &a.1.path, a.1.line).cmp(&(b.0, &b.1.path, b.1.line)));
-    found.into_iter().take(MOST).map(|f| f.1).collect()
+    (found.into_iter().take(MOST).map(|f| f.1).collect(), named.map(|(_, _, path, line)| (path.to_string(), line)))
 }
 
 /// Where a reader looks first.
@@ -167,7 +173,7 @@ fn weight(path: &str) -> usize {
         1
     } else if file.contains(".") && crate::project::is_manifest(path) {
         2
-    } else if crate::roles::by_path(path) == crate::roles::Role::Code {
+    } else if roles::by_path(path) == roles::Role::Code {
         3
     } else if starts(&["change", "history", "news", "release"]) {
         5
@@ -268,6 +274,8 @@ fn contains_word(text: &str, word: &str) -> bool {
 
 /// The rank of a sentence that says the opposite.
 const DENIED: usize = 2;
+/// The rank of a sentence that has the name and does not say what for.
+const NAMED: usize = 3;
 
 /// How strong the credit is, lowest first, and where the name stands.
 fn credit(words: &[Word], text: &str, name: &[String], strict: bool) -> Option<(usize, usize)> {
@@ -298,9 +306,17 @@ fn credit(words: &[Word], text: &str, name: &[String], strict: bool) -> Option<(
                 || (at(k) == "version" && before(k, 2, SUFFIXES) && between(k, "of"))
                 || (matches!(at(k), "port" | "translate" | "rewrite" | "convert") && before(k, 1, &["to"]) && i - k <= 4)
                 || (at(k) == "porting" && i - k <= 3)
+                || (matches!(at(k), "rewrote" | "ported" | "translated" | "converted" | "reimplemented")
+                    && i - k <= 3
+                    && !["to", "into", "by", "with", "for", "of"].iter().any(|link| between(k, link)))
         });
         let strong = source.is_some();
-        let denied = source.is_some_and(|k| before(k, 3, DENIALS));
+        // "No part of this code was copied from X"
+        let nothing = |j: usize| {
+            matches!(at(j), "none" | "nothing")
+                || at(j) == "no" && matches!(at(j + 1), "part" | "parts" | "code" | "line" | "lines" | "source" | "file" | "files")
+        };
+        let denied = source.is_some_and(|k| before(k, 3, DENIALS) || (k.saturating_sub(REACH)..k).any(nothing));
         // "zlib port to JavaScript", "X was rewritten in Rust"
         let next = i + name.len();
         let moved = (next..next + 4).any(|k| {
@@ -320,7 +336,7 @@ fn credit(words: &[Word], text: &str, name: &[String], strict: bool) -> Option<(
         } else if !strict && leans() {
             1
         } else {
-            continue;
+            NAMED
         };
         if best.is_none_or(|b| rank < b.0) {
             best = Some((rank, start));
@@ -472,7 +488,7 @@ pub fn licence(project: &Project) -> Option<String> {
 fn licence_files(project: &Project) -> Vec<&(String, String)> {
     let is_licence = |p: &str| {
         let file = p.rsplit('/').next().unwrap_or("").to_lowercase();
-        ["license", "licence", "copying", "unlicense"].iter().any(|n| file.starts_with(n))
+        ["license", "licence", "copying", "unlicense"].iter().any(|n| file.starts_with(n)) && !roles::is_vendored(p)
     };
     let depth = |p: &str| p.matches('/').count();
     let files: Vec<_> = project.prose.iter().chain(&project.manifests).filter(|(p, _)| is_licence(p)).collect();
@@ -486,11 +502,20 @@ fn identify(text: &str) -> Option<&'static str> {
     let text = format!(" {} ", words.join(" "));
     let find = |s: &str| text.find(s);
     let after = |s: &str| find(s).map_or("", |i| text[i + s.len()..].trim_start());
-    let version = |s: &str| after(s).split("version ").nth(1).unwrap_or("").chars().take(3).collect::<String>();
-    let gnu = |s: &str, names: [&'static str; 3]| match version(s).as_str() {
-        "2 1" => names[1],
-        v if v.starts_with('2') => names[0],
-        _ => names[2],
+    // "Version 2.1" and "v2.1"
+    let version = |s: &str| {
+        let words: Vec<&str> = after(s).split(' ').take(24).collect();
+        let at = |i: usize| words.get(i).copied().unwrap_or("");
+        (0..words.len()).find_map(|i| match at(i) {
+            "version" => Some((at(i + 1), at(i + 2))),
+            w => w.strip_prefix('v').filter(|v| v.starts_with(['2', '3'])).map(|v| (v, at(i + 1))),
+        })
+    };
+    let gnu = |s: &str, names: [&'static str; 4]| match version(s) {
+        Some(("2", "1")) => names[1],
+        Some(("2", _)) => names[0],
+        Some(("3", _)) => names[2],
+        _ => names[3],
     };
     let affero = " gnu affero general public license ";
     let lesser = " gnu lesser general public license ";
@@ -499,10 +524,11 @@ fn identify(text: &str) -> Option<&'static str> {
     let bsd = " redistribution and use in source and binary forms ";
     let candidates = [
         (find(affero), "AGPL-3.0"),
-        (find(lesser), gnu(lesser, ["LGPL-2.0", "LGPL-2.1", "LGPL-3.0"])),
+        (find(lesser), gnu(lesser, ["LGPL-2.0", "LGPL-2.1", "LGPL-3.0", "LGPL"])),
         (find(library), "LGPL-2.0"),
-        (find(general), gnu(general, ["GPL-2.0", "GPL-2.0", "GPL-3.0"])),
+        (find(general), gnu(general, ["GPL-2.0", "GPL-2.0", "GPL-3.0", "GPL"])),
         (find(" mozilla public license version 2 0 "), "MPL-2.0"),
+        (find(" business source license 1 1 "), "BUSL-1.1"),
         (find(" apache license "), "Apache-2.0"),
         (find(" permission is hereby granted free of charge to any person "), "MIT"),
         (find(" permission to use copy modify and or distribute this software for any purpose "), "ISC"),
@@ -637,7 +663,7 @@ mod tests {
     }
 
     fn found(path: &str, text: &str, name: &str) -> Vec<(u32, String)> {
-        credits(&project(&[(path, text)]), name).into_iter().map(|c| (c.line, c.text)).collect()
+        credits(&project(&[(path, text)]), name).0.into_iter().map(|c| (c.line, c.text)).collect()
     }
 
     fn credited(text: &str, name: &str) -> bool {
@@ -702,6 +728,29 @@ mod tests {
     }
 
     #[test]
+    fn a_rewrite_can_be_told_without_a_from() {
+        assert!(credited("We rewrote earcut in JavaScript.", "mapbox/earcut"));
+        assert!(credited("I have ported the great earcut library to Go.", "mapbox/earcut"));
+        // Here it is the target, the tool, or something that only has to do with it.
+        assert!(!credited("The examples were ported to earcut.", "mapbox/earcut"));
+        assert!(!credited("Shapes are converted by earcut.", "mapbox/earcut"));
+        assert!(!credited("We ported the benchmark of earcut.", "mapbox/earcut"));
+    }
+
+    #[test]
+    fn finds_the_first_place_with_the_name() {
+        let first = |files: &[(&str, &str)]| credits(&project(files), "mapbox/earcut.hpp").1;
+        let readme = "# Shapes\n\nFaster than\nearcut for most shapes.\n";
+        assert_eq!(first(&[("README.md", readme), ("a.py", "# See earcut.\nx = 1\n")]), Some(("README.md".into(), 4)));
+        assert_eq!(first(&[("README.md", "Shapes."), ("a.py", "x = 1\n# See earcut.hpp.\n")]), Some(("a.py".into(), 2)));
+        // Other projects have longer names.
+        assert_eq!(first(&[("README.md", "See earcut-python."), ("a.py", "import earcutter\n")]), None);
+        // The name of a format can mean anything, but it is there.
+        assert_eq!(credits(&project(&[("README.md", "Reads TOML files.")]), "toml-lang/toml").1, Some(("README.md".into(), 1)));
+        assert_eq!(credits(&project(&[("README.md", "Reads TOML files.")]), "toml").1, Some(("README.md".into(), 1)));
+    }
+
+    #[test]
     fn the_readme_comes_first() {
         let p = project(&[
             ("CHANGELOG.md", "Port of zlib 1.3 fixes."),
@@ -710,7 +759,7 @@ mod tests {
             ("src/a.js", "// Ported from zlib.\nlet x = 1;\n"),
             ("LICENSE", "The files in src were ported from zlib."),
         ]);
-        let found: Vec<(String, String)> = credits(&p, "madler/zlib").into_iter().map(|c| (c.path, c.text)).collect();
+        let found: Vec<(String, String)> = credits(&p, "madler/zlib").0.into_iter().map(|c| (c.path, c.text)).collect();
         let expected = [
             ("README.md", "This project is heavily based on zlib."),
             ("LICENSE", "The files in src were ported from zlib."),
@@ -744,10 +793,13 @@ mod tests {
 
     #[test]
     fn a_denial_is_marked() {
-        let denied = |text: &str| credits(&project(&[("README.md", text)]), "coreutils/coreutils").first().map(|c| c.denied);
+        let denied = |text: &str| credits(&project(&[("README.md", text)]), "coreutils/coreutils").0.first().map(|c| c.denied);
         assert_eq!(denied("This code is not derived from GNU coreutils."), Some(true));
         assert_eq!(denied("This isn't a port of coreutils."), Some(true));
         assert_eq!(denied("This code is derived from GNU coreutils, not from toybox."), Some(false));
+        assert_eq!(denied("No part of this code was copied from coreutils."), Some(true));
+        assert_eq!(denied("None of it is, in any way, taken from coreutils."), Some(true));
+        assert_eq!(denied("There is no reason to hide that it was ported from coreutils."), Some(false));
     }
 
     #[test]
@@ -792,6 +844,14 @@ mod tests {
         assert_eq!(of(isc).as_deref(), Some("ISC"));
         assert_eq!(of("This is free and unencumbered software released into the public domain.").as_deref(), Some("Unlicense"));
         assert_eq!(of("All rights reserved. Ask me."), None);
+        let business = "Business Source License 1.1\n\nChange License: Apache License, Version 2.0";
+        assert_eq!(of(business).as_deref(), Some("BUSL-1.1"));
+        assert_eq!(of("Under the GNU General Public License, v2 only.").as_deref(), Some("GPL-2.0"));
+        assert_eq!(of("GNU Lesser General Public License v2.1 or later").as_deref(), Some("LGPL-2.1"));
+        let header = "under the terms of the GNU General Public License as published by the Free Software Foundation; either version 2 of the License";
+        assert_eq!(of(header).as_deref(), Some("GPL-2.0"));
+        // Better no version than a wrong one.
+        assert_eq!(of("Under the GNU General Public License.").as_deref(), Some("GPL"));
     }
 
     #[test]
@@ -803,6 +863,8 @@ mod tests {
         // The licence of a part does not count when there is one for the whole.
         let p = project(&[("docs/LICENSE", apache), ("LICENSE", mit)]);
         assert_eq!(licence(&p).as_deref(), Some("MIT"));
+        // Nor does the licence of a library.
+        assert_eq!(licence(&project(&[("third_party/x/LICENSE", mit), ("README.md", "x")])), None);
     }
 
     #[test]
@@ -836,6 +898,7 @@ mod tests {
         let line = "Copyright (c) 2016-2024, Mapbox";
         assert!(keeps(&project(&[("LICENSE", "Copyright (c) 2016, Mapbox\nCopyright (c) 2020 Me\n")]), line));
         assert!(keeps(&project(&[("src/a.c", "// Copyright Mapbox 2016\nint x;\n")]), line));
+        assert!(keeps(&project(&[("third_party/earcut/LICENSE", "ISC License\n\nCopyright (c) 2016, Mapbox\n")]), line));
         assert!(!keeps(&project(&[("LICENSE", "Copyright (c) 2020 Me\n")]), line));
         assert!(!keeps(&project(&[("LICENSE", "Copyright (c) 2020 Mapboxer\n")]), line));
     }

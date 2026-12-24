@@ -378,8 +378,18 @@ fn sayings(out: &mut String, r: &Report) {
         for (n, about) in [(1, 0), (0, 1)] {
             if d.credits[n].is_empty() {
                 if n == 1 && related {
-                    let _ =
-                        writeln!(out, "<p>Nothing in the documentation, manifests and comments of {} mentions {}.</p>", names[1], names[0]);
+                    let _ = match &d.named {
+                        Some(place) => writeln!(
+                            out,
+                            "<p>{} names {} in {}, but no sentence was found that says what the code owes to it.</p>",
+                            names[1],
+                            names[0],
+                            escape(place)
+                        ),
+                        None => {
+                            writeln!(out, "<p>{} is not named in the documentation, manifests or comments of {}.</p>", names[0], names[1])
+                        }
+                    };
                 }
                 continue;
             }

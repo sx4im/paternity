@@ -144,6 +144,8 @@ pub struct Defence {
     pub aside: Vec<Aside>,
     /// What the rewrite says about the original, and the original about the rewrite.
     pub credits: [Vec<Credit>; 2],
+    /// Where the rewrite names the original without saying what for, as `path:line`.
+    pub named: Option<String>,
     /// Claims of independence in the documentation of the rewrite.
     pub claims: Vec<Credit>,
     /// Copyright lines of the original, and whether the rewrite has them too.
@@ -677,9 +679,11 @@ fn defence(projects: [&Project; 2], c: &Comparison) -> Defence {
     let shown =
         |credits: Vec<Credit>| credits.into_iter().map(|c| Credit { path: clean(&c.path), text: clean(&c.text), ..c }).collect::<Vec<_>>();
     let copyrights = origin::copyrights(projects[0]).into_iter().map(|line| (clean(&line), origin::keeps(projects[1], &line)));
+    let (credits, named) = origin::credits(projects[1], &projects[0].name);
     Defence {
         aside,
-        credits: [shown(origin::credits(projects[0], &projects[1].name)), shown(origin::credits(projects[1], &projects[0].name))],
+        credits: [shown(origin::credits(projects[0], &projects[1].name).0), shown(credits)],
+        named: named.map(|(path, line)| format!("{}:{line}", clean(&path))),
         claims: shown(origin::claims(projects[1])),
         copyrights: copyrights.collect(),
     }

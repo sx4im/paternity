@@ -96,7 +96,13 @@ pub fn render(r: &Report) -> String {
         }
     }
     if d.credits[1].is_empty() && related {
-        line(&format!("- {} does not mention {}.", code(&r.parties[1].name), code(&r.parties[0].name)));
+        let (who, whom) = (code(&r.parties[1].name), code(&r.parties[0].name));
+        line(&match &d.named {
+            Some(place) => {
+                format!("- {who} names {whom} in {}, but no sentence was found that says what the code owes to it.", code(place))
+            }
+            None => format!("- {who} does not name {whom} in its documentation, manifests or comments."),
+        });
     }
     let licence = |n: usize| r.parties[n].licence.as_deref().map_or("no licence found".to_string(), code);
     line(&format!("- Licences: {} for the original, {} for the rewrite.", licence(0), licence(1)));

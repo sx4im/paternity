@@ -119,10 +119,12 @@ pub fn by_path(path: &str) -> Role {
     let (dirs, file) = lower.rsplit_once('/').unwrap_or(("", &lower));
     let dirs: Vec<&str> = dirs.split('/').filter(|d| !d.is_empty() && *d != ".").collect();
     let has = |names: &[&str]| dirs.iter().any(|d| names.contains(d));
-    if has(VENDORED) {
-        return Role::Vendored;
-    }
     let (stem, ext) = file.rsplit_once('.').unwrap_or((file, ""));
+    if is_vendored(&path) {
+        // The licence says whether the author of the library is named.
+        let kept = matches!(stem, "license" | "licence" | "copying" | "copyright" | "notice") && matches!(ext, "" | "md" | "txt");
+        return if kept { Role::Docs } else { Role::Vendored };
+    }
     if stem.is_empty() {
         return Role::Other;
     }
@@ -161,6 +163,11 @@ pub fn by_path(path: &str) -> Role {
         return Role::Test;
     }
     Role::Code
+}
+
+/// Is this in a folder for the code of others?
+pub fn is_vendored(path: &str) -> bool {
+    path.split(['/', '\\']).rev().skip(1).any(|d| VENDORED.contains(&d.to_lowercase().as_str()))
 }
 
 /// `FooTest.java`, `TestFoo.java`, `BarTests.cs`.
