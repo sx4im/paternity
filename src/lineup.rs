@@ -275,8 +275,17 @@ mod tests {
     fn says_so_when_it_can_not_tell() {
         let l = lineup(&[("a/one", 99, 0..12), ("a/two", 97, 2..14)]);
         assert!(l.headline().ends_with("too close to each other to say which one is the source."), "{}", l.headline());
+        // Three markers are enough of a difference, two are not.
+        assert!(lineup(&[("a/one", 99, 0..12), ("a/two", 97, 0..14)]).headline().contains("too close"));
+        assert!(lineup(&[("a/one", 99, 0..12), ("a/two", 97, 0..15)]).headline().contains("The closest is a/two"));
         assert_eq!(lineup(&[("a/one", 99, 0..12), ("a/two", 3, 0..1)]).headline(), "a/one matches, and none of the others does.");
         assert_eq!(lineup(&[("a/one", 9, 0..2), ("a/two", 3, 0..1)]).headline(), "None of them matches.");
+    }
+
+    #[test]
+    fn without_a_match_the_highest_score_comes_first() {
+        let l = lineup(&[("a/one", 3, 0..9), ("a/two", 12, 0..2)]);
+        assert_eq!(l.candidates.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["a/two", "a/one"]);
     }
 
     #[test]

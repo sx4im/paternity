@@ -869,6 +869,13 @@ pub(crate) mod tests {
         assert_eq!(strong, [["ring.c".to_string(), "hole.py".to_string()]]);
         assert!(r.trimmed && !example().trimmed, "{:?} {:?}", r.files, r.rows);
         assert_eq!(r.title(), "Partial match: one file of b shares code with a");
+        // Every form of the report says that this file was left out, and only then.
+        for r in [&r, &example()] {
+            let terminal = crate::term::render(r, crate::term::Style { color: false, width: 160, full: false });
+            for text in [terminal, crate::markdown::render(r), crate::html::render(r)] {
+                assert_eq!(text.contains(LEFT_OUT), r.trimmed, "{text}");
+            }
+        }
         assert!(r.headline().starts_with("One file in each shares code with the other. Apart from it"), "{}", r.headline());
     }
 

@@ -599,7 +599,7 @@ mod tests {
         assert!(at("splice_bridge") > 0 && at("spliceBridge") > 0);
         assert!(at("polygon is larger than the grid cell") > 0);
         assert!(at("not derived from ring") > 0);
-        assert!(at("Copyright (c) 2019 Ada Example") > 0);
+        assert!(at("“Copyright (c) 2019 Ada Example” is not in ring.py.") > 0);
         // Its only claim is the sentence that was quoted already.
         assert!(!text.contains("says about itself"), "{text}");
         assert!(text.trim_end().ends_with("It can't tell who read what, and it isn't legal advice."), "{text}");
@@ -649,6 +649,14 @@ mod tests {
         assert_eq!(late.len(), 1, "{out}");
         assert!(late[0].trim_start().starts_with("6 "), "{late:?}");
         assert!(render(&example(), PLAIN).lines().all(|l| !l.contains("out of order")));
+    }
+
+    #[test]
+    fn says_how_much_it_leaves_out() {
+        let mut r = example();
+        r.matches = (0..20).map(|i| Match { at: [i; 2], lines: [i + 1; 2], ..r.matches[0].clone() }).collect();
+        assert!(render(&r, PLAIN).contains("\n    and 8 more\n"), "{}", render(&r, PLAIN));
+        assert!(!render(&r, Style { full: true, ..PLAIN }).contains(" more\n"));
     }
 
     #[test]

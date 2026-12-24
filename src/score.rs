@@ -175,6 +175,22 @@ mod tests {
     }
 
     #[test]
+    fn the_score_decides_the_verdict() {
+        let mut seen = std::collections::BTreeSet::new();
+        for k in 0..=300 {
+            let s = score(&findings([(k, 300), (k / 5, 60), (k / 10, 30), (0, 80), (k / 6, 600), (0, 90), (0, 0)]));
+            let want = match s.value {
+                80.. => Verdict::Match,
+                20.. => Verdict::Inconclusive,
+                _ => Verdict::NoMatch,
+            };
+            assert_eq!(s.verdict, want, "{s:?}");
+            seen.insert(s.value);
+        }
+        assert!(seen.range(80..90).count() > 0 && seen.range(20..40).count() > 0, "both limits have to be tried: {seen:?}");
+    }
+
+    #[test]
     fn missing_evidence_says_nothing() {
         for (locus, ..) in LOCI {
             assert_eq!(index(locus, Count { shared: 0, of: 0 }), 0.0);

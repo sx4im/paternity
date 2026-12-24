@@ -1320,6 +1320,19 @@ def flushTail(pendingBuffer, drainLimit):
     }
 
     #[test]
+    fn a_marker_is_shown_where_the_functions_correspond() {
+        // Both functions use `hop_budget`, and only the second one has a counterpart.
+        let first = "int unrelated_warmup(int x) {\n  hop_budget = x;\n  return x;\n}\n";
+        let second = "int settle_wave_front(int x) {\n  hop_budget -= dampen_ripple(x) + shore_line;\n  crest_floor = x;\n  return x;\n}\n";
+        let a = project("a", &[("wave.c", &format!("{first}{second}"))]);
+        let b = project("b", &[("wave.h", second)]);
+        let c = run(&a, &b);
+        let at =
+            c.shared.iter().find(|s| s.hash == hash(Kind::Name, &crate::words::canonical("hop_budget").unwrap())).expect("hop_budget").at;
+        assert_eq!([at[0].line, at[1].line], [6, 2], "{at:?}");
+    }
+
+    #[test]
     fn empty_projects() {
         let nothing = project("a", &[]);
         let something = project("b", &[("buf.py", LIST_PY)]);

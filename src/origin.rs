@@ -797,7 +797,16 @@ mod tests {
         assert_eq!(denied("This code is not derived from GNU coreutils."), Some(true));
         assert_eq!(denied("This isn't a port of coreutils."), Some(true));
         assert_eq!(denied("This code is derived from GNU coreutils, not from toybox."), Some(false));
-        assert_eq!(denied("No part of this code was copied from coreutils."), Some(true));
+        for text in [
+            "It was never copied from coreutils.",
+            "Neither copied from coreutils nor from toybox.",
+            "This is no toy, nor is it derived from coreutils.",
+            "Written without code taken from coreutils.",
+            "There is no code taken from coreutils.",
+            "No part of this code was copied from coreutils.",
+        ] {
+            assert_eq!(denied(text), Some(true), "{text}");
+        }
         assert_eq!(denied("None of it is, in any way, taken from coreutils."), Some(true));
         assert_eq!(denied("There is no reason to hide that it was ported from coreutils."), Some(false));
     }
@@ -891,6 +900,8 @@ mod tests {
         let gpl = "GNU GENERAL PUBLIC LICENSE\nVersion 3\nCopyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>\n\n\
                    Copyright (C) <year>  <name of author>\n(c) You must retain, in the Source form\nCopyright [yyyy] [name of copyright owner]\nthe above copyright notice 2 times";
         assert_eq!(copyrights(&project(&[("COPYING", gpl)])), Vec::<String>::new());
+        let mine = "Copyright (C) 2020 Ada Example";
+        assert_eq!(copyrights(&project(&[("COPYING", &format!("{mine}\n\n{gpl}"))])), [mine]);
     }
 
     #[test]

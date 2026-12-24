@@ -285,6 +285,7 @@ mod tests {
             "\"original\": \"best_so_far\"",
             "\"rewrite\": \"bestSoFar\"",
             "\"original_at\": \"src/ring.c:3\"",
+            "\"kept_in_rewrite\": false",
             "\"text\": \"A clean-room implementation, not derived from ring.\"",
             "\"denied\": true",
             "isn't legal advice",
