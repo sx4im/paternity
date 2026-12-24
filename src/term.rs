@@ -2,7 +2,7 @@
 
 use crate::calibration::{OTHERS, PORTS};
 use crate::compare::{Count, Locus, Reason};
-use crate::report::{Exhibit, Item, Party, Report, Topic};
+use crate::report::{Exhibit, Item, Match, Party, Report, Topic};
 use crate::score::Verdict;
 use std::fmt::Write;
 
@@ -292,15 +292,15 @@ impl Page {
             }
         }
         let Some((files, count)) = counts.iter().copied().max_by_key(|c| (c.1, std::cmp::Reverse(c.0))) else { return };
-        let width = (self.style.width - 8) / 2;
+        let rows: Vec<&Match> = r.matches.iter().filter(|m| m.files == files).take(most).collect();
+        let late = |i: usize| if i > 0 && rows[i].lines[1] < rows[i - 1].lines[1] { "out of order" } else { "" };
+        let note = (0..rows.len()).map(|i| late(i).len()).max().unwrap_or(0);
+        let width = (self.style.width - 8 - note) / 2;
         let paths = [0, 1].map(|n| pad(&place(&r.tracks[n][files[n] as usize].path, 0, width - 1), width));
         self.line(&[("    ", PLAIN), (&paths[0], BOLD), (&paths[1], BOLD)]);
-        let mut last = 0;
-        for m in r.matches.iter().filter(|m| m.files == files).take(most) {
+        for (i, m) in rows.iter().enumerate() {
             let cell = |n: usize| pad(&fit(&format!("{:>5}  {}", m.lines[n], m.names[n]), width - 1), width);
-            let late = if m.lines[1] < last { "out of order" } else { "" };
-            last = last.max(m.lines[1]);
-            self.line(&[("    ", PLAIN), (&cell(0), PLAIN), (&cell(1), SHARED), (late, DIM)]);
+            self.line(&[("    ", PLAIN), (&cell(0), PLAIN), (&cell(1), SHARED), (late(i), DIM)]);
         }
         self.more(r.matches.len(), count.min(most));
     }
@@ -639,6 +639,20 @@ mod tests {
         let text = render(&example(), PLAIN);
         assert!(text.lines().all(|l| l == l.trim_end()), "{text}");
         assert!(!text.contains("\n\n\n\n"));
+    }
+
+    #[test]
+    fn one_moved_function_is_one_row_out_of_order() {
+        let mut r = example();
+        let one = r.matches[0].clone();
+        // The first function of the original comes last in the rewrite.
+        let twin = |i: u32| Match { at: [i, (i + 9) % 10], lines: [i * 5 + 1, ((i + 9) % 10) * 4 + 1], ..one.clone() };
+        r.matches = (0..10).map(twin).collect();
+        let out = render(&r, Style { full: true, ..PLAIN });
+        let late: Vec<&str> = out.lines().filter(|l| l.ends_with("out of order")).collect();
+        assert_eq!(late.len(), 1, "{out}");
+        assert!(late[0].trim_start().starts_with("6 "), "{late:?}");
+        assert!(render(&example(), PLAIN).lines().all(|l| !l.contains("out of order")));
     }
 
     #[test]

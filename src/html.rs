@@ -12,6 +12,7 @@ use crate::score::Verdict;
 use crate::term::{number, odds, percent};
 use std::collections::HashMap;
 use std::fmt::Write;
+use std::ops::Range;
 
 const STYLE: &str = include_str!("../assets/report.css");
 const BODY_FONT: &[u8] = include_bytes!("../assets/body.woff2");
@@ -233,11 +234,17 @@ fn quotes(out: &mut String, items: &[Item]) {
 
 /// A line of code with the shared part marked.
 fn marked(e: &Excerpt) -> String {
-    let (start, end) = (e.mark.start.min(e.text.len()), e.mark.end.min(e.text.len()));
-    if start >= end || !e.text.is_char_boundary(start) || !e.text.is_char_boundary(end) {
+    let mark = bytes(&e.text, &e.mark);
+    if mark.is_empty() {
         return escape(&e.text);
     }
-    format!("{}<mark>{}</mark>{}", escape(&e.text[..start]), escape(&e.text[start..end]), escape(&e.text[end..]))
+    format!("{}<mark>{}</mark>{}", escape(&e.text[..mark.start]), escape(&e.text[mark.clone()]), escape(&e.text[mark.end..]))
+}
+
+/// Marks count characters.
+fn bytes(text: &str, mark: &Range<usize>) -> Range<usize> {
+    let at = |n: usize| text.char_indices().nth(n).map_or(text.len(), |c| c.0);
+    at(mark.start)..at(mark.end)
 }
 
 fn order(out: &mut String, r: &Report) {
@@ -309,7 +316,7 @@ const GROUPS: usize = 60;
 
 fn groups(s: &SideBySide) -> HashMap<String, usize> {
     let mut seen: HashMap<String, usize> = HashMap::new();
-    let words = |n: usize| s.code[n].iter().flat_map(|l| l.marks.iter().filter_map(|m| l.text.get(m.clone()))).map(plain);
+    let words = |n: usize| s.code[n].iter().flat_map(|l| l.marks.iter().map(|m| &l.text[bytes(&l.text, m)])).map(plain);
     let theirs: std::collections::HashSet<String> = words(1).collect();
     for word in words(0).filter(|w| !w.is_empty() && theirs.contains(w)) {
         let next = seen.len();
@@ -327,7 +334,7 @@ fn plain(text: &str) -> String {
 
 fn code(line: &CodeLine, groups: &HashMap<String, usize>) -> String {
     let (mut out, mut at) = (String::new(), 0);
-    for m in &line.marks {
+    for m in line.marks.iter().map(|m| bytes(&line.text, m)) {
         let (Some(before), Some(text)) = (line.text.get(at..m.start), line.text.get(m.clone())) else { continue };
         let class = groups.get(&plain(text)).map_or(String::new(), |g| format!(" class=\"k{g}\""));
         let _ = write!(out, "{}<mark{class}>{}</mark>", escape(before), escape(text));
@@ -446,6 +453,14 @@ fn method(out: &mut String, r: &Report) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn marks_what_is_shared_after_any_letter() {
+        let line = Excerpt { text: "é日 = best_so_far;".into(), mark: 5..16 };
+        assert_eq!(marked(&line), "é日 = <mark>best_so_far</mark>;");
+        let line = CodeLine { number: 1, text: "ß = one + two;".into(), marks: vec![4..7, 10..13] };
+        assert_eq!(code(&line, &HashMap::new()), "ß = <mark>one</mark> + <mark>two</mark>;");
+    }
+
     use super::*;
     use crate::picture::tests::tags;
     use crate::report::tests::example;
