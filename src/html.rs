@@ -7,7 +7,7 @@ use crate::compare::Reason;
 use crate::excerpt::Excerpt;
 use crate::origin::Credit;
 use crate::picture::{self, escape};
-use crate::report::{CodeLine, Exhibit, Item, Party, Report, SideBySide, Spot, Topic};
+use crate::report::{CodeLine, Exhibit, Item, LEFT_OUT, Party, Report, SideBySide, Spot, Topic};
 use crate::score::Verdict;
 use crate::term::{number, odds, percent};
 use std::collections::HashMap;
@@ -157,7 +157,7 @@ fn evidence(out: &mut String, r: &Report) {
     out.push_str("</tbody></table></div>\n");
     out.push_str("<p class=\"note\">Counted in the project that has fewer of them. The odds say how much likelier such a count is in a port than in an independent project.");
     if r.trimmed {
-        out.push_str(" One file is clearly in both projects. The odds leave it out, because one borrowed file says little about the rest.");
+        let _ = write!(out, " {LEFT_OUT}");
     }
     out.push_str("</p>\n</section>\n");
 }
@@ -424,7 +424,7 @@ fn sayings(out: &mut String, r: &Report) {
 }
 
 fn defence(out: &mut String, r: &Report) {
-    out.push_str("<section>\n<h2>For the defence</h2>\n<p>Common ground is not a trace. This was shared too, and did not count:</p>\n<ul class=\"aside\">\n");
+    out.push_str("<section>\n<h2>For the defence</h2>\n<p>This was shared too, and did not count:</p>\n<ul class=\"aside\">\n");
     for a in &r.defence.aside {
         let examples: Vec<String> = a.examples.iter().take(5).map(|e| format!("<code>{}</code>", escape(e))).collect();
         let _ = write!(out, "<li>{} because {}", number(a.count), a.reason.label());

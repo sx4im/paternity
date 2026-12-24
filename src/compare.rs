@@ -121,7 +121,7 @@ impl Locus {
 pub struct Finding {
     pub locus: Locus,
     pub all: Count,
-    /// Without the file that matches best, so that one borrowed file can't decide the result.
+    /// Without copied files, so that a few borrowed files can't decide the result.
     pub trimmed: Count,
 }
 

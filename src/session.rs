@@ -10,7 +10,7 @@ use crate::json;
 use crate::lineup::{Candidate, Lineup, Seen};
 use crate::markdown;
 use crate::picture;
-use crate::project::{MAX_FILE, Project, Wanted, wants};
+use crate::project::{MAX_FILE, Project, wants};
 use crate::rarity::Table;
 use crate::report::Report;
 use crate::score::Verdict;
@@ -348,8 +348,7 @@ pub async fn load<H: Host>(host: &mut H, source: &Source) -> Result<Project, Str
     let (opened, places) = open(host, source, MAX_FILE as u64).await?;
     let mut project = Project::new(&opened.name);
     project.commit = opened.commit.clone();
-    let (wanted, rest): (Vec<usize>, Vec<usize>) =
-        (0..opened.files.len()).partition(|i| wants(&opened.files[*i].0, opened.files[*i].1) == Wanted::Read);
+    let (wanted, rest): (Vec<usize>, Vec<usize>) = (0..opened.files.len()).partition(|i| wants(&opened.files[*i].0, opened.files[*i].1));
     for i in rest {
         project.skip(&opened.files[i].0, opened.files[i].1);
     }

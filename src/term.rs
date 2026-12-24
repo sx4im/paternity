@@ -1,8 +1,8 @@
 //! The report as text for a terminal.
 
 use crate::calibration::{OTHERS, PORTS};
-use crate::compare::{Count, Locus, Reason};
-use crate::report::{Exhibit, Item, Match, Party, Report, Topic};
+use crate::compare::{Count, Locus};
+use crate::report::{Exhibit, Item, LEFT_OUT, Match, Party, Report, Topic};
 use crate::score::Verdict;
 use std::fmt::Write;
 
@@ -229,10 +229,7 @@ impl Page {
         for e in r.exhibits.iter().filter(|e| e.topic != Topic::Names) {
             self.title(&format!("Exhibit {}. {}", next(), e.topic.title()));
             match e.topic {
-                Topic::Numbers => {
-                    self.paragraph(2, "Not part of the score, because a format or a formula can require them.", DIM);
-                    self.names(e, most.min(5), r.families);
-                }
+                Topic::Numbers => self.names(e, most.min(5), r.families),
                 _ => self.quotes(e, most.min(5)),
             }
         }
@@ -407,11 +404,10 @@ impl Page {
         self.title("For the defence");
         for a in &r.defence.aside {
             let examples = if a.examples.is_empty() { String::new() } else { format!(": {}", a.examples.join(", ")) };
-            let what = if a.reason == Reason::Common { "shared but not counted, because" } else { "not counted, because" };
-            self.paragraph(4, &format!("{} {what} {}{examples}", number(a.count), a.reason.label()), PLAIN);
+            self.paragraph(4, &format!("{} shared but not counted, because {}{examples}", number(a.count), a.reason.label()), PLAIN);
         }
         if r.trimmed {
-            self.paragraph(4, "The score leaves out one file that is clearly in both, so that one borrowed file can't decide it.", PLAIN);
+            self.paragraph(4, LEFT_OUT, PLAIN);
         }
         let skipped = |p: &Party| p.counts.tests + p.counts.vendored + p.counts.generated + p.counts.minified + p.counts.too_large;
         let [a, b] = [0, 1].map(|n| skipped(&r.parties[n]));

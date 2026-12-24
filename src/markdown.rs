@@ -3,7 +3,7 @@
 //! Text from the projects always goes into code spans. Outside of them GitHub would turn
 //! `@name` and `#12` into notifications and links, and HTML into HTML.
 
-use crate::report::{Match, Party, Report, Spot, Topic};
+use crate::report::{LEFT_OUT, Match, Party, Report, Spot, Topic};
 use crate::score::Verdict;
 use crate::term::{number, odds, percent};
 
@@ -113,6 +113,9 @@ pub fn render(r: &Report) -> String {
         let examples: Vec<String> = a.examples.iter().map(|e| code(e)).collect();
         let examples = if examples.is_empty() { String::new() } else { format!(": {}", examples.join(", ")) };
         line(&format!("- {} shared but not counted, because {}{examples}", number(a.count), a.reason.label()));
+    }
+    if r.trimmed {
+        line(&format!("- {LEFT_OUT}"));
     }
     line("");
     line(&format!("<sub>{}</sub>", crate::DISCLAIMER));

@@ -195,10 +195,7 @@ pub fn is_licence(words: &[String]) -> bool {
         &["see", "the", "license"],
         &["see", "license"],
     ];
-    words
-        .windows(1)
-        .enumerate()
-        .any(|(i, _)| PHRASES.iter().any(|p| words.len() >= i + p.len() && words[i..i + p.len()].iter().zip(*p).all(|(a, b)| a == b)))
+    (0..words.len()).any(|i| PHRASES.iter().any(|p| words[i..].iter().take(p.len()).eq(*p)))
 }
 
 /// Picks fingerprints of a long text so that two texts that share a run of nine words

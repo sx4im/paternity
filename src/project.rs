@@ -36,7 +36,6 @@ pub struct Counts {
     pub generated: usize,
     pub minified: usize,
     pub too_large: usize,
-    pub lines: usize,
 }
 
 #[derive(Debug, Default)]
@@ -140,7 +139,6 @@ impl Project {
                     self.counts.tests += 1;
                 } else {
                     self.counts.code += 1;
-                    self.counts.lines += file.text.lines().count();
                 }
                 self.files.push(*file);
             }
@@ -208,16 +206,10 @@ impl Project {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Wanted {
-    Read,
-    Skip,
-}
-
 /// Whether a file has to be read at all.
-pub fn wants(path: &str, size: u64) -> Wanted {
+pub fn wants(path: &str, size: u64) -> bool {
     let useful = matches!(roles::by_path(path), Role::Code | Role::Test | Role::Docs) || is_manifest(path);
-    if useful && size <= MAX_FILE as u64 { Wanted::Read } else { Wanted::Skip }
+    useful && size <= MAX_FILE as u64
 }
 
 /// What one file adds to a project. Finding out needs nothing but the file.
@@ -420,7 +412,7 @@ mod tests {
         ]);
         let paths: Vec<_> = p.files.iter().map(|f| (f.path.as_str(), f.test)).collect();
         assert_eq!(paths, [("src/a.js", false), ("src/b.js", false), ("test/a.js", true)]);
-        let want = Counts { code: 2, tests: 1, docs: 1, vendored: 1, generated: 1, minified: 1, too_large: 0, lines: 3 };
+        let want = Counts { code: 2, tests: 1, docs: 1, vendored: 1, generated: 1, minified: 1, too_large: 0 };
         assert_eq!(p.counts, want);
     }
 
@@ -575,12 +567,12 @@ mod tests {
     #[test]
     fn knows_which_files_to_read() {
         for path in ["src/a.rs", "README.md", "LICENSE", "package.json", "tests/a.py", "bin/tool", "docs/x.rst"] {
-            assert_eq!(wants(path, 100), Wanted::Read, "{path}");
+            assert!(wants(path, 100), "{path}");
         }
         for path in ["logo.png", "a.wasm", "node_modules/x/index.js", "vendor/lib/a.c", "x.min.js"] {
-            assert_eq!(wants(path, 100), Wanted::Skip, "{path}");
+            assert!(!wants(path, 100), "{path}");
         }
-        assert_eq!(wants("src/table.c", MAX_FILE as u64 + 1), Wanted::Skip);
+        assert!(!wants("src/table.c", MAX_FILE as u64 + 1));
         // The project counts what it does not read.
         let mut p = project(&[]);
         for (path, size) in [("a.png", 9), ("node_modules/a.js", 9), ("x.min.js", 9), ("src/big.c", MAX_FILE as u64 + 1)] {

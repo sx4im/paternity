@@ -138,6 +138,9 @@ pub struct Aside {
     pub examples: Vec<String>,
 }
 
+/// For reports with [`Report::trimmed`].
+pub const LEFT_OUT: &str = "The score leaves out copied files, because a few borrowed files say little about the rest.";
+
 /// What speaks for an independent origin, or explains what is shared.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Defence {
@@ -180,7 +183,7 @@ pub struct Report {
     /// How many files of the rewrite are in the original too, word for word.
     pub same_files: usize,
     pub defence: Defence,
-    /// Whether the score leaves out the file that matches best.
+    /// Whether the score leaves out files that one project has copied.
     pub trimmed: bool,
     /// Project families in the population table.
     pub families: u32,
@@ -192,7 +195,7 @@ impl Topic {
             Topic::Names => "Names that both have and hardly anyone else",
             Topic::Messages => "Messages and patterns with the same wording",
             Topic::Comments => "Comments with the same wording",
-            Topic::Numbers => "Odd numbers that both have",
+            Topic::Numbers => "Odd numbers that both have, not counted by themselves",
         }
     }
 }
@@ -387,14 +390,14 @@ fn exhibits(projects: [&Project; 2], c: &Comparison, families: u32) -> Vec<Exhib
     let ours: Vec<&Shared> = c.shared.iter().filter(|s| s.aside.is_none()).collect();
     let of = |kinds: &[Kind]| ours.iter().copied().filter(|s| kinds.contains(&s.kind)).collect::<Vec<_>>();
     let all = [
-        (Topic::Names, names(projects, &of(&[Kind::Title, Kind::Name]), families), 0),
-        with(Topic::Messages, wording(projects, &of(&[Kind::Text]))),
-        with(Topic::Comments, wording(projects, &of(&[Kind::Comment]))),
-        (Topic::Numbers, numbers(projects, &of(&[Kind::Number, Kind::Table]), families), 0),
+        (Topic::Names, (names(projects, &of(&[Kind::Title, Kind::Name]), families), 0)),
+        (Topic::Messages, wording(projects, &of(&[Kind::Text]))),
+        (Topic::Comments, wording(projects, &of(&[Kind::Comment]))),
+        (Topic::Numbers, (numbers(projects, &of(&[Kind::Number, Kind::Table]), families), 0)),
     ];
     all.into_iter()
-        .filter(|(_, drafts, _)| !drafts.is_empty())
-        .map(|(topic, mut drafts, more)| {
+        .filter(|(_, (drafts, _))| !drafts.is_empty())
+        .map(|(topic, (mut drafts, more))| {
             let total = drafts.len() + more;
             let place = |d: &Draft| (projects[0].files.get(d.at[0].0 as usize).map(|f| f.path.clone()), d.at[0].1.start);
             drafts.sort_by(|x, y| y.rank.total_cmp(&x.rank).then_with(|| (place(x), &x.text).cmp(&(place(y), &y.text))));
@@ -402,10 +405,6 @@ fn exhibits(projects: [&Project; 2], c: &Comparison, families: u32) -> Vec<Exhib
             Exhibit { topic, items: drafts.into_iter().map(|d| d.finish(projects)).collect(), total }
         })
         .collect()
-}
-
-fn with(topic: Topic, (drafts, more): (Vec<Draft>, usize)) -> (Topic, Vec<Draft>, usize) {
-    (topic, drafts, more)
 }
 
 /// An item before its lines are looked up, which takes time and is needed only for those that are shown.
