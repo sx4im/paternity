@@ -31,6 +31,8 @@ The original comes first when you compare two. With `who` and `when` the rewrite
   these places yourself before you report anything.
 - `defence` holds what speaks against a common origin, or explains it: what was set aside, credits and claims in the
   documentation, licences.
+- `not_compared`, `vendored_in` and `submodules` of the two projects say what was left out. If one of these folders could hold the
+  code in question, compare it on its own, as `owner/repo:folder` or by its path.
 - `files` lists files that share code. `partial` means that the rest of the two projects doesn't match. Such files are
   often from a library that both have copied.
 
