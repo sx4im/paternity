@@ -3,7 +3,7 @@
 // its object store.
 
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GitError } from "./engine.js";
@@ -46,12 +46,44 @@ const remove = (dir) => {
   }
 };
 
+/** Every process, with the one that has started it. */
+export function processes() {
+  // Linux says it in files, and a small installation of it has no `ps`.
+  if (!existsSync("/proc/self/status")) return listed();
+  return readdirSync("/proc").flatMap((id) => {
+    try {
+      const parent = /^PPid:\s*(\d+)$/m.exec(readFileSync(`/proc/${id}/status`, "latin1"));
+      return /^\d+$/.test(id) && parent ? [[Number(id), Number(parent[1])]] : [];
+    } catch {
+      // It has ended, or it is no process.
+      return [];
+    }
+  });
+}
+
+export function listed() {
+  const { stdout } = spawnSync("/bin/ps", ["-A", "-o", "pid=", "-o", "ppid="], { encoding: "utf8" });
+  return [...(stdout ?? "").matchAll(/^\s*(\d+)\s+(\d+)\s*$/gm)].map(([, id, parent]) => [Number(id), Number(parent)]);
+}
+
 const running = new Set();
+/** Stops git with everything that it has started, which would go on without it. On Windows that can be the real git. */
 const stop = (child) => {
   if (process.platform === "win32") {
-    // There, `git` often is a small program that starts the real one, which would go on without it.
     const taskkill = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
     spawnSync(taskkill, ["/t", "/f", "/pid", String(child.pid)], { windowsHide: true });
+  } else if (child.pid && child.exitCode === null && child.signalCode === null) {
+    const all = processes();
+    const below = [child.pid];
+    // It grows on the way.
+    for (const parent of below) below.push(...all.filter(([id, by]) => by === parent && !below.includes(id)).map(([id]) => id));
+    for (const id of below) {
+      try {
+        process.kill(id, "SIGKILL");
+      } catch {
+        // It has ended by itself.
+      }
+    }
   }
   child.kill("SIGKILL");
   // Whoever still holds the other ends is nobody to wait for.

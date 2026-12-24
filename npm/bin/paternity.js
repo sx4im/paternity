@@ -8,10 +8,11 @@ const color = !on("NO_COLOR") && (on("FORCE_COLOR") || on("CLICOLOR_FORCE") || (
 const width = Math.min(Number(process.env.COLUMNS) || stdout.columns || 100, 120);
 const fetching = stderr.isTTY ? (name) => stderr.write(`Fetching ${name}\n`) : undefined;
 
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  // Leaves through the front door, so that temporary folders are removed.
-  process.on(signal, () => process.exit(signal === "SIGINT" ? 130 : 143));
-}
+// Leaves through the front door, so that temporary folders are removed.
+const signals = { SIGINT: 130, SIGTERM: 143 };
+// The window was closed. After `nohup` nothing is a terminal, and then this shall not end with the window.
+if (stdout.isTTY || stderr.isTTY) signals.SIGHUP = 129;
+for (const [signal, code] of Object.entries(signals)) process.on(signal, () => process.exit(code));
 // Nobody may be listening any more, as in `paternity a b | head`.
 stdout.on("error", () => process.exit());
 

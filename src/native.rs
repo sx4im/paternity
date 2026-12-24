@@ -457,13 +457,49 @@ fn in_time<T: Send + 'static>(git: &mut Child, limit: Duration, work: impl FnOnc
     let (done, result) = mpsc::channel();
     std::thread::spawn(move || done.send(work()));
     result.recv_timeout(limit).map_err(|_| {
-        // There, `git` often is a small program that starts the real one, which would go on without it.
-        #[cfg(windows)]
-        let _ = Command::new("taskkill").args(["/t", "/f", "/pid", &git.id().to_string()]).output();
-        let _ = git.kill();
-        let _ = git.wait();
+        stop(git);
         TOO_SLOW.into()
     })
+}
+
+/// Stops git with everything that it has started, which would go on without it. On Windows that can be the real git.
+fn stop(git: &mut Child) {
+    #[cfg(windows)]
+    let _ = Command::new("taskkill").args(["/t", "/f", "/pid", &git.id().to_string()]).output();
+    #[cfg(unix)]
+    {
+        let (all, mut below, mut seen) = (processes(), vec![git.id()], 0);
+        while let Some(&parent) = below.get(seen) {
+            let started = all.iter().filter(|(id, by)| *by == parent && !below.contains(id)).map(|p| p.0);
+            below.extend(started.collect::<Vec<_>>());
+            seen += 1;
+        }
+        // The standard library stops only what this program has started itself.
+        let mut kill = Command::new("/bin/sh");
+        let _ = kill.args(["-c", "kill -KILL \"$@\"", "sh"]).args(below.iter().map(u32::to_string)).stderr(Stdio::null()).status();
+    }
+    let _ = git.kill();
+    let _ = git.wait();
+}
+
+/// Every process, with the one that has started it.
+#[cfg(unix)]
+fn processes() -> Vec<(u32, u32)> {
+    // Linux says it in files, and a small installation of it has no `ps`.
+    let files = fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|entry| {
+        let about = fs::read_to_string(entry.path().join("status")).ok()?;
+        let field = |name| about.lines().find_map(|line| line.strip_prefix(name))?.trim().parse().ok();
+        Some((field("Pid:")?, field("PPid:")?))
+    });
+    let found: Vec<_> = files.collect();
+    if found.is_empty() { listed() } else { found }
+}
+
+#[cfg(unix)]
+fn listed() -> Vec<(u32, u32)> {
+    let list = Command::new("/bin/ps").args(["-A", "-o", "pid=", "-o", "ppid="]).output().map_or(Vec::new(), |o| o.stdout);
+    let pair = |line: &str| line.trim().split_once(' ').and_then(|(id, by)| Some((id.parse().ok()?, by.trim().parse().ok()?)));
+    text(list).lines().filter_map(pair).collect()
 }
 
 fn missing(e: &std::io::Error) -> String {
@@ -760,6 +796,31 @@ mod tests {
         assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
         let remote = Remote { url: "https://a.b/c".into(), reference: None, folder: None, name: "a/b".into() };
         assert_eq!(remote.explain(TOO_SLOW), "https://a.b/c takes far too long. Clone it and give the folder instead.");
+    }
+
+    /// A helper that unpacks what it has got needs nobody, so it doesn't notice when git is gone.
+    #[cfg(unix)]
+    #[test]
+    fn helpers_of_git_end_with_it() {
+        let dir = Scratch::new("helper");
+        git(&dir.0, &["init", "-q", "--bare"]);
+        let helper = "alias.unpack=!(while [ -e HEAD ]; do echo >> lines; done) & wait";
+        let mut child = command(&dir.0, &[], &["-c", helper, "unpack"]).spawn().unwrap();
+        let nap = |ms| std::thread::sleep(Duration::from_millis(ms));
+        assert_eq!(in_time(&mut child, Duration::from_millis(500), move || nap(5000)), Err(TOO_SLOW.into()));
+        let lines = || fs::metadata(dir.0.join("lines")).unwrap().len();
+        let before = lines();
+        nap(300);
+        assert_eq!(lines(), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn finds_this_process_and_its_parent() {
+        let this = (std::process::id(), std::os::unix::process::parent_id());
+        assert!(processes().contains(&this));
+        // This is for systems without `/proc`, such as macOS.
+        assert!(listed().contains(&this) || !Path::new("/bin/ps").exists());
     }
 
     /// A few hundred bytes that unfold to ten billion paths.

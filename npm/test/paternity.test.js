@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
@@ -273,25 +273,37 @@ test("nobody waits for a git that takes too long, or talks too much", async () =
   await assert.rejects(alias("while echo more; do :; done"), /far too many files/);
   await assert.rejects(alias("while [ -e HEAD ]; do :; done"), /git takes far too long/);
   assert.ok(Date.now() - start < 10_000);
-  rmSync(join(dir, "HEAD"));
+  // A helper that unpacks what it has got needs nobody, so it doesn't notice when git is gone.
+  await assert.rejects(alias("(while [ -e HEAD ]; do echo >> lines; done) & wait"), /git takes far too long/);
+  const before = statSync(join(dir, "lines")).size;
+  await new Promise((go) => setTimeout(go, 300));
+  assert.equal(statSync(join(dir, "lines")).size, before);
+});
+
+test("finds this process and its parent", { skip: process.platform === "win32" }, async () => {
+  const { listed, processes } = await import("../lib/git.js");
+  const has = (list) => list.some(([id, parent]) => id === process.pid && parent === process.ppid);
+  assert.ok(has(processes()));
+  // This is for systems without `/proc`, such as macOS.
+  assert.ok(has(listed()) || !existsSync("/bin/ps"));
 });
 
 test("a program that is stopped takes git with it", { skip: process.platform === "win32" }, async () => {
-  const [started, ended, temporary] = ["started", "ended", "temporary"].map((name) => join(place, name));
+  const [started, temporary] = ["started", "temporary"].map((name) => join(place, name));
   mkdirSync(temporary);
-  // A server that never says anything. Its input ends with git.
-  const server = put("server.sh", `touch ${started}; cat > /dev/null; touch ${ended}`);
+  // A server that never says anything, and doesn't notice when git is gone.
+  const server = put("server.sh", `while echo >> ${started}; do :; done`);
   const link = `[url "ext::sh ${server}"]\n\tinsteadOf = https://github.com/me/mine\n`;
   const config = put("gitconfig-ext", `${link}[protocol "ext"]\n\tallow = always\n`);
   const env = { ...process.env, GIT_CONFIG_GLOBAL: config, TMPDIR: temporary };
   const child = spawn(process.execPath, [program, "me/mine", both[1]], { env, stdio: "ignore" });
-  const seen = async (file) => {
-    for (let i = 0; i < 100 && !existsSync(file); i++) await new Promise((go) => setTimeout(go, 100));
-    assert.ok(existsSync(file), file);
-  };
-  await seen(started);
+  const wait = (ms) => new Promise((go) => setTimeout(go, ms));
+  for (let i = 0; i < 100 && !existsSync(started); i++) await wait(100);
   child.kill("SIGTERM");
-  await seen(ended);
+  assert.equal(await new Promise((go) => child.on("close", go)), 143);
+  const before = statSync(started).size;
+  await wait(300);
+  assert.equal(statSync(started).size, before);
   assert.deepEqual(readdirSync(temporary), []);
 });
 
