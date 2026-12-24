@@ -27,7 +27,7 @@ const SETTINGS = [
 // What git may say about a project, in bytes.
 const MAX_LIST = 150_000_000;
 const TOO_MANY = "it lists far too many files";
-// How long git may work, alone and with a server. A small repository can keep it busy for hours.
+// How long git may work, alone and with a server. A repository of 6 MB can keep it busy for longer.
 const ALONE = 5 * 60_000;
 const WITH_SERVER = 30 * 60_000;
 const TOO_SLOW = "git takes far too long";

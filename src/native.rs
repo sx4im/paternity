@@ -24,7 +24,7 @@ const MAX_FILES: usize = 1_000_000;
 /// What git may say about a project, in bytes.
 const MAX_LIST: u64 = 150_000_000;
 const TOO_MANY: &str = "it lists far too many files";
-/// How long git may work, alone and with a server. A small repository can keep it busy for hours.
+/// How long git may work, alone and with a server. A repository of 6 MB can keep it busy for longer.
 const ALONE: Duration = Duration::from_secs(5 * 60);
 const WITH_SERVER: Duration = Duration::from_secs(30 * 60);
 const TOO_SLOW: &str = "git takes far too long";
