@@ -4,6 +4,7 @@ usage: python3 -I bench/census.py ARCHIVES OUT [SHARE/SHARES] [LIMIT]
 
 Archives are named ecosystem__name@version.tgz. Packages whose names start with the same
 word count as one family, so forty @babel packages do not make a name look common.
+Small apps from GitHub are named app__owner@repository.tgz. All of one owner are a family.
 Packages listed in held-out.txt are left out.
 """
 import os, re, struct, subprocess, sys, tarfile, zipfile, zlib
@@ -23,6 +24,8 @@ def held_out():
 
 
 def family(name):
+    if name.startswith("app__"):
+        return name.split("@")[0].lower()
     name = re.sub(r"\.(tgz|zip)$", "", name.split("__", 1)[1]).lstrip("@").lower()
     return re.split(r"[-_.+@/]", name)[0]
 

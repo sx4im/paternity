@@ -2,6 +2,7 @@
 
 use crate::excerpt::clean;
 use crate::json::Value;
+use crate::roles::Role;
 use crate::term::number;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -18,11 +19,24 @@ pub enum Why {
     Submodule,
     Generated,
     Minified,
+    Hidden,
     TooLarge,
     Unreadable,
 }
 
 impl Why {
+    /// Nothing if files with this role are compared, or hold no code.
+    pub fn of(role: Role) -> Option<Why> {
+        match role {
+            Role::Test => Some(Why::Test),
+            Role::Vendored => Some(Why::Vendored),
+            Role::Generated => Some(Why::Generated),
+            Role::Minified => Some(Why::Minified),
+            Role::Hidden => Some(Why::Hidden),
+            Role::Code | Role::Docs | Role::Other => None,
+        }
+    }
+
     /// In JSON, and in words: one file and several.
     fn names(self) -> [&'static str; 3] {
         match self {
@@ -31,6 +45,7 @@ impl Why {
             Why::Submodule => ["submodules", "submodule", "submodules"],
             Why::Generated => ["generated", "generated file", "generated files"],
             Why::Minified => ["minified", "minified file", "minified files"],
+            Why::Hidden => ["hidden", "hidden file", "hidden files"],
             Why::TooLarge => ["too_large", "file over 1.5 MB", "files over 1.5 MB"],
             Why::Unreadable => ["unreadable", "unreadable file or folder", "unreadable files or folders"],
         }

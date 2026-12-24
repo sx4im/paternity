@@ -35,9 +35,9 @@ An example or a pair of functions has the text on both sides (`original`, `rewri
 A project has a `name`, a `commit` (`null` for a folder), a `licence`, its `languages` (`name` and `lines`), the number of `functions`, of
 compared `files` and of `documents`, and the share of its code that is in functions with a counterpart (`code_in_twin_functions`, 0 to 1).
 
-`not_compared` is a list of what was left out. An entry has a `kind` (`tests`, `vendored`, `submodules`, `generated`, `minified`, `too_large`
-or `unreadable`), the number of `files`, and up to 100 `places`, those with the most files first. A place is a folder that was left out as a
-whole, or a single file. It has a `name` and a number of `files`. `more_places` says how many others there are.
+`not_compared` is a list of what was left out. An entry has a `kind` (`tests`, `vendored`, `submodules`, `generated`, `minified`, `hidden`,
+`too_large` or `unreadable`), the number of `files`, and up to 100 `places`, those with the most files first. A place is a folder that was left
+out as a whole, or a single file. It has a `name` and a number of `files`. `more_places` says how many others there are.
 
 Each of the seven entries in `evidence` has these fields:
 

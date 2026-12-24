@@ -663,8 +663,9 @@ struct Match {
     twin: Twin,
 }
 
-/// Pairs functions by the rare markers they share. Also returns the functions on each side
-/// that hold enough markers to have a twin.
+/// Pairs functions by the rare markers they share. Common ones help to find the right function, but the
+/// functions of a library or template that many projects contain have nothing else. Also returns the
+/// functions on each side that hold enough markers to have a twin.
 fn twins(a: &Side, b: &Side, joined: &[(usize, usize)], shared: &[Shared]) -> (Vec<Match>, [Vec<u32>; 2]) {
     // How much a marker says about which functions belong together: rare elsewhere, and rare here.
     let weight = |m: &Marker, aside: Option<Reason>, occurrences: u32| {
@@ -689,7 +690,7 @@ fn twins(a: &Side, b: &Side, joined: &[(usize, usize)], shared: &[Shared]) -> (V
         weights[0][i] = w;
         weights[1][j] = w;
         if w > 0.0 && occurrences(m) as usize <= CROWD && occurrences(n) as usize <= CROWD {
-            partner[i] = Some(j);
+            partner[i] = Some((j, s.aside.is_none()));
         }
     }
     let totals = |s: &Side, w: &[f32]| {
@@ -710,21 +711,25 @@ fn twins(a: &Side, b: &Side, joined: &[(usize, usize)], shared: &[Shared]) -> (V
     }
 
     let mut found: Vec<Match> = Vec::new();
-    let mut score = vec![0f32; b.units.len()];
+    // What a function of the other project shares with this one, and whether any of it is rare.
+    let mut score = vec![(0f32, false); b.units.len()];
     let mut touched: Vec<u32> = Vec::new();
     for (u, held) in held.iter().enumerate().filter(|(u, _)| a.units[*u].1 != TOP) {
         for &i in held {
-            let Some(j) = partner[i as usize] else { continue };
+            let Some((j, counts)) = partner[i as usize] else { continue };
             for e in b.entries(&b.markers[j]) {
                 if b.units[e.unit as usize].1 != TOP {
-                    if score[e.unit as usize] == 0.0 {
+                    let (bits, rare) = &mut score[e.unit as usize];
+                    if *bits == 0.0 {
                         touched.push(e.unit);
                     }
-                    score[e.unit as usize] += weights[0][i as usize];
+                    *bits += weights[0][i as usize];
+                    *rare |= counts;
                 }
             }
         }
-        let mut best: Vec<(f32, u32)> = touched.iter().map(|&v| (score[v as usize], v)).filter(|(s, _)| *s >= TWIN_BITS).collect();
+        let enough = |v: &u32| Some((score[*v as usize].0, *v)).filter(|(bits, v)| *bits >= TWIN_BITS && score[*v as usize].1);
+        let mut best: Vec<(f32, u32)> = touched.iter().filter_map(enough).collect();
         best.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
         for (bits, v) in best.into_iter().take(CANDIDATES) {
             let likeness = bits / (total[0][u] * total[1][v as usize]).sqrt().max(1.0);
@@ -734,7 +739,7 @@ fn twins(a: &Side, b: &Side, joined: &[(usize, usize)], shared: &[Shared]) -> (V
             }
         }
         for v in touched.drain(..) {
-            score[v as usize] = 0.0;
+            score[v as usize] = (0.0, false);
         }
     }
     // The best pairs choose first.
@@ -1363,6 +1368,24 @@ def flushTail(pendingBuffer, drainLimit):
         let one = |call: &str| format!("int {call}(int x) {{\n  return quorum_ledger[x] + shard_epoch - lease_drift;\n}}\n");
         let c = run(&project("a", &[("a.c", &one("tally_votes"))]), &project("b", &[("b.c", &one("count_hands"))]));
         assert_eq!(c.twins.len(), 1);
+    }
+
+    /// The files of a popular library or template are in many projects, so its functions prove nothing about two of them.
+    #[test]
+    fn functions_need_something_rare_in_common() {
+        let function = |last: &str| {
+            format!("int a(int x) {{\n  return tally_votes(quorum_ledger, shard_epoch, lease_drift, hop_budget, shore_line{last});\n}}\n")
+        };
+        let known = project("known", &[("a.c", &function(""))]);
+        let counts: Vec<(u64, u32)> = known.files[0].reading.marks.iter().map(|m| (m.hash, 16)).collect();
+        let table = Table::parse(&Table::encode(1961, &counts)).unwrap();
+        let twins = |a: &str, b: &str| {
+            let (a, b) = (project("a", &[("a.c", &function(a))]), project("b", &[("b.c", &function(b))]));
+            compare(&Sample::new(&a, &table), &Sample::new(&b, &table), &Rules::default()).twins.len()
+        };
+        assert_eq!(twins("", ""), 0);
+        assert_eq!(twins(", crest_floor", ", ripple_gate"), 0);
+        assert_eq!(twins(", crest_floor", ", crest_floor"), 1);
     }
 
     #[test]

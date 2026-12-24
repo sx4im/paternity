@@ -361,8 +361,8 @@ pub async fn load<H: Host>(host: &mut H, source: &Source) -> Result<Project, Str
     for (i, (path, size)) in opened.files.iter().enumerate() {
         if let Some(folder) = path.strip_suffix('/') {
             project.left_out.add(if opened.fetched { Why::Submodule } else { Why::Unreadable }, folder);
-        } else if let Some(folder) = filled.holding(path) {
-            project.left_out.add(Why::Generated, folder);
+        } else if let Some((folder, why)) = filled.holding(path) {
+            project.left_out.add(why, folder);
         } else if wants(path, *size) {
             wanted.push(i);
         } else {
@@ -575,7 +575,7 @@ mod tests {
             run_now(&args, Terminal { color: false, width: 200 }, host)
         };
         let o = run(&mut host, "old new");
-        assert!(o.out.contains("Not compared in old: 2 bundled files (node_modules), 4 generated files (env, target)"), "{}", o.out);
+        assert!(o.out.contains("Not compared in old: 4 bundled files (env, node_modules), 2 generated files (target)"), "{}", o.out);
         assert_eq!(host.reads, ["ring.c", "LICENSE", "hole.py", "package.json"]);
         host.reads.clear();
         run(&mut host, "old new --spec old");

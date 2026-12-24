@@ -31,8 +31,9 @@ The third one is what paternity does.
 
 ## From two folders to a score
 
-1. **Choose the files** (`roles.rs`). Tests, bundled libraries, submodules, generated and minified files, files over 1.5 MB and folders that a
-   tool has filled are not compared, and the reports name them. Files in a documentation format are kept as documentation.
+1. **Choose the files** (`roles.rs`). Tests, bundled libraries, submodules, generated and minified files, files over 1.5 MB, whatever has a
+   name that starts with a dot, and folders that a tool has filled are not compared, and the reports name them. Files in a documentation
+   format are kept as documentation.
 2. **Split into tokens and functions** (`lex.rs`, `segment.rs`). One lexer with a table of rules for each language, no grammars. It never
    fails: code that it can't follow becomes one long function.
 3. **Collect markers** (`marks.rs`):
@@ -48,7 +49,7 @@ The third one is what paternity does.
    mode" covers `resetInsertionMode`. Shared but uncounted markers are listed in the report under "For the
    defence".
 5. **Pair the functions** (`compare.rs`). Two functions can be twins if the markers that they share add up to 30 bits and to a quarter of what
-   both contain. The best pairs choose first, and each function gets one twin at most. Then it counts how many neighbours among the twins come
+   both contain. Common markers help to find the right function, but at least one has to be rare. The best pairs choose first, and each function gets one twin at most. Then it counts how many neighbours among the twins come
    in the same order in both projects. In genetics that is called synteny. Two people who solve the same problem don't put forty functions
    in the same order.
 6. **Score** (`score.rs`). For each of the seven kinds of evidence there are two distributions, one of known ports and one of independent

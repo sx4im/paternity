@@ -3,6 +3,8 @@
 //! Tests and fixtures are often copied from a shared specification, documentation is
 //! public knowledge, and vendored or generated files were not written by the project.
 
+use crate::left_out::Why;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Role {
     Code,
@@ -13,6 +15,8 @@ pub enum Role {
     Vendored,
     Generated,
     Minified,
+    /// Code in a file or folder whose name starts with a dot.
+    Hidden,
     /// Not text we understand.
     Other,
 }
@@ -55,6 +59,7 @@ const INSTALLED: &[&str] = &[
     "bower_components",
     "carthage",
     "elm-stuff",
+    "godeps",
     "jspm_packages",
     "lua_modules",
     "node_modules",
@@ -65,8 +70,21 @@ const INSTALLED: &[&str] = &[
     "venv",
 ];
 
-/// Files that a tool puts into a folder that it fills: with results or a cache, or with an environment of Python or conda.
-const TAGS: [&str; 3] = ["CACHEDIR.TAG", "pyvenv.cfg", "conda-meta/history"];
+/// Files that a tool puts into a folder that it fills: with packages, a cache or reports, or with pages of documentation.
+const TAGS: [(&str, Role); 9] = [
+    ("pyvenv.cfg", Role::Vendored),
+    ("conda-meta/history", Role::Vendored),
+    // cargo vendor
+    (".cargo-checksum.json", Role::Vendored),
+    ("CACHEDIR.TAG", Role::Generated),
+    // Istanbul
+    ("sort-arrow-sprite.png", Role::Generated),
+    // Sphinx, MkDocs, Doxygen and Javadoc
+    (".buildinfo", Role::Docs),
+    ("search/search_index.json", Role::Docs),
+    ("dynsections.js", Role::Docs),
+    ("element-list", Role::Docs),
+];
 
 const TEST_DIRS: &[&str] = &[
     "test",
@@ -145,9 +163,11 @@ pub fn by_path(path: &str) -> Role {
     if is_declaration(file) {
         return Role::Docs;
     }
-    // Tools for documentation make pages like `parser.js.html` and `parser_8h_source.html`, which show the code itself.
-    let listing =
-        matches!(ext, "html" | "htm") && ((stem.contains("_8") && stem.ends_with("_source")) || crate::lang::detect(stem, "").is_some());
+    // Tools for documentation make pages that show the code itself, like `parser.js.html` and `parser_8h_source.html`.
+    let listing = matches!(ext, "html" | "htm")
+        && ((stem.contains("_8") && stem.ends_with("_source"))
+            || crate::lang::detect(stem, "").is_some()
+            || folders(path).any(|folder| one_of(name(folder), &["_modules", "src-html"])));
     if listing || within(Role::Generated) {
         return Role::Generated;
     }
@@ -165,6 +185,9 @@ pub fn by_path(path: &str) -> Role {
     if !known {
         // A script without an extension is recognised later, by its first line.
         return if ext.is_empty() { Role::Code } else { Role::Other };
+    }
+    if is_hidden(file) || within(Role::Hidden) {
+        return Role::Hidden;
     }
     let last = |s: &str| stem.ends_with(s);
     if last(".min") || last("-min") || last(".bundle") || last(".pack") {
@@ -191,6 +214,7 @@ pub fn folder(path: &str, role: Role) -> Option<&str> {
     folders(path).find(|folder| match role {
         Role::Vendored => one_of(name(folder), VENDORED) || one_of(name(folder), INSTALLED),
         Role::Generated => is_built(folder),
+        Role::Hidden => is_hidden(name(folder)),
         Role::Test => {
             let name = name(folder).to_lowercase();
             // These belong to the name of a package.
@@ -200,6 +224,11 @@ pub fn folder(path: &str, role: Role) -> Option<&str> {
         }
         _ => false,
     })
+}
+
+/// Settings and scripts for tools, or what a tool keeps for itself.
+fn is_hidden(name: &str) -> bool {
+    name.starts_with('.') && name != ".."
 }
 
 /// Whether a tool has put this file there.
@@ -218,7 +247,7 @@ fn is_built(folder: &str) -> bool {
     let mut names = folder.rsplit(['/', '\\']).filter(|n| !n.is_empty() && *n != ".").map(str::to_lowercase);
     let [last, above, top] = [0; 3].map(|_| names.next().unwrap_or_default());
     match last.as_str() {
-        "dist" | "_build" | "__generated__" | "htmlcov" | "lcov-report" => true,
+        "dist" | "_build" | "__generated__" | "htmlcov" | "lcov-report" | "cmakefiles" | "deriveddata" => true,
         // Elsewhere these are ordinary names.
         "build" | "target" | "out" => above.is_empty(),
         "html" => above == "build" && DOC_DIRS.contains(&top.as_str()),
@@ -242,23 +271,38 @@ fn one_of(name: &str, names: &[&str]) -> bool {
 }
 
 /// Folders that a tool has filled, each with a slash at its end. They can have any name, but there is a tag in them.
-pub struct Filled<'a>(Vec<&'a str>);
+pub struct Filled<'a>(Vec<(&'a str, Role)>);
 
 impl<'a> Filled<'a> {
     pub fn find(files: &'a [(String, u64)]) -> Filled<'a> {
-        let tagged = files.iter().filter_map(|f| TAGS.iter().find_map(|tag| f.0.strip_suffix(tag)));
+        let tagged = files.iter().filter_map(|(path, _)| {
+            // pip and gem note what they have installed, next to it.
+            let package = || {
+                let note = if path.ends_with(".gemspec") { "/specifications/" } else { ".dist-info/" };
+                Some((&path[..path[..=path.find(note)?].rfind('/')? + 1], Role::Vendored))
+            };
+            TAGS.iter().find_map(|(tag, role)| Some((path.strip_suffix(tag)?, *role))).or_else(package)
+        });
         // The project itself is no such folder, whatever lies in it.
-        let mut found: Vec<&str> = tagged.filter(|folder| folder.ends_with('/')).collect();
-        found.sort_unstable();
-        found.dedup_by(|inner, outer| inner.starts_with(*outer));
+        let mut found: Vec<(&str, Role)> = tagged.filter(|(folder, _)| folder.ends_with('/')).collect();
+        found.sort_unstable_by_key(|(folder, role)| (*folder, *role as u8));
+        found.dedup_by(|inner, outer| inner.0.starts_with(outer.0));
         Filled(found)
     }
 
-    /// The one that holds this file.
-    pub fn holding(&self, path: &str) -> Option<&'a str> {
+    /// The one that holds this file, and why the file is not compared.
+    pub fn holding(&self, path: &str) -> Option<(&'a str, Why)> {
         // None of them lies in another one, so it can only be the last one that comes before the file.
-        let after = self.0.partition_point(|folder| *folder <= path);
-        self.0[..after].last().filter(|folder| path.starts_with(**folder)).map(|folder| &folder[..folder.len() - 1])
+        let after = self.0.partition_point(|folder| folder.0 <= path);
+        let (inside, role) = *self.0[..after].last().filter(|folder| path.starts_with(folder.0))?;
+        // What is documented there is public.
+        if role == Role::Docs && by_path(path) == Role::Docs {
+            return None;
+        }
+        // A folder further out can have a name that says as much.
+        let named = |role, why| Some((folder(inside, role)?, why));
+        let own = (&inside[..inside.len() - 1], Why::of(role).unwrap_or(Why::Generated));
+        Some(named(Role::Vendored, Why::Vendored).or_else(|| named(Role::Generated, Why::Generated)).unwrap_or(own))
     }
 }
 
@@ -271,6 +315,35 @@ fn camel_test(path: &str, ext: &str) -> bool {
     let stem = file.rsplit_once('.').map_or(file, |s| s.0);
     ["Test", "Tests", "TestCase", "Spec", "Benchmark", "Benchmarks"].iter().any(|s| stem.ends_with(s))
         || stem.strip_prefix("Test").is_some_and(|r| r.starts_with(|c: char| c.is_ascii_uppercase()))
+}
+
+/// Whether a generator has signed the first lines, as in `Generated by re2c 3.0` or `This file was generated from x.y`.
+fn is_signed(head: &str) -> bool {
+    const BEFORE: &str = "a an auto automatically been by code do edit file following form hand has implementation is it lexical \
+                          loader machine modify not opengl parser procedurally scanner the this warning was";
+    let word = |c: char| c.is_alphanumeric();
+    let known = |w: &str| w.is_empty() || BEFORE.split_whitespace().any(|known| known == w);
+    // The name of the file can be in front: `config.h.  Generated by configure.`
+    let expected = |w: &str| (w.contains('.') && w.ends_with(['.', ':'])) || w.split(|c| !word(c)).all(known);
+    let signed = |line: &str| {
+        let Some((before, after)) = line.split_once("generated") else { return false };
+        let after = after.trim_start();
+        let next = after.split(|c| !word(c)).next().unwrap_or_default();
+        let rest = if matches!(next, "code" | "file") { after[next.len()..].trim_start() } else { after };
+        // `generated = []` and `generated.push(x)` are code.
+        let ends = rest.is_empty() || (rest.starts_with(['.', ',', ';', '!', '>', '-', '/', '*']) && !rest[1..].starts_with(word));
+        (ends || matches!(next, "by" | "from" | "with" | "using" | "automatically")) && before.split_whitespace().all(expected)
+    };
+    let lines: Vec<&str> = head.lines().collect();
+    // The rest of a sentence from the line before means something else.
+    let goes_on = |line: &str| {
+        let text = line.trim();
+        text.starts_with(|c| !word(c))
+            && text.split(word).next().is_some_and(|sign| sign.ends_with(' '))
+            && text.ends_with(|c| word(c) || c == ',')
+    };
+    let starts = |i: &usize| *i == 0 || !goes_on(lines[i - 1]);
+    (0..lines.len()).filter(|i| !lines[*i].trim().is_empty()).take(5).filter(starts).any(|i| signed(lines[i]))
 }
 
 /// Looks at the content of a file that [`by_path`] called code.
@@ -287,6 +360,10 @@ pub fn by_content(text: &str) -> Role {
         || says("made by gnu bison")
         || says("generated by the protocol buffer compiler")
         || (says("do not edit") && says("generated"))
+        || says("code produced by gperf")
+        || says("meta object code from reading")
+        || says("webpackbootstrap")
+        || is_signed(&head)
         || head.lines().any(|l| {
             let says = |s: &str| l.contains(s);
             says("file") && !says("todo") && (says("autogenerated") || says("auto-generated") || says("automatically generated"))
@@ -386,6 +463,21 @@ mod tests {
             ("logo.png", Role::Other),
             ("package-lock.json", Role::Other),
             (".github/workflows/ci.yml", Role::Other),
+            // Code for the tools of a project, and whatever tools keep for themselves.
+            (".github/scripts/label.py", Role::Hidden),
+            (".docusaurus/registry.js", Role::Hidden),
+            ("web/.cache/api-runner.js", Role::Hidden),
+            (".eslintrc.js", Role::Hidden),
+            (".github/README.md", Role::Docs),
+            ("docs/.vitepress/config.ts", Role::Docs),
+            ("html/_modules/demo/core.html", Role::Generated),
+            ("salt/_modules/disk.py", Role::Code),
+            ("api/src-html/x/Ring.html", Role::Generated),
+            ("vendor/x/.ci/a.py", Role::Vendored),
+            ("../README.md", Role::Docs),
+            ("native/CMakeFiles/3.28.3/CompilerIdC/CMakeCCompilerId.c", Role::Generated),
+            ("Godeps/_workspace/src/github.com/x/y.go", Role::Vendored),
+            ("ios/DerivedData/x/GeneratedAssetSymbols.swift", Role::Generated),
         ] {
             assert_eq!(by_path(path), want, "{path}");
         }
@@ -401,6 +493,8 @@ mod tests {
             ("src/test/java/com/example/Foo.java", Role::Test, Some("src/test")),
             ("src/main/java/com/example/FooTest.java", Role::Test, None),
             ("src/Test/Gen/TestGen.hs", Role::Test, None),
+            ("web/.cache/x/.y/a.js", Role::Hidden, Some("web/.cache")),
+            (".eslintrc.js", Role::Hidden, None),
         ] {
             assert_eq!(folder(path, role), want, "{path}");
         }
@@ -417,17 +511,56 @@ mod tests {
             "a/c.py",
             "a/pyvenv.cfg",
             "a/z/x.py",
+            "build/x/pyvenv.cfg",
             "conda/conda-meta/history",
             "conda/lib/x.py",
             "my-pyvenv.cfg",
+            "node_modules/x/pyvenv.cfg",
             "src/x.py",
         ];
         let files: Vec<(String, u64)> = paths.iter().map(|p| (p.to_string(), 1)).collect();
         let filled = Filled::find(&files);
         let held: Vec<_> = paths.iter().map(|p| filled.holding(p)).collect();
         // Not the project itself, and a folder in such a folder is no folder of its own.
-        let (a, conda) = (Some("a"), Some("conda"));
-        assert_eq!(held, [None, None, a, a, a, a, a, a, conda, conda, None, None]);
+        let (a, conda) = (Some(("a", Why::Vendored)), Some(("conda", Why::Vendored)));
+        let (build, modules) = (Some(("build", Why::Generated)), Some(("node_modules", Why::Vendored)));
+        assert_eq!(held, [None, None, a, a, a, a, a, a, build, conda, conda, None, modules, None]);
+    }
+
+    /// Each of these was seen in a folder that the tool had just made.
+    #[test]
+    fn knows_the_tags_of_many_tools() {
+        let held = |tag: &str, path: &str| {
+            let files = [(path.to_string(), 1), (tag.to_string(), 1)];
+            Filled::find(&files).holding(path).map(|(folder, why)| (folder.to_string(), why))
+        };
+        for (tag, why) in [
+            ("libs/jinja2-3.1.6.dist-info/METADATA", Why::Vendored),
+            ("libs/specifications/rake-13.2.1.gemspec", Why::Vendored),
+            ("libs/.cargo-checksum.json", Why::Vendored),
+            ("libs/CACHEDIR.TAG", Why::Generated),
+            ("libs/sort-arrow-sprite.png", Why::Generated),
+        ] {
+            for path in ["libs/a.py", "libs/a.html"] {
+                assert_eq!(held(tag, path), Some(("libs".into(), why)), "{tag}");
+            }
+        }
+        // Pages of documentation are public. The scripts between them belong to the tool.
+        for tag in ["html/.buildinfo", "html/search/search_index.json", "html/dynsections.js", "html/element-list"] {
+            assert_eq!(held(tag, "html/search.js"), Some(("html".into(), Why::Generated)), "{tag}");
+            assert_eq!(held(tag, "html/classRing.html"), None, "{tag}");
+        }
+        // A package is installed at the top, and somebody has unpacked a wheel. Both can be the project itself.
+        for tag in [
+            "demo-1.0.dist-info/METADATA",
+            "src/specifications/x.rb",
+            "src/demo.gemspec",
+            "src/demo.egg-info/PKG-INFO",
+            "src/x.buildinfo",
+            "src/element-list.md",
+        ] {
+            assert_eq!(held(tag, "src/a.py"), None, "{tag}");
+        }
     }
 
     #[test]
@@ -456,6 +589,49 @@ mod tests {
             "#!/bin/sh\n#   Gradle start up script for POSIX generated by Gradle.\n",
         ] {
             assert_eq!(by_content(script), Role::Generated, "{script}");
+        }
+        // Most generators say so in the first lines.
+        for made in [
+            "/* Generated by Cython 3.0.8 */\n",
+            "// Generated from Java.g4 by ANTLR 4.13.1\n",
+            "/* parser generated by jison 0.4.18 */\n",
+            "/*\n * Generated by PEG.js 0.10.0.\n *\n * http://pegjs.org/\n */\n",
+            "/* The following code was generated by JFlex 1.4.1 on 1/2/09 3:04 PM */\n",
+            "#line 2 \"lex.yy.c\"\n\n#define  YY_INT_ALIGNED short int\n\n/* A lexical scanner generated by flex */\n",
+            "/*\n\n    OpenGL loader generated by glad 0.1.34 on Thu Dec 10 2020.\n",
+            "/* ANSI-C code produced by gperf version 3.1 */\n",
+            "# -*- coding: utf-8 -*-\n\n# Form implementation generated from reading ui file 'main.ui'\n",
+            "/****\n** Meta object code from reading C++ file 'window.h'\n",
+            "// <auto-generated />\nusing System;\n",
+            "// GENERATED CODE - DO NOT MODIFY BY HAND\n",
+            "#! /bin/bash\n# Generated automatically by config.status (x) 1\n",
+            "/* src/config.h.  Generated from config.h.in by configure.  */\n",
+            "// This file was generated. Do not modify manually!\n",
+            "/******/ (() => { // webpackBootstrap\n",
+            "\"\"\"\nDjango settings for mysite project.\n\nGenerated by 'django-admin startproject' using Django 4.2.2.\n",
+            "/* egcb_data.c: Generated by make_egcb_data.py. */\n",
+            "<?php\n// This file is generated by Composer\n",
+        ] {
+            assert_eq!(by_content(made), Role::Generated, "{made}");
+        }
+        // Others only write about it.
+        for own in [
+            "// Decodes the blocks generated by block_builder.cc.\n",
+            "\"\"\"AST nodes generated by the parser for the compiler.\"\"\"\n",
+            "//! Generated code support for enum descriptors.\n",
+            "/** Auto-generated unique identifier. */\n",
+            "/// Cached size field used in generated code.\n",
+            "# Autogenerated wrapper generator for OSS Valkey.\n",
+            "generated = []\ngenerated.append(1)\n",
+            "module Linguist\n  class Generated\n    # Is it?\n",
+            "// Package cover parses coverage profiles\n// generated by \"go test\".\npackage cover\n",
+            "/* A session that is played back as\n * generated. */\n",
+            "// table_gen.go is generated by cmd/tablegen, the\n// command next to this file.\n",
+            "/**\n * sitemap.xml, generated from the routes in `lib/seo.ts`.\n */\n",
+            "const comment = \"// This file was generated. Do not modify manually!\"\n",
+            "# Keys\n#\n# Map values are\n# taken in order.\n# One by one.\nx = 1\n# generated by the key function\n",
+        ] {
+            assert_eq!(by_content(own), Role::Code, "{own}");
         }
         // One long line of data does not make a file minified.
         assert_eq!(by_content(&format!("x = [{}]\n{}", "1,".repeat(3000), "y = 1\n".repeat(400))), Role::Code);
