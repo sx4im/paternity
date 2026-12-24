@@ -113,7 +113,7 @@ The numbers above are those of the frozen score. Its constants are still the sam
 | The name of an imported package is no message | Two projects that import the same package share it |
 | Messages and comments that the original's documentation quotes are taken out of the total too | Only the shared ones were, which made the share too small |
 | `.d.ts` and `.pyi` files that repeat a source file are generated, package overviews are documentation, and JavaScript with Flow types is read with its types | `when` found 18 of the 23 versions before that |
-| Scripts of build tools are generated, licence files in bundled folders are documentation, `com/example/` and Haskell's `src/Test/` are code | They were taken for something else |
+| Scripts of build tools and the results of cargo are generated, licence files in bundled folders are documentation, `com/example/` and Haskell's `src/Test/` are code | They were taken for something else |
 | Quotes that open no string, PHP between its marks, and what follows `#[cfg(test)] mod tests;` are read correctly | Parts of files were lost |
 | Ties between functions are broken the same way on every computer | One came out differently in the native program and in WebAssembly |
 

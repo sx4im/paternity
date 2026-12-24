@@ -27,10 +27,32 @@ pub struct Party {
     /// Languages of the compared code with their lines, largest first.
     pub languages: Vec<(&'static str, usize)>,
     pub counts: Counts,
+    /// Folders with the code of others that hold most files.
+    pub vendored_in: Vec<String>,
     pub functions: usize,
     pub licence: Option<String>,
     /// The part of the code that is in functions with a twin.
     pub in_twins: f32,
+}
+
+impl Party {
+    /// The files that were not compared, in words. `show` prepares the names of folders.
+    pub fn not_compared(&self, show: impl Fn(&str) -> String) -> String {
+        let c = &self.counts;
+        let folders: Vec<String> = self.vendored_in.iter().map(|f| show(f)).collect();
+        let bundled = format!(" ({})", folders.join(", "));
+        let kinds = [
+            (c.tests, "test ", ""),
+            (c.vendored, "bundled ", &bundled),
+            (c.generated, "generated ", ""),
+            (c.minified, "minified ", ""),
+            (c.too_large, "", " over 1.5 MB"),
+            (c.unreadable, "unreadable ", ""),
+        ];
+        let some = kinds.into_iter().filter(|k| k.0 > 0);
+        let words = some.map(|(n, kind, more)| format!("{} {kind}file{}{more}", term::number(n), if n == 1 { "" } else { "s" }));
+        words.collect::<Vec<_>>().join(", ")
+    }
 }
 
 /// One kind of evidence.
@@ -327,11 +349,14 @@ fn party(p: &Project, c: &Comparison, side: usize) -> Party {
     let twins = covered.values().flatten().filter(|x| **x).count();
     let mut languages: Vec<(&'static str, usize)> = lines.into_iter().collect();
     languages.sort_by_key(|(name, n)| (std::cmp::Reverse(*n), *name));
+    let mut folders: Vec<_> = p.vendored_in.iter().collect();
+    folders.sort_by_key(|f| std::cmp::Reverse(*f.1));
     Party {
         name: p.name.clone(),
         commit: p.commit.as_deref().map(clean),
         languages,
         counts: p.counts.clone(),
+        vendored_in: folders.iter().take(5).map(|f| clean(f.0)).collect(),
         functions,
         licence: origin::licence(p).map(|l| clean(&l)),
         in_twins: if total == 0 { 0.0 } else { twins as f32 / total as f32 },
@@ -885,6 +910,26 @@ pub(crate) mod tests {
             }
         }
         assert!(r.headline().starts_with("One file in each shares code with the other. Apart from it"), "{}", r.headline());
+    }
+
+    #[test]
+    fn every_report_says_what_was_left_out() {
+        let a = project("a", &[("ring.c", ORIGINAL), ("test/a.c", "int a;"), ("test/b.c", "int b;")]);
+        let more = [("vendor/z.py", "c = 1"), ("lib/<b>/venv/x.py", "a = 1"), ("lib/<b>/venv/y.py", "b = 1"), ("dist/x.py", "d = 1")];
+        let b = project("b", &[&[("hole.py", REWRITE)], &more[..]].concat());
+        let r = report(&a, &b);
+        let words = |n: usize| r.parties[n].not_compared(|folder| format!("[{folder}]"));
+        assert_eq!(words(0), "2 test files");
+        assert_eq!(words(1), "3 bundled files ([lib/<b>/venv], [vendor]), 1 generated file");
+        let terminal = crate::term::render(&r, crate::term::Style { color: false, width: 160, full: false });
+        assert!(terminal.contains("Not compared in b: 3 bundled files (lib/<b>/venv, vendor), 1 generated file"), "{terminal}");
+        let markdown = crate::markdown::render(&r);
+        assert!(markdown.contains("- Not compared in `b`: 3 bundled files (`lib/<b>/venv`, `vendor`), 1 generated file"), "{markdown}");
+        assert!(crate::html::render(&r).contains("Not compared: 3 bundled files (lib/&lt;b&gt;/venv, vendor), 1 generated file."));
+        assert!(crate::json::render(&r).contains("\"vendored_in\": [\n      \"lib/\\u003cb>/venv\",\n      \"vendor\"\n"));
+        // Nothing, if there is nothing to say.
+        let terminal = crate::term::render(&example(), crate::term::Style { color: false, width: 160, full: false });
+        assert_eq!(terminal.contains("Not compared in"), example().parties.iter().any(|p| !p.not_compared(str::to_string).is_empty()));
     }
 
     #[test]

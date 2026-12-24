@@ -114,6 +114,12 @@ pub fn render(r: &Report) -> String {
         let examples = if examples.is_empty() { String::new() } else { format!(": {}", examples.join(", ")) };
         line(&format!("- {} shared but not counted, because {}{examples}", number(a.count), a.reason.label()));
     }
+    for p in &r.parties {
+        let files = p.not_compared(code);
+        if !files.is_empty() {
+            line(&format!("- Not compared in {}: {files}", code(&p.name)));
+        }
+    }
     if r.trimmed {
         line(&format!("- {LEFT_OUT}"));
     }
@@ -132,13 +138,18 @@ fn describe(p: &Party) -> String {
     format!("({}, {} lines{commit})", languages.join(", "), number(lines))
 }
 
-/// A code span that shows a text exactly, also in a table.
+/// A code span that shows a text as it is, also in a table.
 pub fn code(text: &str) -> String {
-    let text = text.replace(['\n', '\r'], " ").replace('|', "\\|");
+    let mut text = text.replace(['\n', '\r'], " ").replace('|', "\\|");
     if text.trim().is_empty() {
         return String::new();
     }
-    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let mut longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    // GitHub takes a fence of more than 80 for text, and then the rest is no code either.
+    if longest > 10 {
+        text = text.replace('`', "'");
+        longest = 0;
+    }
     let fence = "`".repeat(longest + 1);
     let space = if text.starts_with('`') || text.ends_with('`') { " " } else { "" };
     format!("{fence}{space}{text}{space}{fence}")
@@ -179,6 +190,7 @@ pub mod tests {
         assert_eq!(code("`x``"), "``` `x`` ```");
         assert_eq!(code("a|b"), "`a\\|b`");
         assert_eq!(code("two\nlines"), "`two lines`");
+        assert_eq!(code(&("`".repeat(80) + "x")), format!("`{}x`", "'".repeat(80)));
         assert_eq!(code(""), "");
         // A span of only spaces would lose one on each side.
         assert_eq!(code(" "), "");
@@ -219,6 +231,7 @@ pub mod tests {
         r.defence.credits[1][0].path = evil.into();
         r.defence.copyrights[0].0 = evil.into();
         r.defence.aside[0].examples = vec![evil.into()];
+        (r.parties[1].counts.vendored, r.parties[1].vendored_in) = (1, vec![evil.into()]);
         let text = render(&r);
         // Without the code spans nothing of it is left.
         let bare = without_code(&text);

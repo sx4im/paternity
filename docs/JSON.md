@@ -34,7 +34,8 @@ An example or a pair of functions has the text on both sides (`original`, `rewri
 
 A project has a `name`, a `commit` (`null` for a folder), a `licence`, its `languages` (`name` and `lines`), the number of `functions` and of
 compared `files`, and the share of its code that is in functions with a counterpart (`code_in_twin_functions`, 0 to 1). `not_compared` counts
-the files that were left out: `tests`, `documents`, `vendored`, `generated`, `minified` and `too_large`.
+the files that were left out: `tests`, `documents`, `vendored`, `generated`, `minified`, `too_large` and `unreadable`. `vendored_in` names up to
+five folders with `vendored` files, the largest first.
 
 Each of the seven entries in `evidence` has these fields:
 

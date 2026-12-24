@@ -10,7 +10,8 @@ fn every_field_is_described() {
     // The package on crates.io comes without documentation.
     let Ok(page) = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/JSON.md")) else { return };
     let files = |files: &[(&str, &str)]| files.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect::<Vec<_>>();
-    let old = [("ring.c", ORIGINAL), ("LICENSE", "Copyright (c) 2019 Olga Original\n"), ("README.md", "hole is a port of ring to Python.\n")];
+    let old =
+        [("ring.c", ORIGINAL), ("LICENSE", "Copyright (c) 2019 Olga Original\n"), ("README.md", "hole is a port of ring to Python.\n")];
     let new = [("hole.py", REWRITE), ("README.md", "# hole\n\nThis is a port of ring. It is a clean-room implementation.\n")];
     let mut projects = Memory::default().with("a/ring", files(&old)).with("a/hole", files(&new));
     // An older version lacks something, and an even older one has no code at all.

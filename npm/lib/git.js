@@ -2,7 +2,7 @@
 // as a file: git fetches into a bare repository in a temporary folder, and the files are read from
 // its object store.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +27,10 @@ const SETTINGS = [
 // What git may say about a project, in bytes.
 const MAX_LIST = 150_000_000;
 const TOO_MANY = "it lists far too many files";
+// How long git may work, alone and with a server. A small repository can keep it busy for hours.
+const ALONE = 5 * 60_000;
+const WITH_SERVER = 30 * 60_000;
+const TOO_SLOW = "git takes far too long";
 
 // Variables of git that stay: the user's own configuration, certificates and ssh. The others can
 // change what it reads, writes and trusts. Windows doesn't mind lowercase.
@@ -35,9 +39,29 @@ const DROPPED = /^GIT_(?!CONFIG_|EXEC_PATH|PROXY_SSL_|SSH|SSL_CA|SSL_CERT|SSL_KE
 const temporary = new Set();
 const remove = (dir) => {
   temporary.delete(dir);
-  rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    // The result matters more than a folder that stays behind.
+  }
 };
-process.on("exit", () => temporary.forEach(remove));
+
+const running = new Set();
+const stop = (child) => {
+  if (process.platform === "win32") {
+    // There, `git` often is a small program that starts the real one, which would go on without it.
+    const taskkill = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+    spawnSync(taskkill, ["/t", "/f", "/pid", String(child.pid)], { windowsHide: true });
+  }
+  child.kill("SIGKILL");
+  // Whoever still holds the other ends is nobody to wait for.
+  for (const pipe of child.stdio) pipe.destroy();
+};
+
+process.on("exit", () => {
+  running.forEach(stop);
+  temporary.forEach(remove);
+});
 
 function newFolder() {
   const dir = mkdtempSync(join(tmpdir(), "paternity-"));
@@ -46,7 +70,7 @@ function newFolder() {
 }
 
 /** Works in a folder of our own. What lies in the current folder can be the work of somebody else, even a program with the name `git`. */
-function git(dir, args, { protocols = [], input = "", most = MAX_LIST } = {}) {
+export function git(dir, args, { protocols = [], input = "", most = MAX_LIST, limit = protocols.length > 0 ? WITH_SERVER : ALONE } = {}) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !DROPPED.test(name)));
   Object.assign(env, { GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_NO_LAZY_FETCH: "1", LC_ALL: "C" });
   // For one piece of memory. A server can send some hundred bytes that stand for gigabytes.
@@ -54,13 +78,19 @@ function git(dir, args, { protocols = [], input = "", most = MAX_LIST } = {}) {
   const settings = [...SETTINGS, ...protocols.map((p) => `protocol.${p}.allow=always`)].flatMap((s) => ["-c", s]);
   return new Promise((done, fail) => {
     const child = spawn("git", ["--git-dir", ".", ...settings, ...args], { cwd: dir, env, shell: false, windowsHide: true });
+    running.add(child);
+    const timer = setTimeout(() => {
+      fail(new GitError(TOO_SLOW));
+      stop(child);
+    }, limit);
     const out = [];
     const err = [];
     let size = 0;
     child.stdout.on("data", (d) => {
       size += d.length;
-      if (size <= most) return out.push(d);
-      child.kill("SIGKILL");
+      if (size <= most) out.push(d);
+      // A git that has more to say stops when nobody listens.
+      else child.stdout.destroy();
     });
     let said = 0;
     child.stderr.on("data", (d) => (said += d.length) < 100_000 && err.push(d));
@@ -69,6 +99,8 @@ function git(dir, args, { protocols = [], input = "", most = MAX_LIST } = {}) {
       fail(new Error(e.code === "ENOENT" ? missing : `Git can't be started: ${e.message}.`));
     });
     child.on("close", (code) => {
+      running.delete(child);
+      clearTimeout(timer);
       if (size > most) return fail(new GitError(TOO_MANY));
       if (code === 0) return done(Buffer.concat(out));
       const lines = Buffer.concat(err).toString().split("\n").map((l) => l.trim()).filter(Boolean);
@@ -160,8 +192,7 @@ export class Repository {
 
 /**
  * All plain files below a folder, with their hashes. A few folders that hold each other many times can stand for billions of
- * files. `git ls-tree -r` would list them all, and on Windows it can't be stopped: there `git` often is a small program that
- * starts the real one.
+ * files, so this counts along.
  */
 export function list(root, folders) {
   const files = [];
@@ -175,7 +206,7 @@ export function list(root, folders) {
       // The mode, a space, the name, a zero, and the hash in bytes.
       const zero = folder.indexOf(0, at);
       const end = zero + 1 + root.length / 2;
-      const [, mode, name] = /^([0-7]+) (.*)$/s.exec(folder.toString("utf8", at, Math.max(at, zero))) ?? [];
+      const [, mode, name] = /^([0-7]{1,6}) (.*)$/s.exec(folder.toString("utf8", at, Math.max(at, zero))) ?? [];
       if (!mode || end > folder.length) throw new GitError("a folder in it is broken");
       const path = above + name;
       size += Buffer.byteLength(path) + 100;

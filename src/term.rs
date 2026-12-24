@@ -409,11 +409,11 @@ impl Page {
         if r.trimmed {
             self.paragraph(4, LEFT_OUT, PLAIN);
         }
-        let skipped = |p: &Party| p.counts.tests + p.counts.vendored + p.counts.generated + p.counts.minified + p.counts.too_large;
-        let [a, b] = [0, 1].map(|n| skipped(&r.parties[n]));
-        if a + b > 0 {
-            let text = format!("Tests, bundled libraries and generated files are not compared: {} and {} files.", number(a), number(b));
-            self.paragraph(4, &text, PLAIN);
+        for (p, name) in r.parties.iter().zip(r.names()) {
+            let files = p.not_compared(str::to_string);
+            if !files.is_empty() {
+                self.paragraph(4, &format!("Not compared in {name}: {files}"), PLAIN);
+            }
         }
         self.gap();
     }

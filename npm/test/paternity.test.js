@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -115,10 +115,13 @@ test("writes nothing through a link that the project brought along", { skip: pro
   symlinkSync("../home", join(place, "checkout/reports"));
   symlinkSync("own", join(place, "checkout/inside"));
   const write = (file) => inside(join(place, "checkout"), [...both, "--md", "-o", file]);
-  for (const file of ["dangling.txt", "report.txt", "reports/new.txt", "./reports/new.txt"]) assert.equal((await write(file)).code, 2, file);
+  const ways = ["reports/new.txt", "./reports/new.txt", "reports//new.txt", "reports/./new.txt", "own/../reports/new.txt", join(place, "checkout/reports/new.txt"), "inside/new.txt"];
+  for (const file of ["dangling.txt", "report.txt", ...ways]) assert.equal((await write(file)).code, 2, file);
   assert.deepEqual(readdirSync(join(place, "home")), ["real.txt"]);
   assert.equal(readFileSync(join(place, "home/real.txt"), "utf8"), before);
-  for (const file of ["new.txt", "own/new.txt", "inside/new.txt", "../home/real.txt"]) assert.equal((await write(file)).code, 0, file);
+  // Outside of the current folder, a link belongs to the user.
+  symlinkSync("checkout", join(place, "shortcut"));
+  for (const file of ["new.txt", "own/new.txt", "../home/real.txt", "../shortcut/own/other.txt"]) assert.equal((await write(file)).code, 0, file);
 });
 
 test("does not guess what a name means", async () => {
@@ -228,6 +231,47 @@ test("does not unfold a large file in memory", async () => {
   git(dir, "repack", "-adfq");
   await assert.rejects(open(), /over limit/);
   host.close();
+});
+
+// This git starts another one, as it does on Windows.
+test("nobody waits for a git that takes too long, or talks too much", async () => {
+  const dir = join(place, "slow");
+  mkdirSync(dir);
+  git(dir, "init", "-q", "--bare");
+  const { git: run } = await import("../lib/git.js");
+  const start = Date.now();
+  const alias = (command) => run(dir, ["-c", `alias.other=!${command}`, "other"], { limit: 1000, most: 1000 });
+  await assert.rejects(alias("while echo more; do :; done"), /far too many files/);
+  await assert.rejects(alias("while [ -e HEAD ]; do :; done"), /git takes far too long/);
+  assert.ok(Date.now() - start < 10_000);
+  rmSync(join(dir, "HEAD"));
+});
+
+test("a program that is stopped takes git with it", { skip: process.platform === "win32" }, async () => {
+  const [started, ended, temporary] = ["started", "ended", "temporary"].map((name) => join(place, name));
+  mkdirSync(temporary);
+  // A server that never says anything. Its input ends with git.
+  const server = put("server.sh", `touch ${started}; cat > /dev/null; touch ${ended}`);
+  const link = `[url "ext::sh ${server}"]\n\tinsteadOf = https://github.com/me/mine\n`;
+  const config = put("gitconfig-ext", `${link}[protocol "ext"]\n\tallow = always\n`);
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: config, TMPDIR: temporary };
+  const child = spawn(process.execPath, [program, "me/mine", both[1]], { env, stdio: "ignore" });
+  const seen = async (file) => {
+    for (let i = 0; i < 100 && !existsSync(file); i++) await new Promise((go) => setTimeout(go, 100));
+    assert.ok(existsSync(file), file);
+  };
+  await seen(started);
+  child.kill("SIGTERM");
+  await seen(ended);
+  assert.deepEqual(readdirSync(temporary), []);
+});
+
+test("reads folders of git strictly", async () => {
+  const { list } = await import("../lib/git.js");
+  const root = "0".repeat(40);
+  const files = (mode) => list(root, new Map([[root, Buffer.concat([Buffer.from(`${mode} a.c\0`), Buffer.alloc(20)])]])).map((f) => f.path);
+  for (const mode of ["100644", "100755", "100600"]) assert.deepEqual(files(mode), ["a.c"], mode);
+  for (const mode of ["644a", "+100644", "40000000000100644", ""]) assert.throws(() => files(mode), /a folder in it is broken/, mode);
 });
 
 test("deep nesting does not exhaust the small stack of WebAssembly", async () => {

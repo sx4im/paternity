@@ -122,15 +122,26 @@ fn no_report_goes_through_a_link() {
     symlink("../home", folder.0.join("checkout/reports")).unwrap();
     symlink("own", folder.0.join("checkout/inside")).unwrap();
     let write = |file: &str| run_in(&folder.file("checkout"), &[ORIGINAL, REWRITE, "--md", "-o", file]);
-    for file in ["dangling.txt", "report.txt", "reports/new.txt", "./reports/new.txt"] {
+    let whole = folder.file("checkout/reports/new.txt");
+    let ways = [
+        "reports/new.txt",
+        "./reports/new.txt",
+        "reports//new.txt",
+        "reports/./new.txt",
+        "own/../reports/new.txt",
+        &whole,
+        "inside/new.txt",
+    ];
+    for file in ["dangling.txt", "report.txt"].iter().chain(&ways) {
         let (code, _, err) = write(file);
         assert_eq!(code, 2, "{file}: {err}");
     }
     let names: Vec<_> = std::fs::read_dir(folder.0.join("home")).unwrap().map(|e| e.unwrap().file_name()).collect();
     assert_eq!(names, ["real.txt"]);
     assert_eq!(std::fs::read(&report).unwrap(), before);
-    // These stay where they were asked to be.
-    for file in ["new.txt", "own/new.txt", "inside/new.txt", "../home/real.txt"] {
+    // Outside of the current folder, a link belongs to the user.
+    symlink("checkout", folder.0.join("mine")).unwrap();
+    for file in ["new.txt", "own/new.txt", "../home/real.txt", "../mine/own/other.txt"] {
         let (code, _, err) = write(file);
         assert_eq!(code, 0, "{file}: {err}");
     }

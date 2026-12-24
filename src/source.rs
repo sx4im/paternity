@@ -46,8 +46,9 @@ impl Source {
 }
 
 impl Remote {
-    /// What to do about an error of git. Its own messages say what failed inside git.
+    /// What to do about an error of git. Its own messages say what failed inside git, or what the server wants to say.
     pub fn explain(&self, message: &str) -> String {
+        let message = clean(message);
         let says = |s: &str| message.to_lowercase().contains(s);
         let url = &self.url;
         if says("remote ref") || says("not our ref") || says("unadvertised object") {
@@ -57,8 +58,10 @@ impl Remote {
             format!("{url} does not exist, or it is private. Clone a private repository and give the folder instead.")
         } else if says("far too many files") {
             format!("{url} lists far too many files.")
-        } else if says("git is needed") || says("can't be started") {
-            message.to_string()
+        } else if says("far too long") {
+            format!("{url} takes far too long. Clone it and give the folder instead.")
+        } else if says("git is needed") || says("can't be started") || says("git stopped") {
+            message
         } else {
             format!("{url} can't be fetched. Git says: {message}")
         }
@@ -257,6 +260,15 @@ mod tests {
             let error = Source::parse(text).expect_err(text);
             assert!(!error.is_empty() && !error.contains('\u{1b}'), "{text:?}: {error}");
             assert!(!error.contains("secret"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_server_cannot_control_the_terminal() {
+        let remote = Source::parse("a/b").unwrap().remote.unwrap();
+        for message in ["remote error: \u{9b}2J\u{202e}x\u{1b}[31m", "Git can't be started: \u{9b}2J\u{202e}"] {
+            let said = remote.explain(message);
+            assert!(!said.contains(|c: char| c.is_control() || c == '\u{202e}'), "{said:?}");
         }
     }
 

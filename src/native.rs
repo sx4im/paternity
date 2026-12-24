@@ -11,18 +11,23 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
-use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
 
 /// What git may use. A user can tell git to replace https with ssh, so that is fine too.
 const PROTOCOLS: &[&str] = &["https", "ssh"];
-/// Folders that are never a project's own code, and can be huge.
-const SKIPPED: [&str; 8] = [".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", ".tox"];
-const MAX_DEPTH: usize = 100;
+/// Folders that hold no files of a project. All others are listed, so that the reports can say what was left out.
+const SKIPPED: [&str; 3] = [".git", ".hg", ".svn"];
 const MAX_FILES: usize = 1_000_000;
 /// What git may say about a project, in bytes.
 const MAX_LIST: u64 = 150_000_000;
 const TOO_MANY: &str = "it lists far too many files";
+/// How long git may work, alone and with a server. A small repository can keep it busy for hours.
+const ALONE: Duration = Duration::from_secs(5 * 60);
+const WITH_SERVER: Duration = Duration::from_secs(30 * 60);
+const TOO_SLOW: &str = "git takes far too long";
 
 #[derive(Default)]
 pub struct Native {
@@ -72,8 +77,8 @@ impl Host for Native {
     async fn write(&mut self, file: &str, bytes: &[u8]) -> Result<(), String> {
         let path = Path::new(file);
         let failed = |e: std::io::Error| format!("{} can't be written: {e}.", clean(file));
-        if leads_away(path) {
-            return Err(format!("{} goes through a link that leads out of this folder.", clean(file)));
+        if through_a_link(path) {
+            return Err(format!("{} goes through a link. Name the folder that it leads to.", clean(file)));
         }
         if let Ok(there) = fs::symlink_metadata(path) {
             if !there.is_file() || !is_report(path) {
@@ -86,13 +91,12 @@ impl Host for Native {
     }
 }
 
-/// `reports/x.html` belongs into this folder. A project under test can bring a link along that has the
-/// name `reports`.
-fn leads_away(file: &Path) -> bool {
-    let plain = file.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+/// Whether a link in the current folder is on the way to a file. A project under test can bring one along, with the name `reports`.
+fn through_a_link(file: &Path) -> bool {
     let real = |p: &Path| fs::canonicalize(if p.as_os_str().is_empty() { Path::new(".") } else { p });
-    let (Some(parent), Ok(here)) = (file.parent(), real(Path::new("."))) else { return false };
-    plain && real(parent).is_ok_and(|p| !p.starts_with(here))
+    let Ok(here) = real(Path::new(".")) else { return false };
+    let links = file.ancestors().skip(1).filter(|f| fs::symlink_metadata(f).is_ok_and(|m| m.is_symlink()));
+    links.filter_map(Path::parent).any(|folder| real(folder).is_ok_and(|f| f.starts_with(&here)))
 }
 
 fn is_report(file: &Path) -> bool {
@@ -117,12 +121,12 @@ fn folder(root: &Path) -> std::io::Result<(Opened, Vec<PathBuf>)> {
         return Ok((Opened { fetched: false, name, commit: None, files: vec![(file, metadata.len())] }, vec![root.to_path_buf()]));
     }
     let mut found: Vec<(String, u64, PathBuf)> = Vec::new();
-    let mut open: Vec<(PathBuf, String, usize)> = vec![(root.to_path_buf(), String::new(), 0)];
-    while let Some((dir, prefix, depth)) = open.pop() {
+    let mut open = vec![(root.to_path_buf(), String::new())];
+    while let Some((dir, prefix)) = open.pop() {
         let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
             // Only the folder that was asked for has to be readable.
-            Err(e) if depth == 0 => return Err(e),
+            Err(e) if prefix.is_empty() => return Err(e),
             Err(_) => continue,
         };
         for entry in entries.flatten() {
@@ -130,9 +134,8 @@ fn folder(root: &Path) -> std::io::Result<(Opened, Vec<PathBuf>)> {
             let file = entry.file_name().to_string_lossy().into_owned();
             let path = entry.path();
             if kind.is_dir() {
-                // Tools that build things mark the folders of their results.
-                if depth < MAX_DEPTH && !SKIPPED.contains(&file.as_str()) && !path.join("CACHEDIR.TAG").exists() {
-                    open.push((path, format!("{prefix}{file}/"), depth + 1));
+                if !SKIPPED.contains(&file.as_str()) {
+                    open.push((path, format!("{prefix}{file}/")));
                 }
             } else if kind.is_file()
                 && let Ok(m) = entry.metadata()
@@ -202,7 +205,7 @@ impl Drop for Temporary {
 fn remove(dir: &Path) {
     // On Windows, a program that has just ended can hold its folder a little longer, and a virus scanner a file.
     for wait in [0, 10, 100, 500] {
-        std::thread::sleep(std::time::Duration::from_millis(wait));
+        std::thread::sleep(Duration::from_millis(wait));
         if fs::remove_dir_all(dir).is_ok() {
             break;
         }
@@ -237,18 +240,24 @@ struct Repository {
 impl Repository {
     fn fetch(remote: &Remote, protocols: &[&str], most: u64) -> Result<Repository, String> {
         let dir = Temporary::new().map_err(|e| format!("There is no place for a temporary folder: {e}."))?;
-        let git = |args: &[&str]| git(&dir.0, protocols, args);
-        git(&["init", "--quiet", "--bare", "--template="])?;
+        let (opened, hashes) = Repository::fetch_into(&dir.0, remote, protocols, most).map_err(|e| remote.explain(&e))?;
+        Ok(Repository { dir, opened, hashes })
+    }
+
+    fn fetch_into(dir: &Path, remote: &Remote, protocols: &[&str], most: u64) -> Result<(Opened, Vec<String>), String> {
+        let git_here = |args: &[&str]| git(dir, &[], args);
+        git_here(&["init", "--quiet", "--bare", "--template="])?;
         // Files of this size or more stay on the server.
         let filter = format!("--filter=blob:limit={}", most.saturating_add(1));
         let reference = remote.reference.as_deref().unwrap_or("HEAD");
         let options = ["fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", &filter, "--"];
-        git(&[&options[..], &[&remote.url, reference]].concat()).map_err(|e| remote.explain(&e))?;
-        let commit = text(git(&["rev-parse", "--verify", "FETCH_HEAD^{commit}"])?);
-        let root = text(git(&["rev-parse", "--verify", "FETCH_HEAD^{tree}"])?);
+        git(dir, protocols, &[&options[..], &[&remote.url, reference]].concat())?;
+        let commit = text(git_here(&["rev-parse", "--verify", "FETCH_HEAD^{commit}"])?);
+        let root = text(git_here(&["rev-parse", "--verify", "FETCH_HEAD^{tree}"])?);
 
         // Asking for a file that stayed on the server is an error, so this lists what is here.
-        let here = git(&["cat-file", "--batch-all-objects", "--unordered", "--batch-check=%(objecttype) %(objectname) %(objectsize)"])?;
+        let check = "--batch-check=%(objecttype) %(objectname) %(objectsize)";
+        let here = git_here(&["cat-file", "--batch-all-objects", "--unordered", check])?;
         let here = String::from_utf8_lossy(&here).into_owned();
         let sizes = |kind: &str| -> Vec<(&str, u64)> {
             let lines = here.lines().filter_map(|l| l.strip_prefix(kind)?.trim_start().split_once(' '));
@@ -259,14 +268,14 @@ impl Repository {
             return Err(TOO_MANY.into());
         }
         let hashes: Vec<&str> = folders.iter().map(|f| f.0).collect();
-        let folders = hashes.iter().copied().zip(contents(&dir.0, &hashes)?).collect();
+        let folders = hashes.iter().copied().zip(contents(dir, &hashes)?).collect();
         let mut all = list(&root, &folders)?;
         all.sort();
         let sizes: HashMap<&str, u64> = sizes("blob").into_iter().collect();
         let size = |hash: &String| sizes.get(hash.as_str()).copied().unwrap_or(u64::MAX);
         let files = all.iter().map(|(path, hash)| (path.clone(), size(hash))).collect();
         let opened = Opened { fetched: true, name: remote.name.clone(), commit: Some(commit), files };
-        Ok(Repository { dir, opened, hashes: all.into_iter().map(|f| f.1).collect() })
+        Ok((opened, all.into_iter().map(|f| f.1).collect()))
     }
 
     fn read(&mut self, files: &[usize]) -> Result<Vec<Option<Vec<u8>>>, String> {
@@ -283,8 +292,7 @@ impl Repository {
 }
 
 /// All plain files below a folder, with their hashes. A few folders that hold each other many times can stand for billions of
-/// files. `git ls-tree -r` would list them all, and on Windows it can't be stopped: there `git` often is a small program that
-/// starts the real one.
+/// files, so this counts along.
 fn list(root: &str, folders: &HashMap<&str, Vec<u8>>) -> Result<Vec<(String, String)>, String> {
     let (mut files, mut open, mut size) = (Vec::new(), vec![(String::new(), root.to_string())], 0);
     while let Some((above, hash)) = open.pop() {
@@ -313,7 +321,7 @@ fn entry(folder: &[u8], length: usize) -> Option<(u32, String, String, &[u8])> {
     // The mode, a space, the name, a zero, and the hash in bytes.
     let zero = folder.iter().position(|b| *b == 0)?;
     let about = String::from_utf8_lossy(&folder[..zero]);
-    let (mode, name) = about.split_once(' ')?;
+    let (mode, name) = about.split_once(' ').filter(|(mode, _)| mode.len() <= 6 && mode.bytes().all(|b| b.is_ascii_digit()))?;
     let (hash, rest) = folder[zero + 1..].split_at_checked(length)?;
     let digits = hash.iter().flat_map(|b| [b >> 4, b & 15]).filter_map(|n| char::from_digit(n.into(), 16));
     Some((u32::from_str_radix(mode, 8).ok()?, name.into(), digits.collect(), rest))
@@ -327,14 +335,14 @@ fn contents(dir: &Path, hashes: &[&str]) -> Result<Vec<Vec<u8>>, String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| missing(&e))?;
-    let ask: String = hashes.iter().flat_map(|h| [*h, "\n"]).collect();
+    let (count, ask) = (hashes.len(), hashes.iter().flat_map(|h| [*h, "\n"]).collect::<String>());
     let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
-    let result = std::thread::scope(|s| {
+    let result = in_time(&mut child, ALONE, move || {
         // Written on the side, because git answers before it has read all questions.
-        s.spawn(move || stdin.map(|mut i| i.write_all(ask.as_bytes())));
+        std::thread::spawn(move || stdin.map(|mut i| i.write_all(ask.as_bytes())));
         let mut answers = BufReader::new(stdout?);
-        hashes.iter().map(|_| answer(&mut answers)).collect::<Option<Vec<_>>>()
-    });
+        (0..count).map(|_| answer(&mut answers)).collect::<Option<Vec<_>>>()
+    })?;
     let _ = child.wait();
     result.ok_or_else(|| "git stopped while reading the files.".into())
 }
@@ -397,34 +405,48 @@ fn git(dir: &Path, protocols: &[&str], args: &[&str]) -> Result<Vec<u8>, String>
         .spawn()
         .map_err(|e| missing(&e))?;
     let (out, err) = (child.stdout.take(), child.stderr.take());
-    // Whoever writes to a pipe waits until somebody reads it.
-    let said = std::thread::spawn(move || {
-        let mut said = Vec::new();
-        if let Some(mut err) = err {
-            let _ = err.by_ref().take(100_000).read_to_end(&mut said);
-            let _ = std::io::copy(&mut err, &mut std::io::sink());
-        }
-        said
-    });
-    let mut list = Vec::new();
-    let read = out.map(|out| out.take(MAX_LIST + 1).read_to_end(&mut list));
-    let too_much = list.len() as u64 > MAX_LIST;
-    if too_much {
-        let _ = child.kill();
-    }
+    let limit = if protocols.is_empty() { ALONE } else { WITH_SERVER };
+    let (list, whole, said) = in_time(&mut child, limit, move || {
+        // Whoever writes to a pipe waits until somebody reads it.
+        let said = std::thread::spawn(move || {
+            let mut said = Vec::new();
+            if let Some(mut err) = err {
+                let _ = err.by_ref().take(100_000).read_to_end(&mut said);
+                let _ = std::io::copy(&mut err, &mut std::io::sink());
+            }
+            said
+        });
+        let mut list = Vec::new();
+        // This closes the pipe, so a git that has more to say stops.
+        let whole = out.is_some_and(|out| out.take(MAX_LIST + 1).read_to_end(&mut list).is_ok());
+        (list, whole, said.join().unwrap_or_default())
+    })?;
     let status = child.wait().map_err(|e| format!("git stopped: {e}"))?;
-    let said = said.join().unwrap_or_default();
-    if too_much {
+    if list.len() as u64 > MAX_LIST {
         return Err(TOO_MANY.into());
     }
-    if status.success() && matches!(read, Some(Ok(_))) {
+    if status.success() && whole {
         return Ok(list);
     }
     let said = String::from_utf8_lossy(&said).into_owned();
     let last = said.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("it gave no reason");
     // The first line often says more than the last.
     let first = said.lines().map(str::trim).find(|l| l.starts_with("fatal:") || l.starts_with("error:")).unwrap_or(last);
-    Err(clean(first))
+    Err(first.into())
+}
+
+/// Does work that waits for git. When the time is up, it stops git and waits no longer.
+fn in_time<T: Send + 'static>(git: &mut Child, limit: Duration, work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    let (done, result) = mpsc::channel();
+    std::thread::spawn(move || done.send(work()));
+    result.recv_timeout(limit).map_err(|_| {
+        // There, `git` often is a small program that starts the real one, which would go on without it.
+        #[cfg(windows)]
+        let _ = Command::new("taskkill").args(["/t", "/f", "/pid", &git.id().to_string()]).output();
+        let _ = git.kill();
+        let _ = git.wait();
+        TOO_SLOW.into()
+    })
 }
 
 fn missing(e: &std::io::Error) -> String {
@@ -489,7 +511,8 @@ mod tests {
             .put("a/node_modules/m/i.js", "y")
             .put(".hidden.py", "4");
         let files = open(&mut Native::default(), dir.path()).unwrap();
-        let expected = [(".hidden.py", "4"), ("a-b.c", "3"), ("a/z.c", "1"), ("b.c", "2")];
+        // The engine decides about the libraries, and says so.
+        let expected = [(".hidden.py", "4"), ("a-b.c", "3"), ("a/node_modules/m/i.js", "y"), ("a/z.c", "1"), ("b.c", "2")];
         assert_eq!(files, expected.map(|(a, b)| (a.to_string(), b.to_string())));
     }
 
@@ -669,13 +692,37 @@ mod tests {
         for cut in 1..whole.len() {
             assert_eq!(list(&[whole[..cut].to_vec()]).unwrap_err(), "a folder in it is broken", "{cut}");
         }
-        for wrong in ["644a a.c", "a.c", " a.c", ""] {
+        for wrong in ["644a a.c", "+100644 a.c", "40000000000100644 a.c", "a.c", " a.c", ""] {
             let bytes = [wrong.as_bytes(), &[0; 21]].concat();
             assert_eq!(list(&[bytes]).unwrap_err(), "a folder in it is broken", "{wrong}");
         }
         // Deep instead of wide.
         let chain: Vec<Vec<u8>> = (1..100_000).map(|n| entry("40000", "deeper", n)).collect();
         assert_eq!(list(&chain).unwrap_err(), "it lists far too many files");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_git_that_never_stops_talking_is_cut_off() {
+        let dir = Scratch::new("flood");
+        assert_eq!(super::git(&dir.0, &[], &["-c", "alias.flood=!cat /dev/zero", "flood"]).unwrap_err(), TOO_MANY);
+    }
+
+    /// This git starts another one, as it does on Windows.
+    #[test]
+    fn nobody_waits_for_a_git_that_takes_too_long() {
+        let dir = Scratch::new("slow");
+        git(&dir.0, &["init", "-q", "--bare"]);
+        let start = std::time::Instant::now();
+        let mut wait = command(&dir.0, &[], &["-c", "alias.wait=!git cat-file --batch", "wait"]);
+        let mut child = wait.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        // As long as this is open, the real one waits for a question.
+        let (_questions, out) = (child.stdin.take(), child.stdout.take().unwrap());
+        let read = in_time(&mut child, Duration::from_millis(300), move || BufReader::new(out).bytes().count());
+        assert_eq!(read, Err(TOO_SLOW.into()));
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+        let remote = Remote { url: "https://a.b/c".into(), reference: None, folder: None, name: "a/b".into() };
+        assert_eq!(remote.explain(TOO_SLOW), "https://a.b/c takes far too long. Clone it and give the folder instead.");
     }
 
     /// A few hundred bytes that unfold to ten billion paths.
@@ -702,7 +749,7 @@ mod tests {
         git(&dir.0, &["update-ref", "refs/heads/main", &commit]);
         let start = std::time::Instant::now();
         let error = Repository::fetch(&remote, &["file"], 1_500_000).err().unwrap();
-        assert_eq!(error, "it lists far too many files");
+        assert_eq!(error, format!("{} lists far too many files.", remote.url));
         assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
 

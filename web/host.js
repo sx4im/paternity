@@ -1,7 +1,7 @@
 // The world outside of the engine, for a web page: GitHub, and folders that the reader chose.
 
-// Folders that are never a project's own code, and can be huge.
-const SKIPPED = new Set([".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", ".tox"]);
+// Folders that hold no files of a project.
+const SKIPPED = new Set([".git", ".hg", ".svn"]);
 // More than that is a job for the command line.
 const MOST_FILES = 6000;
 const MOST_BYTES = 80_000_000;

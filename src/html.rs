@@ -89,8 +89,9 @@ fn describe(p: &Party) -> String {
     }
     let (functions, files) = (some(p.functions, "function"), some(p.counts.code, "file"));
     let mut out = format!("{}, {} and {functions} in {files}.", languages.join(", "), some(lines, "line"));
-    if p.counts.tests > 0 {
-        let _ = write!(out, " {} with tests {} left out.", some(p.counts.tests, "file"), if p.counts.tests == 1 { "was" } else { "were" });
+    let files = p.not_compared(escape);
+    if !files.is_empty() {
+        let _ = write!(out, " Not compared: {files}.");
     }
     if let Some(licence) = &p.licence {
         let _ = write!(out, " Licence: {}.", escape(licence));

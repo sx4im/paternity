@@ -489,7 +489,7 @@ pub fn licence(project: &Project) -> Option<String> {
 fn licence_files(project: &Project) -> Vec<&(String, String)> {
     let is_licence = |p: &str| {
         let file = p.rsplit('/').next().unwrap_or("").to_lowercase();
-        ["license", "licence", "copying", "unlicense"].iter().any(|n| file.starts_with(n)) && !roles::is_vendored(p)
+        ["license", "licence", "copying", "unlicense"].iter().any(|n| file.starts_with(n)) && roles::vendored_in(p).is_none()
     };
     let depth = |p: &str| p.matches('/').count();
     let files: Vec<_> = project.prose.iter().chain(&project.manifests).filter(|(p, _)| is_licence(p)).collect();

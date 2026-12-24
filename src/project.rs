@@ -6,7 +6,7 @@ use crate::marks::{self, Kind, Reading};
 use crate::phrase;
 use crate::roles::{self, Role};
 use crate::words;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// Files larger than this are data.
@@ -36,6 +36,7 @@ pub struct Counts {
     pub generated: usize,
     pub minified: usize,
     pub too_large: usize,
+    pub unreadable: usize,
 }
 
 #[derive(Debug, Default)]
@@ -44,6 +45,8 @@ pub struct Project {
     pub commit: Option<String>,
     pub files: Vec<File>,
     pub counts: Counts,
+    /// Folders with the code of others, and how many files each holds.
+    pub vendored_in: BTreeMap<String, usize>,
     /// Names that the documentation, type declarations or public headers mention.
     pub public_names: HashSet<u64>,
     /// The documentation as lowercase words, to look phrases up in.
@@ -105,7 +108,7 @@ impl Project {
     /// Counts a file that was not read, because [`wants`] said so.
     pub fn skip(&mut self, path: &str, size: u64) {
         let what = match roles::by_path(path) {
-            Role::Vendored => What::Vendored,
+            Role::Vendored => vendored(path),
             Role::Generated => What::Generated,
             Role::Minified => What::Minified,
             Role::Docs if size > MAX_FILE as u64 => What::TooLarge,
@@ -122,7 +125,10 @@ impl Project {
         }
         match e.what {
             What::Nothing => {}
-            What::Vendored => self.counts.vendored += 1,
+            What::Vendored(folder) => {
+                self.counts.vendored += 1;
+                *self.vendored_in.entry(folder).or_default() += 1;
+            }
             What::Generated => self.counts.generated += 1,
             What::Minified => self.counts.minified += 1,
             What::TooLarge => self.counts.too_large += 1,
@@ -251,7 +257,7 @@ fn is_declaration(path: &str) -> bool {
 enum What {
     #[default]
     Nothing,
-    Vendored,
+    Vendored(String),
     Generated,
     Minified,
     TooLarge,
@@ -272,7 +278,7 @@ fn examine(path: &str, bytes: &[u8]) -> Examined {
     let large = bytes.len() > MAX_FILE;
     e.what = match role {
         Role::Other => What::Nothing,
-        Role::Vendored => What::Vendored,
+        Role::Vendored => vendored(path),
         Role::Generated => What::Generated,
         Role::Minified => What::Minified,
         Role::Docs if large => What::TooLarge,
@@ -300,6 +306,10 @@ fn examine(path: &str, bytes: &[u8]) -> Examined {
         }
     };
     e
+}
+
+fn vendored(path: &str) -> What {
+    What::Vendored(roles::vendored_in(path).unwrap_or_default().to_string())
 }
 
 fn examine_code(path: &str, lang: &'static Lang, text: &str, test: bool, public: &mut Vec<u64>) -> What {
@@ -424,7 +434,7 @@ mod tests {
         ]);
         let paths: Vec<_> = p.files.iter().map(|f| (f.path.as_str(), f.test)).collect();
         assert_eq!(paths, [("src/a.js", false), ("src/b.js", false), ("test/a.js", true)]);
-        let want = Counts { code: 2, tests: 1, docs: 1, vendored: 1, generated: 1, minified: 1, too_large: 0 };
+        let want = Counts { code: 2, tests: 1, docs: 1, vendored: 1, generated: 1, minified: 1, too_large: 0, unreadable: 0 };
         assert_eq!(p.counts, want);
     }
 

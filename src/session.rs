@@ -74,6 +74,8 @@ const BATCH: u64 = 32_000_000;
 const MAX_SPEC: u64 = 30_000_000;
 /// Largest project, in bytes. Reading one takes about four times as much memory.
 const MAX_SUM: u64 = 600_000_000;
+/// No longer path fits on a disk, but git can list one of many megabytes, and a report repeats it often.
+const MAX_PATH: usize = 4096;
 
 pub async fn run<H: Host>(args: &[String], terminal: Terminal, host: &mut H) -> Outcome {
     let mut o = Outcome::default();
@@ -302,6 +304,9 @@ async fn load_specs<H: Host>(host: &mut H, sources: &[Source]) -> Result<Vec<Pro
 /// Opens a project. Also says which number the host gave to each file.
 async fn open<H: Host>(host: &mut H, source: &Source, most: u64) -> Result<(Opened, Vec<usize>), String> {
     let mut opened = host.open(source, most).await?;
+    if opened.files.iter().any(|f| f.0.len() > MAX_PATH) {
+        return Err(format!("{} holds a path of more than {MAX_PATH} bytes.", clean(&source.text)));
+    }
     let mut places: Vec<usize> = (0..opened.files.len()).collect();
     if let Some(remote) = &source.remote {
         if !opened.fetched {
@@ -352,7 +357,7 @@ pub async fn load<H: Host>(host: &mut H, source: &Source) -> Result<Project, Str
     for i in rest {
         project.skip(&opened.files[i].0, opened.files[i].1);
     }
-    in_batches(host, &opened, &places, &wanted, |files| project.add_all(files)).await?;
+    project.counts.unreadable = in_batches(host, &opened, &places, &wanted, |files| project.add_all(files)).await?;
     if project.files.is_empty() {
         return Err(format!("There is no source code in {} that paternity can read.", clean(&source.text)));
     }
@@ -378,13 +383,13 @@ async fn in_batches<H: Host>(
     places: &[usize],
     wanted: &[usize],
     mut take: impl FnMut(Vec<(String, Vec<u8>)>),
-) -> Result<(), String> {
+) -> Result<usize, String> {
     let size: u64 = wanted.iter().map(|i| opened.files[*i].1).sum();
     if size > MAX_SUM {
         let name = clean(&opened.name);
         return Err(format!("{name} holds {} MB of code and text, too much for one test. Name a folder in it.", size / 1_000_000));
     }
-    let mut rest = wanted;
+    let (mut rest, mut unreadable) = (wanted, 0);
     while !rest.is_empty() {
         let mut size = 0;
         let fits = |i: &&usize| {
@@ -395,11 +400,12 @@ async fn in_batches<H: Host>(
         let (now, later) = rest.split_at(count);
         let there: Vec<usize> = now.iter().map(|i| places[*i]).collect();
         let bytes = host.read(&there).await?;
-        let files = now.iter().zip(bytes).filter_map(|(i, b)| Some((opened.files[*i].0.clone(), b?)));
-        take(files.collect());
+        let files: Vec<_> = now.iter().zip(bytes).filter_map(|(i, b)| Some((opened.files[*i].0.clone(), b?))).collect();
+        unreadable += now.len() - files.len();
+        take(files);
         rest = later;
     }
-    Ok(())
+    Ok(unreadable)
 }
 
 #[cfg(test)]
@@ -428,7 +434,7 @@ mod tests {
         }
         async fn read(&mut self, files: &[usize]) -> Result<Vec<Option<Vec<u8>>>, String> {
             self.reads.extend(files.iter().map(|i| self.last[*i].0.clone()));
-            Ok(files.iter().map(|i| Some(self.last[*i].1.clone())).collect())
+            Ok(files.iter().map(|i| Some(&self.last[*i]).filter(|f| f.0 != "locked.c").map(|f| f.1.clone())).collect())
         }
         async fn write(&mut self, file: &str, bytes: &[u8]) -> Result<(), String> {
             if file.starts_with("/no/") {
@@ -452,6 +458,8 @@ mod tests {
         f.projects.insert("other".into(), files(&[("web.py", other)]));
         f.projects.insert("names.txt".into(), files(&[("names.txt", "best_so_far steiner_flag pruned_total")]));
         f.projects.insert("empty".into(), files(&[("notes.bin", "x")]));
+        f.projects.insert("locked".into(), files(&[("ring.c", ORIGINAL), ("locked.c", "x"), ("vendor/a.c", "x")]));
+        f.projects.insert("long".into(), files(&[(&("x/".repeat(2047) + "a.c"), "")]));
         f
     }
 
@@ -510,12 +518,19 @@ mod tests {
     }
 
     #[test]
+    fn counts_what_it_could_not_read() {
+        let (o, _) = go("locked new");
+        assert!(o.out.contains("Not compared in locked: 1 bundled file (vendor), 1 unreadable file"), "{}", o.out);
+    }
+
+    #[test]
     fn explains_what_went_wrong() {
         for (line, words) in [
             ("old gone", "no folder gone"),
             ("old", "two projects"),
             ("old new --nope", "--nope"),
             ("old empty", "no source code in empty"),
+            ("old long", "long holds a path of more than 4096 bytes"),
         ] {
             let (o, _) = go(line);
             assert_eq!((o.code, o.out.as_str()), (2, ""), "{line}");

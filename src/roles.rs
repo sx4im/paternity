@@ -42,6 +42,7 @@ const VENDORED: &[&str] = &[
     ".hg",
     ".venv",
     "venv",
+    ".tox",
     "__pycache__",
 ];
 
@@ -120,7 +121,7 @@ pub fn by_path(path: &str) -> Role {
     let dirs: Vec<&str> = dirs.split('/').filter(|d| !d.is_empty() && *d != ".").collect();
     let has = |names: &[&str]| dirs.iter().any(|d| names.contains(d));
     let (stem, ext) = file.rsplit_once('.').unwrap_or((file, ""));
-    if is_vendored(&path) {
+    if vendored_in(&path).is_some() {
         // The licence says whether the author of the library is named.
         let kept = matches!(stem, "license" | "licence" | "copying" | "copyright" | "notice") && matches!(ext, "" | "md" | "txt");
         return if kept { Role::Docs } else { Role::Vendored };
@@ -144,7 +145,12 @@ pub fn by_path(path: &str) -> Role {
     if last(".min") || last("-min") || last(".bundle") || last(".pack") {
         return Role::Minified;
     }
-    let built = dirs.contains(&"dist") || dirs.contains(&"__generated__") || matches!(dirs.first(), Some(&("build" | "target" | "out")));
+    // Cargo's results can include a copy of the project.
+    let cargo = |d: &[&str]| matches!(d, ["target", "debug" | "release" | "doc" | "package", ..] | ["target", _, "debug" | "release", ..]);
+    let built = dirs.contains(&"dist")
+        || dirs.contains(&"__generated__")
+        || matches!(dirs.first(), Some(&("build" | "target" | "out")))
+        || (0..dirs.len()).any(|i| cargo(&dirs[i..]));
     if built
         || [".pb", "_pb2", "_pb2_grpc", ".g", ".gen", ".freezed", ".designer", ".generated", "_generated"].iter().any(|s| last(s))
         || stem.starts_with("zz_generated")
@@ -165,9 +171,10 @@ pub fn by_path(path: &str) -> Role {
     Role::Code
 }
 
-/// Is this in a folder for the code of others?
-pub fn is_vendored(path: &str) -> bool {
-    path.split(['/', '\\']).rev().skip(1).any(|d| VENDORED.contains(&d.to_lowercase().as_str()))
+/// The folder for the code of others that this is in.
+pub fn vendored_in(path: &str) -> Option<&str> {
+    let ends = path.match_indices(['/', '\\']).map(|(at, _)| at);
+    ends.map(|end| &path[..end]).find(|p| p.rsplit(['/', '\\']).next().is_some_and(|d| VENDORED.contains(&d.to_lowercase().as_str())))
 }
 
 /// `FooTest.java`, `TestFoo.java`, `BarTests.cs`.
@@ -257,7 +264,14 @@ mod tests {
             ("node_modules/x/index.js", Role::Vendored),
             ("third_party/zlib/a.c", Role::Vendored),
             ("vendor/github.com/x/y.go", Role::Vendored),
+            (".tox/py/lib/a.py", Role::Vendored),
             ("dist/a.js", Role::Generated),
+            ("target/x/a.rs", Role::Generated),
+            ("rust/target/debug/build/x-1/out/a.rs", Role::Generated),
+            ("rust/target/package/x-0.1.0/src/a.rs", Role::Generated),
+            ("rust/target/wasm32-unknown-unknown/release/a.rs", Role::Generated),
+            ("lib/Target/X86/X86.cpp", Role::Code),
+            ("src/target/release.rs", Role::Code),
             ("a.min.js", Role::Minified),
             ("api/x.pb.go", Role::Generated),
             ("x_pb2.py", Role::Generated),

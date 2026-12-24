@@ -4,9 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { Repository, sort, tags } from "./git.js";
 
-// Folders that are never a project's own code, and can be huge.
-const SKIPPED = new Set([".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", ".tox"]);
-const MAX_DEPTH = 100;
+// Folders that hold no files of a project. All others are listed, so that the reports can say what was left out.
+const SKIPPED = new Set([".git", ".hg", ".svn"]);
 const MAX_FILES = 1_000_000;
 // How reports begin, as in src/session.rs. A file that begins in another way belongs to somebody else.
 const STARTS = [
@@ -33,24 +32,21 @@ function folder(root) {
     return { name, files: [{ path: path.basename(root), size: about.size, place: root }] };
   }
   const files = [];
-  const open = [{ dir: root, prefix: "", depth: 0 }];
+  const open = [{ dir: root, prefix: "" }];
   while (open.length > 0) {
-    const { dir, prefix, depth } = open.pop();
+    const { dir, prefix } = open.pop();
     let entries;
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
     } catch (error) {
       // Only the folder that was asked for has to be readable.
-      if (depth === 0) throw error;
+      if (prefix === "") throw error;
       continue;
     }
     for (const entry of entries) {
       const place = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        // Tools that build things mark the folders of their results.
-        if (depth < MAX_DEPTH && !SKIPPED.has(entry.name) && !fs.existsSync(path.join(place, "CACHEDIR.TAG"))) {
-          open.push({ dir: place, prefix: `${prefix}${entry.name}/`, depth: depth + 1 });
-        }
+        if (!SKIPPED.has(entry.name)) open.push({ dir: place, prefix: `${prefix}${entry.name}/` });
       } else if (entry.isFile()) {
         const size = fs.lstatSync(place, { throwIfNoEntry: false })?.size;
         if (size !== undefined) files.push({ path: prefix + entry.name, size, place });
@@ -86,12 +82,24 @@ function isReport(file) {
   return text === "" || STARTS.some((s) => text.startsWith(s));
 }
 
-/** `reports/x.html` belongs into this folder. A project under test can bring a link along that has the name `reports`. */
-function leadsAway(file) {
-  const parts = file.split(/[\\/]/);
-  if (path.isAbsolute(file) || parts.includes("..") || !fs.existsSync(path.dirname(file))) return false;
-  const way = path.relative(fs.realpathSync("."), fs.realpathSync(path.dirname(file)));
-  return path.isAbsolute(way) || way.split(path.sep)[0] === "..";
+function lookAt(place) {
+  try {
+    return fs.lstatSync(place);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether a link in the current folder is on the way to a file. A project under test can bring one along, with the name `reports`. */
+function throughALink(file) {
+  const here = fs.realpathSync(".");
+  const parts = file.split(process.platform === "win32" ? /[\\/]+/ : /\/+/).slice(0, -1);
+  const folders = parts.map((_, i) => parts.slice(0, i + 1).join("/") || "/");
+  return folders.some((folder) => {
+    if (!lookAt(folder)?.isSymbolicLink()) return false;
+    const way = path.relative(here, fs.realpathSync(path.dirname(folder)));
+    return !path.isAbsolute(way) && way.split(path.sep)[0] !== "..";
+  });
 }
 
 const reason = (error) => String(error.message).replace(/^[A-Z]+: /, "").replace(/,? '.*$/s, "");
@@ -131,8 +139,8 @@ export class Host {
   }
 
   async write(file, text) {
-    if (leadsAway(file)) throw new Error(`${file} goes through a link that leads out of this folder.`);
-    const there = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (throughALink(file)) throw new Error(`${file} goes through a link. Name the folder that it leads to.`);
+    const there = lookAt(file);
     if (there && !(there.isFile() && isReport(file))) {
       throw new Error(`${file} exists and is not a report of paternity. Choose another name.`);
     }

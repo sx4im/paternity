@@ -196,8 +196,10 @@ fn party(p: &Party) -> Value {
                 ("generated", int(c.generated)),
                 ("minified", int(c.minified)),
                 ("too_large", int(c.too_large)),
+                ("unreadable", int(c.unreadable)),
             ]),
         ),
+        ("vendored_in", list(&p.vendored_in, |folder| text(folder))),
     ])
 }
 
