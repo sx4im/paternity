@@ -194,12 +194,6 @@ pub struct Comparison {
     pub bands: Vec<(Locus, Vec<Band>)>,
 }
 
-impl Comparison {
-    pub fn finding(&self, locus: Locus) -> Option<&Finding> {
-        self.findings.iter().find(|f| f.locus == locus)
-    }
-}
-
 /// Bits a marker needs to count: fewer than one family in 250 has it. Shapes need more, because
 /// six operations in a row can come out the same by chance.
 fn least_bits(kind: Kind) -> f32 {
@@ -475,16 +469,13 @@ impl<'a> Side<'a> {
 struct Judge<'a> {
     original: &'a Project,
     specs: &'a [Project],
-    spec_marks: HashSet<u64>,
     control_marks: HashSet<u64>,
 }
 
 impl<'a> Judge<'a> {
     fn new(original: &'a Project, rules: &Rules<'a>) -> Self {
-        let marks = |projects: &[Project]| -> HashSet<u64> {
-            projects.iter().flat_map(|p| &p.files).flat_map(|f| &f.reading.marks).map(|m| m.hash).collect()
-        };
-        Judge { original, specs: rules.specs, spec_marks: marks(rules.specs), control_marks: marks(rules.controls) }
+        let control_marks = rules.controls.iter().flat_map(|p| &p.files).flat_map(|f| &f.reading.marks).map(|m| m.hash).collect();
+        Judge { original, specs: rules.specs, control_marks }
     }
 
     fn reason(&self, m: &Marker) -> Option<Reason> {
@@ -492,7 +483,7 @@ impl<'a> Judge<'a> {
             Some(Reason::Common)
         } else if self.original.public_names.contains(&m.alias) {
             Some(Reason::Documented)
-        } else if self.spec_marks.contains(&m.hash) || self.specs.iter().any(|s| s.public_names.contains(&m.alias)) {
+        } else if self.specs.iter().any(|s| s.public_names.contains(&m.alias)) {
             Some(Reason::Specified)
         } else if self.control_marks.contains(&m.hash) {
             Some(Reason::Control)
@@ -586,6 +577,11 @@ pub fn compare<'a>(original: &'a Sample<'a>, rewrite: &'a Sample<'a>, rules: &Ru
         })
         .collect();
     judge.check_phrases(&mut shared);
+    for (&(i, j), s) in joined.iter().zip(&shared) {
+        if matches!(s.aside, Some(Reason::Documented | Reason::Specified)) {
+            (a.aside[i], b.aside[j]) = (s.aside, s.aside);
+        }
+    }
 
     let pairs = pairs(&a, &b, &joined, &shared);
     let borrowed = borrowed([&a, &b], &pairs);
@@ -896,13 +892,17 @@ mod tests {
         compare(&Sample::new(a, &table), &Sample::new(b, &table), rules)
     }
 
+    fn finding(c: &Comparison, locus: Locus) -> &Finding {
+        c.findings.iter().find(|f| f.locus == locus).unwrap()
+    }
+
     fn all(c: &Comparison, locus: Locus) -> (u32, u32) {
-        let f = c.finding(locus).unwrap();
+        let f = finding(c, locus);
         (f.all.shared, f.all.of)
     }
 
     fn trimmed(c: &Comparison, locus: Locus) -> (u32, u32) {
-        let f = c.finding(locus).unwrap();
+        let f = finding(c, locus);
         (f.trimmed.shared, f.trimmed.of)
     }
 
@@ -1099,7 +1099,8 @@ def flushTail(pendingBuffer, drainLimit):
         let b = project("b", &[("buf.py", LIST_PY)]);
         let c = run(&a, &b);
         assert_eq!(all(&c, Locus::Functions), (1, 1));
-        assert_eq!(all(&c, Locus::Messages).0, 0);
+        // It does not speak against a common origin either.
+        assert_eq!(all(&c, Locus::Messages), (0, 0));
         assert_eq!(shared(&a, &c, Kind::Title, Some(Reason::Documented)).len(), 1);
         assert_eq!(shared(&a, &c, Kind::Text, Some(Reason::Documented)).len(), 1);
         assert!(shared(&a, &c, Kind::Name, Some(Reason::Documented)).contains(&"pending_buffer"));
@@ -1119,6 +1120,11 @@ def flushTail(pendingBuffer, drainLimit):
         assert_eq!(all(&c, Locus::Names), (before.0 - 4, before.1 - 4));
         assert_eq!(shared(&a, &c, Kind::Name, Some(Reason::Specified)), ["cursor_slot", "stale_bytes"]);
         assert_eq!(shared(&a, &c, Kind::Name, Some(Reason::Control)), ["drain_limit", "spill_index"]);
+
+        let wording = [project("spec", &[("rfc.txt", "It must say that the tail is longer than the drain limit allows, and stop.")])];
+        let c = run_with(&a, &b, &[], &Rules { controls: &[], specs: &wording });
+        assert_eq!(all(&c, Locus::Messages), (0, 0));
+        assert_eq!(shared(&a, &c, Kind::Text, Some(Reason::Specified)).len(), 1);
     }
 
     /// Twelve files that have nothing to do with each other.
@@ -1152,7 +1158,7 @@ def flushTail(pendingBuffer, drainLimit):
         let c = run(&build("one"), &build("two"));
         for locus in [Locus::Names, Locus::Functions, Locus::Messages, Locus::Comments, Locus::Twins] {
             assert!(all(&c, locus).0 > 0, "{locus:?}");
-            assert_eq!(trimmed(&c, locus).0, 0, "{locus:?} {:?}", c.finding(locus));
+            assert_eq!(trimmed(&c, locus).0, 0, "{locus:?} {:?}", finding(&c, locus));
         }
         // Lines of arithmetic look alike anywhere, so a few shapes are left.
         assert!(trimmed(&c, Locus::Flow).0 < all(&c, Locus::Flow).0);
@@ -1178,7 +1184,7 @@ def flushTail(pendingBuffer, drainLimit):
             let c = run(&build("one", 12), &build("two", own));
             for locus in [Locus::Names, Locus::Functions, Locus::Messages, Locus::Comments, Locus::Twins] {
                 assert!(all(&c, locus).0 > 0, "{locus:?}");
-                assert_eq!(trimmed(&c, locus).0, 0, "{own} {locus:?} {:?}", c.finding(locus));
+                assert_eq!(trimmed(&c, locus).0, 0, "{own} {locus:?} {:?}", finding(&c, locus));
             }
         }
         // If the copies are most of both projects, they are what the projects are about.
