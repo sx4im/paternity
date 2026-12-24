@@ -232,13 +232,6 @@ impl Reader<'_> {
         word(t) && next.is_some_and(|n| n.text(self.src) == "(") && before.is_none_or(|p| BEFORE_A_CALL.contains(&p.text(self.src)))
     }
 
-    /// `from "x"`, `import "x"` and `require("x")` name a package of somebody else, unless it is a path.
-    fn is_package(&self, tok: usize) -> bool {
-        let before = |n: usize| tok.checked_sub(n).map_or("", |i| self.toks[i].text(self.src));
-        let word = if before(1) == "(" { before(2) } else { before(1) };
-        matches!(word, "from" | "import" | "require") && !self.toks[tok].text(self.src).starts_with(['.', '/'])
-    }
-
     fn titles(&mut self, funcs: &[Func]) {
         for f in funcs {
             if let Some(name) = words::canonical(&f.name) {
@@ -251,11 +244,17 @@ impl Reader<'_> {
     }
 
     fn names_and_texts(&mut self) {
+        // `from "x"`, `import ("x" "y")` and `require("x")` name packages of others, unless it is a path.
+        let mut listed = false;
+        let mut before = "";
         for i in 0..self.toks.len() {
             let text = self.toks[i].text(self.src);
+            listed = matches!((before, text), ("import" | "require", "(")) || (listed && text != ")");
+            let package = (listed || matches!(before, "from" | "import" | "require")) && !text.starts_with(['.', '/']);
+            before = text;
             match self.toks[i].kind {
                 lex::Kind::Ident => self.name(text, i),
-                lex::Kind::Str if text.len() <= MAX_TEXT && !self.is_package(i) => self.string(text, i),
+                lex::Kind::Str if text.len() <= MAX_TEXT && !package => self.string(text, i),
                 lex::Kind::Regex => self.pattern(text, i),
                 _ => {}
             }
@@ -519,7 +518,12 @@ mod tests {
         // What a project calls its own files is its own choice.
         let own = code(["'./block/fence_lines'", "'../inline/strike_through'", "'./oddNames'", "0"]);
         assert_eq!(words(&own)[0].len(), 2);
-        assert_eq!(words("where(from, 'odd words of a message')")[0].len(), 1);
+        // `from` and `require` can be anything else too.
+        assert_eq!(set("Rust", "let x = String::from(\"odd words of a message\");", Kind::Text).len(), 1);
+        assert_eq!(
+            set("Go", "import (\n\t\"odd/path/one\"\n\tx \"odd/path/two\"\n)\nvar y = f(\"odd words of a message\")\n", Kind::Text).len(),
+            1
+        );
     }
 
     #[test]
