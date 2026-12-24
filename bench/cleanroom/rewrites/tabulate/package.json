@@ -1,0 +1,9 @@
+{
+  "name": "tabulate",
+  "version": "1.0.0",
+  "description": "Pretty-print tabular data in plain text and markup formats",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": { "tabulate": "dist/cli.js" },
+  "scripts": { "build": "tsc -p ." }
+}

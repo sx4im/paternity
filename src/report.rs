@@ -205,7 +205,7 @@ impl Report {
                 1 => format!("Partial match: one file of {b} shares code with {a}"),
                 n => format!("Partial match: {n} files of {b} share code with {a}"),
             },
-            Verdict::Inconclusive => format!("Inconclusive: {a} and {b} have too little in common to tell"),
+            Verdict::Inconclusive => format!("Inconclusive: {a} and {b} share traces, but too few to tell"),
             Verdict::NoMatch => format!("No match: {a} and {b} show no trace of a common origin"),
             Verdict::TooSmall => format!("Too small: {a} and {b} hold too little distinctive code to tell"),
         }

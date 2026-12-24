@@ -1,0 +1,11 @@
+{
+  "name": "tinyexpr-ts",
+  "version": "1.0.0",
+  "description": "A small recursive descent parser and evaluator for math expressions",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist", "src"],
+  "scripts": { "build": "tsc -p ." },
+  "license": "Zlib",
+  "devDependencies": { "typescript": "^5.0.0" }
+}

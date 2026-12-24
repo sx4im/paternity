@@ -1,0 +1,198 @@
+// Drives the page in a real browser, with a GitHub made of folders: `node --test web/test/page.test.mjs`.
+// Build the page first. Needs Playwright with Chromium.
+
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, extname, join } from "node:path";
+import { after, before, beforeEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { paternity } from "../../npm/lib/index.js";
+
+const { chromium } = createRequire(import.meta.url)("playwright");
+const here = dirname(fileURLToPath(import.meta.url));
+const dist = join(here, "../dist");
+const fixture = (path) => readFileSync(join(here, "../../tests/fixtures", path), "utf8");
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json", ".woff2": "font/woff2" };
+const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+
+/** Repositories of the GitHub in this test: files by path. */
+const repositories = {
+  "holes/ring": { "src/ring.c": fixture("original/ring.c"), "README.md": "Rings", "node_modules/x.js": "function never_read() {}" },
+  "holes/hole": { "hole.py": fixture("rewrite/hole.py"), "a b/ü#?.py": "def with_a_name_that_needs_care(): pass" },
+};
+let server, browser, page, address, asked, trouble, limit;
+
+before(async () => {
+  assert.ok(existsSync(join(dist, "index.html")), "Build the page first: node web/build.mjs");
+  server = createServer((request, response) => {
+    const path = decodeURIComponent(new URL(request.url, "http://x").pathname);
+    const file = join(dist, path.endsWith("/") ? `${path}index.html` : path);
+    const found = existsSync(file);
+    response.writeHead(found ? 200 : 404, { "content-type": TYPES[extname(file)] ?? "text/plain" });
+    response.end(found ? readFileSync(file) : "");
+  });
+  await new Promise((go) => server.listen(0, "127.0.0.1", go));
+  address = `http://127.0.0.1:${server.address().port}/`;
+  browser = await chromium.launch();
+});
+after(async () => {
+  await browser?.close();
+  server?.close();
+});
+
+beforeEach(async (t) => {
+  await page?.context().close();
+  const context = await browser.newContext();
+  page = await context.newPage();
+  [asked, trouble, limit] = [[], [], false];
+  page.on("console", (m) => m.type() === "error" && trouble.push(m.text()));
+  page.on("pageerror", (e) => trouble.push(String(e)));
+  page.on("dialog", (d) => trouble.push(`dialog: ${d.message()}`));
+  const cors = { "access-control-allow-origin": "*", "access-control-expose-headers": "x-ratelimit-remaining, x-ratelimit-reset" };
+  await context.route((url) => url.origin !== new URL(address).origin && url.protocol.startsWith("http"), (route) => {
+    const url = new URL(route.request().url());
+    asked.push(url.href);
+    const answer = (status, body, headers = {}) => route.fulfill({ status, body, headers: { ...cors, ...headers } });
+    const parts = url.pathname.split("/").slice(1);
+    if (url.host === "api.github.com") {
+      if (limit) return answer(403, "{}", { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1700000000" });
+      const files = repositories[parts.slice(1, 3).join("/")];
+      if (!files) return answer(404, "{}");
+      if (parts[3] === "commits") return answer(200, COMMIT);
+      const tree = Object.entries(files).map(([path, text]) => ({ path, type: "blob", mode: "100644", size: Buffer.byteLength(text) }));
+      tree.push({ path: "link", type: "blob", mode: "120000", size: 9 }, { path: "module", type: "commit", mode: "160000" });
+      return answer(200, JSON.stringify({ tree, truncated: files.truncated === "" }));
+    }
+    const text = repositories[parts.slice(0, 2).join("/")]?.[decodeURIComponent(parts.slice(3).join("/"))];
+    return text === undefined ? answer(404, "") : answer(200, text);
+  });
+});
+
+async function compare(original, rewrite) {
+  await page.fill("#original", original);
+  await page.fill("#rewrite", rewrite);
+  await page.click("#go");
+  await page.waitForFunction(() => document.getElementById("go").textContent === "Compare", undefined, { timeout: 20_000 });
+  return page.textContent("#status");
+}
+const report = () => page.evaluate(() => document.getElementById("frame").srcdoc);
+
+test("opens with an example on the film", async () => {
+  await page.goto(address);
+  await page.waitForSelector(".film .band.both");
+  assert.ok((await page.locator(".film .band").count()) > 30);
+  assert.deepEqual([trouble, asked], [[], []]);
+});
+
+test("compares two repositories, and says the same as the command line", async (t) => {
+  await page.goto(address);
+  const status = await compare("holes/ring", "holes/hole");
+  assert.match(status, /^Score 9\d of 99\. .+ The report is below\.$/);
+  assert.ok(await page.isVisible("#frame"));
+  assert.ok(!(await page.isVisible("#about")));
+  assert.ok(!asked.some((url) => url.includes("node_modules")), "asks only for what it reads");
+  assert.ok(asked.includes(`https://raw.githubusercontent.com/holes/hole/${COMMIT}/a%20b/%C3%BC%23%3F.py`));
+  assert.deepEqual(trouble, []);
+
+  // The same folders through Node.
+  const place = mkdtempSync(join(tmpdir(), "paternity-test-"));
+  t.after(() => rmSync(place, { recursive: true, force: true }));
+  for (const [repo, files] of Object.entries(repositories)) {
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(place, repo, path)), { recursive: true });
+      writeFileSync(join(place, repo, path), text);
+    }
+  }
+  const file = join(place, "r.html");
+  await paternity([join(place, "holes/ring"), join(place, "holes/hole"), "-o", file]);
+  const plain = (html) => html.replaceAll("holes/ring", "ring").replaceAll("holes/hole", "hole").replaceAll(` Commit ${COMMIT.slice(0, 12)}.`, "");
+  assert.equal(plain(await report()), plain(readFileSync(file, "utf8")));
+});
+
+test("compares folders without a word to anybody", async (t) => {
+  const place = mkdtempSync(join(tmpdir(), "paternity-test-"));
+  t.after(() => rmSync(place, { recursive: true, force: true }));
+  for (const [path, text] of Object.entries({ "one/ring.c": fixture("original/ring.c"), "one/.git/config": "secret", "two/hole.py": fixture("rewrite/hole.py") })) {
+    mkdirSync(dirname(join(place, path)), { recursive: true });
+    writeFileSync(join(place, path), text);
+  }
+  await page.goto(address);
+  for (const [role, folder] of [["original", "one"], ["rewrite", "two"]]) {
+    const picker = page.waitForEvent("filechooser");
+    await page.click(`[data-folder=${role}]`);
+    await (await picker).setFiles(join(place, folder));
+    await page.waitForFunction(([r, f]) => document.getElementById(r).value === `./${f}`, [role, folder]);
+  }
+  await page.click("#go");
+  await page.waitForFunction(() => document.getElementById("status").className === "result", undefined, { timeout: 20_000 });
+  assert.match(await page.textContent("#status"), /^Score 9\d of 99/);
+  assert.ok(!(await page.isVisible("#share")), "nobody else can open a folder of this computer");
+  assert.deepEqual([trouble, asked], [[], []]);
+});
+
+test("nothing in a repository becomes a part of the page", async () => {
+  const nasty = `</script><script>alert(1)</script><img src=x onerror=alert(2)><svg onload=alert(3)>`;
+  const names = Array.from({ length: 40 }, (_, i) => `evil_${"abcdefgh"[i % 8]}lamp_${"stuvwxyz"[i >> 3]}ocket`);
+  const code = names.map((n) => `def ${n}(x):\n    raise ValueError("${nasty} ${n} is lost")\n`).join("\n");
+  repositories["evil/one"] = { [`${nasty.replaceAll("/", "")}.py`]: code, LICENSE: nasty };
+  repositories["evil/two"] = { "b.rb": names.map((n) => `def ${n}(x)\n  raise '${nasty} ${n} is lost'\nend\n`).join("\n") };
+  await page.goto(address);
+  assert.match(await compare("evil/one", "evil/two"), /^Score /);
+  const frame = page.frameLocator("#frame");
+  assert.ok((await frame.locator("body").innerText()).includes("<img src=x onerror=alert(2)>"), "it is shown as text");
+  assert.equal(await frame.locator("script, img, [onerror], [onload]").count(), 0);
+  assert.equal(await page.locator("main img, main script, main [onerror], main [onload]").count(), 0);
+  assert.deepEqual(trouble, []);
+  // Whoever opens a link decides nothing but the two names.
+  await page.goto(`${address}#original=${encodeURIComponent(nasty)}&rewrite=%2E%2E%2Fsecret`);
+  await page.reload();
+  await page.waitForFunction(() => document.getElementById("status").className === "wrong");
+  assert.match(await page.textContent("#status"), /is not a repository/);
+  assert.deepEqual(trouble, []);
+});
+
+test("says what went wrong and what to do", async () => {
+  await page.goto(address);
+  assert.equal(await compare("holes/ring", "holes/nothing"), "There is no public repository, branch or tag holes/nothing on GitHub.");
+  assert.match(await compare("just words", "holes/hole"), /“just words” is not a repository\. Write it as owner\/repo, or choose a folder\./);
+  assert.match(await compare("https://gitlab.com/a/b", "holes/hole"), /reads only GitHub.*gitlab\.com too/);
+  repositories["holes/huge"] = { truncated: "" };
+  assert.match(await compare("holes/huge", "holes/hole"), /holes\/huge is too large for this page/);
+  limit = true;
+  assert.match(await compare("holes/ring", "holes/hole"), /only 60 questions an hour.* Try again after /);
+  assert.ok(!(await page.isVisible("#report")));
+});
+
+test("a link to a comparison starts it", async () => {
+  await page.goto(address);
+  await compare("holes/ring", "holes/hole");
+  const link = await page.getAttribute("#share", "href");
+  await page.goto("about:blank");
+  await page.goto(address + link);
+  await page.waitForFunction(() => document.getElementById("status").className === "result", undefined, { timeout: 20_000 });
+  assert.equal(await page.inputValue("#rewrite"), "holes/hole");
+});
+
+test("shows every example, on any screen", async () => {
+  for (const [width, colorScheme] of [[1240, "light"], [390, "dark"]]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ colorScheme });
+    await page.goto(address);
+    for (const [name, verdict] of [["port", /^Score 9\d/], ["independent", /^Score \d of/], ["memory", /^Score \d+/]]) {
+      await page.evaluate(() => (document.getElementById("status").className = ""));
+      await page.click(`[data-example=${name}]`);
+      await page.waitForFunction(() => document.getElementById("status").className === "result");
+      assert.match(await page.textContent("#status"), verdict);
+      // Nothing sticks out at the side, and the report is as tall as what it holds.
+      await page.waitForFunction(() => {
+        const inside = document.getElementById("frame").contentDocument?.documentElement;
+        return inside && Math.abs(inside.getBoundingClientRect().height - document.getElementById("frame").clientHeight) < 2;
+      });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} at ${width}`);
+    }
+  }
+  assert.deepEqual([trouble, asked], [[], []]);
+});

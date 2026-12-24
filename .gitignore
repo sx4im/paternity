@@ -1,8 +1,6 @@
 /target
 node_modules
 *.log
+# Built
 /npm/paternity.wasm
-/web/paternity.wasm
-npm/paternity.wasm
-web/paternity.wasm
-web/engine.js
+/web/dist

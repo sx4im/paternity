@@ -1,0 +1,11 @@
+{
+  "name": "humanize-ts",
+  "version": "1.0.0",
+  "description": "Readable English for numbers, dates, durations and sizes",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist", "src"],
+  "scripts": { "build": "tsc -p ." },
+  "license": "MIT",
+  "devDependencies": { "typescript": "^5.0.0" }
+}

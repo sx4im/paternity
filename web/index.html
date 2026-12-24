@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self'; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>paternity: a paternity test for code</title>
+<meta name="description" content="Was this project written from scratch, or derived from another one? paternity compares them, even across programming languages, and shows the evidence.">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main>
+<header>
+  <h1>A paternity test for code</h1>
+  <p class="lead">Was this project written from scratch, or was it derived from another one? paternity compares the two, even across programming languages, and shows what they share that hardly any other project has.</p>
+</header>
+
+<form id="test">
+  <div class="gel">
+    <div class="lane">
+      <label for="original">The original</label>
+      <input id="original" name="original" value="mapbox/earcut" placeholder="owner/repo" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+      <button type="button" class="link" data-folder="original">or choose a folder</button>
+    </div>
+    <div class="lane">
+      <label for="rewrite">The rewrite</label>
+      <input id="rewrite" name="rewrite" value="mapbox/earcut.hpp" placeholder="owner/repo" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+      <button type="button" class="link" data-folder="rewrite">or choose a folder</button>
+    </div>
+    <div class="film" id="film"></div>
+  </div>
+  <div class="actions">
+    <button type="submit" id="go">Compare</button>
+    <p id="status" role="status">Blue lines are in both projects, grey ones in one. Point at a line to see what it is.</p>
+  </div>
+  <p class="note">Works with public repositories on GitHub and with folders on your computer. The test runs in this page, and your files stay on your computer.</p>
+</form>
+
+<nav aria-label="Examples">
+  <p>Examples:</p>
+  <ul>
+    <li><button type="button" class="link" data-example="port">earcut and its port to C++</button></li>
+    <li><button type="button" class="link" data-example="independent">two independent Markdown parsers</button></li>
+    <li><button type="button" class="link" data-example="memory">an AI that got only the documentation</button></li>
+  </ul>
+</nav>
+
+<noscript><p>The test runs in your browser, so it needs JavaScript. The program on the command line does not.</p></noscript>
+
+<section id="report" hidden>
+  <div class="actions">
+    <a id="save" download="paternity.html">Save the report</a>
+    <a id="share" href="#">Link to this comparison</a>
+  </div>
+  <iframe id="frame" title="Report" sandbox="allow-same-origin"></iframe>
+</section>
+
+<div id="about">
+<section>
+  <h2>What gives a port away</h2>
+  <p>A translator keeps what they don't think of changing. paternity collects seven kinds of traces, and drops everything that popular projects or the original's own documentation have too.</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Evidence</th><th>For example, in ports that say what they are</th></tr></thead>
+    <tbody>
+      <tr><th>Rare names, in any naming style</th><td><code>readEscapedUnicodeVariableWidth</code> in graphql-js is <code>read_escaped_unicode_variable_width</code> in graphql-core</td></tr>
+      <tr><th>Names of functions</th><td><code>cureLocalIntersections</code> in earcut and earcut.hpp</td></tr>
+      <tr><th>Wording of comments</th><td>“link two polygon vertices with a bridge; if the vertices belong to the same ring, it splits”, in earcut and earcut.hpp</td></tr>
+      <tr><th>Wording of messages</th><td>“block rule didn't increment state.line”, in markdown-it and markdown-it-py</td></tr>
+      <tr><th>Steps inside a function</th><td>the same loops, comparisons and calls, one after the other</td></tr>
+      <tr><th>Functions with a counterpart</th><td>31 of the 42 functions of earcut have one in earcut.hpp</td></tr>
+      <tr><th>The order of those functions</th><td>28 of 30 neighbours are still neighbours</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>How often it is right</h2>
+  <figure class="scores"><!-- scores -->
+  <figcaption>The pairs that the score was made with. Each dot is one: ports above the line, independent projects below it. 54 of 56 ports score 80 or more, and none of the 103 independent pairs.</figcaption></figure>
+  <p>The score was then frozen and tried once on 64 pairs that it had never seen. Of 32 ports, 27 scored 80 or more. Of 32 independent pairs, none did, and the highest got 61.</p>
+</section>
+
+<section>
+  <h2>What it can't tell</h2>
+  <ul>
+    <li>Which of the two came first, or whether both come from a third project.</li>
+    <li>Whether someone read the code. An AI that was trained on the original can write its names from memory.</li>
+    <li>That a rewrite is clean. Someone who renames everything and rewrites each comment gets a low score.</li>
+    <li>Whether a licence was broken. That is for people to decide, and many ports are welcome.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>On the command line</h2>
+  <pre><code>npx paternity mapbox/earcut mapbox/earcut.hpp
+npx paternity ./original ./rewrite -o report.html
+npx paternity who ./rewrite candidate/one candidate/two
+npx paternity when executablebooks/markdown-it-py markdown-it/markdown-it</code></pre>
+  <p><code>who</code> finds the project that a rewrite comes from, and <code>when</code> finds the version of it that a port was made from.</p>
+</section>
+</div>
+
+<footer><p>This measures similarity. It can't tell who read what, and it isn't legal advice. paternity is free software under the Apache licence 2.0.</p></footer>
+</main>
+</body>
+</html>
