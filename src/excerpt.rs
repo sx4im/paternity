@@ -115,14 +115,20 @@ pub fn flat(text: &str, width: usize) -> String {
     out
 }
 
-/// What comes out of a stranger's file can hold sequences that control a terminal, or that make
-/// text run backwards. They are replaced before anything is shown.
+/// What comes out of a stranger's file can hold sequences that control a terminal, that make text run
+/// backwards, or that hide a message from people and not from programs. They are replaced before
+/// anything is shown.
 pub fn visible(c: char) -> char {
     match c {
         '\t' => ' ',
-        _ if c.is_control() => '\u{FFFD}',
-        '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{061C}' => '\u{FFFD}',
-        '\u{E0000}'..='\u{E007F}' | '\u{FFF9}'..='\u{FFFB}' => '\u{FFFD}',
+        _ if c.is_control() || u32::from(c) & 0xFFFE == 0xFFFE => '\u{FFFD}',
+        // What Unicode calls default ignorable, except for the one that belongs to emoji, U+FE0F.
+        '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}'..='\u{1160}' | '\u{17B4}'..='\u{17B5}' | '\u{180B}'..='\u{180F}' => '\u{FFFD}',
+        '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{3164}' => '\u{FFFD}',
+        '\u{FE00}'..='\u{FE0E}' | '\u{FEFF}' | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}' => '\u{FFFD}',
+        '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E0FFF}' => '\u{FFFD}',
+        // Line and paragraph separators, an empty Braille cell, and codes that are no characters.
+        '\u{2028}' | '\u{2029}' | '\u{2800}' | '\u{FDD0}'..='\u{FDEF}' => '\u{FFFD}',
         _ => c,
     }
 }
@@ -135,6 +141,18 @@ pub fn clean(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_nobody_can_see_is_shown() {
+        // Control characters, text that runs backwards, letters without width, hidden copies of ASCII, and what XML forbids.
+        for c in "\u{0}\u{1b}\u{7f}\u{9b}\u{ad}\u{34f}\u{61c}\u{115f}\u{180e}\u{200b}\u{200d}\u{202e}\u{2066}\u{2800}\u{3164}\u{fe00}\u{fe0e}\u{feff}\u{ffa0}\u{fffb}\u{fdd0}\u{fffe}\u{ffff}\u{1d173}\u{1fffe}\u{e0041}\u{e0100}".chars() {
+            assert_eq!(visible(c), '\u{FFFD}', "{c:?}");
+        }
+        // The last one belongs to emoji such as this: ⚠️
+        for c in "aé日🎉~\u{a0}\u{fe0f}".chars() {
+            assert_eq!(visible(c), c, "{c:?}");
+        }
+    }
 
     #[test]
     fn shows_the_line_with_the_mark() {

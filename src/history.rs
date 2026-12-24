@@ -325,7 +325,7 @@ mod tests {
         let h = history(&[("v1.0.0", 0..30), ("v2.0.0", 0..60), ("v3.0.0", 9..58)]);
         for out in [h.text(80), h.markdown(), h.json()] {
             assert!(["a/original", "b/port", "v1.0.0", "v2.0.0", "v3.0.0", "word_"].iter().all(|n| out.contains(n)), "{out}");
-            assert!(crate::session::MARKS.iter().any(|m| out[..100].contains(m)), "{out}");
+            assert!(crate::session::STARTS.iter().any(|s| out.starts_with(s)), "{out}");
             assert!(out.replace("\n ", "").contains("isn't legal advice"), "{out}");
         }
         for width in [60, 80, 160] {

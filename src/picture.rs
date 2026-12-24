@@ -148,8 +148,9 @@ pub fn card(r: &Report) -> String {
         Verdict::NoMatch => "No match".to_string(),
         Verdict::TooSmall => "Too small to tell".to_string(),
     };
-    let mut out =
-        String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-label=""#);
+    let mut out = String::from(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" class="paternity" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-label=""#,
+    );
     let _ = write!(out, "{}\">\n<!-- {} -->", escape(&format!("{} {}", r.title(), spoken(r))), crate::MADE_WITH);
     let _ = write!(
         out,

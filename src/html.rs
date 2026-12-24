@@ -510,7 +510,7 @@ mod tests {
     fn the_page_is_well_formed_and_holds_the_result() {
         let page = render(&example());
         check(&page);
-        assert!(crate::session::MARKS.iter().any(|m| page[..200].contains(m)));
+        assert!(crate::session::STARTS.iter().any(|s| page.starts_with(s)));
         for text in [
             "<title>Match: ring and ring.py share an origin</title>",
             "Score 99 of 99",

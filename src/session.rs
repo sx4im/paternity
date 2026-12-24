@@ -60,8 +60,14 @@ pub struct Terminal {
     pub width: usize,
 }
 
-/// Each report has one of these near its start.
-pub const MARKS: [&str; 3] = ["\"paternity\": ", "Paternity test", "Made with paternity"];
+/// How reports begin. A file that begins in another way belongs to somebody else.
+pub const STARTS: [&str; 5] = [
+    "<!doctype html>\n<!-- Made with paternity ",
+    "<!-- Made with paternity ",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"paternity\"",
+    "{\n  \"paternity\": \"",
+    "\n  Paternity test",
+];
 /// Bytes read in one go.
 const BATCH: u64 = 32_000_000;
 /// A specification can be one large page.
@@ -296,7 +302,12 @@ async fn load_specs<H: Host>(host: &mut H, sources: &[Source]) -> Result<Vec<Pro
 async fn open<H: Host>(host: &mut H, source: &Source, most: u64) -> Result<(Opened, Vec<usize>), String> {
     let mut opened = host.open(source, most).await?;
     let mut places: Vec<usize> = (0..opened.files.len()).collect();
-    if let Some(remote) = source.remote.as_ref().filter(|_| opened.fetched) {
+    if let Some(remote) = &source.remote {
+        if !opened.fetched {
+            // Nobody may guess here. A project under test can bring a folder along that has the name of the original.
+            let text = clean(&source.text);
+            return Err(format!("{text} is a folder here, and it could also mean {}. Write ./{text} or the whole link.", remote.url));
+        }
         opened.name.clone_from(&remote.name);
         if let Some(folder) = &remote.folder {
             let mut files = inside(std::mem::take(&mut opened.files), folder);

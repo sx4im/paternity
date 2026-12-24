@@ -74,16 +74,63 @@ test("tells the script how it went", async () => {
   assert.equal(err, "There is no folder no/such/folder/here.\n");
 });
 
-test("writes reports, but over nothing else", async () => {
-  const file = join(place, "r.html");
-  assert.equal((await paternity([...both, "-o", file])).err, `Wrote ${file}\n`);
-  assert.match(readFileSync(file, "utf8"), /Made with paternity/);
-  assert.equal((await paternity([...both, "-o", file])).code, 0);
-  const mine = put("README.md", "My own notes");
-  const { code, err } = await paternity([...both, "-o", mine]);
+test("replaces its own reports and nothing else", async () => {
+  const older = put("empty.html", "");
+  for (const [args, endings] of [[both, ["html", "md", "json", "svg", "txt"]], [["who", both[1], both[0]], ["md", "json", "txt"]]]) {
+    for (const file of [...endings.map((ending) => join(place, `${args.length}.${ending}`)), ...(args === both ? [older] : [])]) {
+      for (let i = 0; i < 2; i++) assert.deepEqual(await paternity([...args, "-o", file]).then((r) => [r.code, r.err]), [0, `Wrote ${file}\n`]);
+    }
+  }
+  const page = `${" ".repeat(3000)}my notes`;
+  for (const [name, text] of Object.entries({
+    "README.md": "# Lab\n\nPaternity test, 9 am. Made with paternity 0.1.0\n",
+    "package.json": '{\n  "dependencies": { "paternity": "^0.1.0" }\n}\n',
+    "blank.txt": page,
+  })) {
+    const mine = put(`mine/${name}`, text);
+    const { code, err } = await paternity([...both, "-o", mine]);
+    assert.equal(code, 2, name);
+    assert.match(err, /exists and is not a report/);
+    assert.equal(readFileSync(mine, "utf8"), text);
+  }
+});
+
+const inside = async (dir, args) => {
+  const cwd = process.cwd();
+  process.chdir(dir);
+  try {
+    return await paternity(args);
+  } finally {
+    process.chdir(cwd);
+  }
+};
+
+test("writes nothing through a link that the project brought along", { skip: process.platform === "win32" }, async () => {
+  mkdirSync(join(place, "home"));
+  mkdirSync(join(place, "checkout/own"), { recursive: true });
+  await paternity([...both, "-o", join(place, "home/real.txt")]);
+  const before = readFileSync(join(place, "home/real.txt"), "utf8");
+  symlinkSync("../home/new.txt", join(place, "checkout/dangling.txt"));
+  symlinkSync("../home/real.txt", join(place, "checkout/report.txt"));
+  symlinkSync("../home", join(place, "checkout/reports"));
+  symlinkSync("own", join(place, "checkout/inside"));
+  const write = (file) => inside(join(place, "checkout"), [...both, "--md", "-o", file]);
+  for (const file of ["dangling.txt", "report.txt", "reports/new.txt", "./reports/new.txt"]) assert.equal((await write(file)).code, 2, file);
+  assert.deepEqual(readdirSync(join(place, "home")), ["real.txt"]);
+  assert.equal(readFileSync(join(place, "home/real.txt"), "utf8"), before);
+  for (const file of ["new.txt", "own/new.txt", "inside/new.txt", "../home/real.txt"]) assert.equal((await write(file)).code, 0, file);
+});
+
+test("does not guess what a name means", async () => {
+  put("shadow/some/project/a.c", RING);
+  put("shadow/https:/127.0.0.1:9/some/project/a.c", RING);
+  const open = (name) => inside(join(place, "shadow"), [name, both[1]]);
+  const { code, err } = await open("some/project");
   assert.equal(code, 2);
-  assert.match(err, /exists and is not a report/);
-  assert.equal(readFileSync(mine, "utf8"), "My own notes");
+  assert.match(err, /\.\/some\/project.*whole link/);
+  assert.equal((await open("./some/project")).code, 0);
+  // Nothing listens at this port.
+  assert.match((await open("https://127.0.0.1:9/some/project")).err, /127\.0\.0\.1:9/);
 });
 
 test("does not follow links out of a folder", { skip: process.platform === "win32" }, async () => {

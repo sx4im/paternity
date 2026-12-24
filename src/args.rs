@@ -281,7 +281,7 @@ mod tests {
             ("a/b c/d --fail-at x", "1 to 99"),
             ("a/b c/d --width 10", "--width"),
             ("a/b c/d --json=yes", "--json"),
-            ("a/b ssh://x/y", "ssh://x/y"),
+            ("a/b ssh://x/y", "Only https"),
         ] {
             let error = run(line).expect_err(line);
             assert!(error.contains(words), "{line}: {error}");

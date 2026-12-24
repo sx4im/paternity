@@ -269,7 +269,7 @@ mod tests {
         let l = lineup(&[("a/sibling", 99, 0..8), ("a/parent", 99, 0..24), ("b/stranger", 1, 0..0)]);
         for out in [l.text(80), l.markdown(), l.json()] {
             assert!(["a/parent", "a/sibling", "b/stranger", "the/rewrite", "word_i"].iter().all(|n| out.contains(n)), "{out}");
-            assert!(crate::session::MARKS.iter().any(|m| out[..100].contains(m)), "{out}");
+            assert!(crate::session::STARTS.iter().any(|s| out.starts_with(s)), "{out}");
         }
         assert!(l.text(80).lines().all(|line| columns(line) <= 80), "{}", l.text(80));
         assert!(l.markdown().contains("closest is `a/parent`: it has 24 of the 24 markers that `the/rewrite` shares"), "{}", l.markdown());

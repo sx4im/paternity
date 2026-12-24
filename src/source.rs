@@ -3,12 +3,14 @@
 use crate::excerpt::{clean, visible};
 
 /// A project on the command line. Only the program that reads it can tell whether a folder exists,
-/// so a text that could be both keeps both readings.
+/// so a text that could be both keeps both readings. If both are true, nobody may guess.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
     /// As typed.
     pub text: String,
-    /// What to fetch if there is no such folder.
+    /// Whether it could be the name of a folder. A link never is.
+    pub folder: bool,
+    /// What it means on the web.
     pub remote: Option<Remote>,
 }
 
@@ -34,12 +36,12 @@ impl Source {
         }
         let remote = match text.split_once("://") {
             Some(("https" | "http", rest)) => Some(link(rest)?),
-            Some(_) => return Err(format!("Only https links are fetched, not {text}. Clone it and give the folder instead.")),
+            Some(_) => return Err(ONLY_HTTPS.into()),
             None if is_path(text) => None,
             None if HOSTS.iter().any(|h| text.starts_with(&format!("{h}/"))) => Some(link(text)?),
             None => short(text)?,
         };
-        Ok(Source { text: text.to_string(), remote })
+        Ok(Source { text: text.to_string(), folder: !text.contains("://"), remote })
     }
 }
 
@@ -66,9 +68,12 @@ impl Remote {
     pub fn at(&self, tag: &str) -> Option<Source> {
         let repo = &self.name[..self.name.find(['@', ':']).unwrap_or(self.name.len())];
         let remote = remote(self.url.clone(), repo, Some(tag), self.folder.as_deref()).ok()?;
-        Some(Source { text: remote.name.clone(), remote: Some(remote) })
+        Some(Source { text: remote.name.clone(), folder: false, remote: Some(remote) })
     }
 }
+
+/// Doesn't repeat the link, because it can hold a password.
+const ONLY_HTTPS: &str = "Only https links are fetched. Clone it and give the folder instead.";
 
 const HOSTS: [&str; 5] = ["github.com", "www.github.com", "gitlab.com", "codeberg.org", "bitbucket.org"];
 
@@ -84,7 +89,7 @@ fn short(text: &str) -> Result<Option<Remote>, String> {
     let Some((owner, name)) = repo.split_once('/') else {
         // `git@host:path` and `helper::address` mean something to git, and nothing good here.
         if text.contains("::") || (reference.is_some() && folder.is_some()) {
-            return Err(format!("Only https links are fetched, not {text}. Clone it and give the folder instead."));
+            return Err(ONLY_HTTPS.into());
         }
         return Ok(None);
     };
@@ -260,7 +265,8 @@ mod tests {
         let r = Source::parse("a/b:src/core").unwrap().remote.unwrap();
         let at = r.at("v1.2").unwrap();
         assert_eq!(at.text, "a/b@v1.2:src/core");
-        assert_eq!(at, Source::parse("a/b@v1.2:src/core").unwrap());
+        assert_eq!(at.remote, Source::parse("a/b@v1.2:src/core").unwrap().remote);
+        assert!(!at.folder, "whatever lies in this folder");
         // A server can send any name.
         for tag in ["", "-x", "--upload-pack=x", "a:b", "a b", "+x", "^x", "a..b", "x\n", "refs/../x"] {
             assert_eq!(r.at(tag), None, "{tag:?}");

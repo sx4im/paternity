@@ -8,8 +8,14 @@ import { Repository, sort, tags } from "./git.js";
 const SKIPPED = new Set([".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", ".tox"]);
 const MAX_DEPTH = 100;
 const MAX_FILES = 1_000_000;
-// Each report has one of these near its start.
-const MARKS = ['"paternity": ', "Paternity test", "Made with paternity"];
+// How reports begin, as in src/session.rs. A file that begins in another way belongs to somebody else.
+const STARTS = [
+  "<!doctype html>\n<!-- Made with paternity ",
+  "<!-- Made with paternity ",
+  '<svg xmlns="http://www.w3.org/2000/svg" class="paternity"',
+  '{\n  "paternity": "',
+  "\n  Paternity test",
+];
 
 /** What to call a folder in the report. Of an absolute path only the end, because the rest says more about the user. */
 function nameOf(text) {
@@ -73,11 +79,19 @@ function readFile(place, most) {
 }
 
 function isReport(file) {
-  const start = Buffer.alloc(2000);
+  const start = Buffer.alloc(200);
   const open = fs.openSync(file, "r");
   const text = start.toString("utf8", 0, fs.readSync(open, start));
   fs.closeSync(open);
-  return text.trim() === "" || MARKS.some((mark) => text.includes(mark));
+  return text === "" || STARTS.some((s) => text.startsWith(s));
+}
+
+/** `reports/x.html` belongs into this folder. A project under test can bring a link along that has the name `reports`. */
+function leadsAway(file) {
+  const parts = file.split(/[\\/]/);
+  if (path.isAbsolute(file) || parts.includes("..") || !fs.existsSync(path.dirname(file))) return false;
+  const way = path.relative(fs.realpathSync("."), fs.realpathSync(path.dirname(file)));
+  return path.isAbsolute(way) || way.split(path.sep)[0] === "..";
 }
 
 const reason = (error) => String(error.message).replace(/^[A-Z]+: /, "").replace(/,? '.*$/s, "");
@@ -91,7 +105,8 @@ export class Host {
 
   async open({ text, url, reference, name, most }) {
     this.close();
-    if (fs.existsSync(text)) {
+    // A link comes without a text, because it is never a folder.
+    if (text && fs.existsSync(text)) {
       let found;
       try {
         found = folder(text);
@@ -116,12 +131,15 @@ export class Host {
   }
 
   async write(file, text) {
-    // Better than to replace somebody's README.md.
-    if (fs.statSync(file, { throwIfNoEntry: false })?.isFile() && !isReport(file)) {
+    if (leadsAway(file)) throw new Error(`${file} goes through a link that leads out of this folder.`);
+    const there = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (there && !(there.isFile() && isReport(file))) {
       throw new Error(`${file} exists and is not a report of paternity. Choose another name.`);
     }
     try {
-      fs.writeFileSync(file, text);
+      if (there) fs.unlinkSync(file);
+      // Fails if there is anything with this name, even a link to nothing.
+      fs.writeFileSync(file, text, { flag: "wx" });
     } catch (error) {
       throw new Error(`${file} can't be written: ${reason(error)}.`);
     }

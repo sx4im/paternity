@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// What git may use. A user can tell git to replace https with ssh, so that is fine too.
@@ -40,7 +40,7 @@ enum Last {
 impl Host for Native {
     async fn open(&mut self, source: &Source, most: u64) -> Result<Opened, String> {
         let path = Path::new(&source.text);
-        if path.exists() {
+        if source.folder && path.exists() {
             let (opened, files) = folder(path).map_err(|e| format!("{} can't be read: {e}.", clean(&source.text)))?;
             self.last = Last::Folder(files, most);
             return Ok(opened);
@@ -70,18 +70,35 @@ impl Host for Native {
     }
 
     async fn write(&mut self, file: &str, bytes: &[u8]) -> Result<(), String> {
-        // Better than to replace somebody's README.md.
-        if fs::metadata(file).is_ok_and(|m| m.is_file()) && !is_report(file) {
-            return Err(format!("{} exists and is not a report of paternity. Choose another name.", clean(file)));
+        let path = Path::new(file);
+        let failed = |e: std::io::Error| format!("{} can't be written: {e}.", clean(file));
+        if leads_away(path) {
+            return Err(format!("{} goes through a link that leads out of this folder.", clean(file)));
         }
-        fs::write(file, bytes).map_err(|e| format!("{} can't be written: {e}.", clean(file)))
+        if let Ok(there) = fs::symlink_metadata(path) {
+            if !there.is_file() || !is_report(path) {
+                return Err(format!("{} exists and is not a report of paternity. Choose another name.", clean(file)));
+            }
+            fs::remove_file(path).map_err(failed)?;
+        }
+        // Fails if there is anything with this name, even a link to nothing.
+        fs::File::create_new(path).and_then(|mut f| f.write_all(bytes)).map_err(failed)
     }
 }
 
-fn is_report(file: &str) -> bool {
-    let start = read_file(Path::new(file), u64::MAX).unwrap_or_default();
-    let start = String::from_utf8_lossy(&start[..start.len().min(2000)]).into_owned();
-    start.trim().is_empty() || paternity::session::MARKS.iter().any(|m| start.contains(m))
+/// `reports/x.html` belongs into this folder. A project under test can bring a link along that has the
+/// name `reports`.
+fn leads_away(file: &Path) -> bool {
+    let plain = file.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    let real = |p: &Path| fs::canonicalize(if p.as_os_str().is_empty() { Path::new(".") } else { p });
+    let (Some(parent), Ok(here)) = (file.parent(), real(Path::new("."))) else { return false };
+    plain && real(parent).is_ok_and(|p| !p.starts_with(here))
+}
+
+fn is_report(file: &Path) -> bool {
+    let mut start = Vec::new();
+    let read = fs::File::open(file).and_then(|f| f.take(200).read_to_end(&mut start));
+    read.is_ok() && (start.is_empty() || paternity::session::STARTS.iter().any(|s| start.starts_with(s.as_bytes())))
 }
 
 /// At most `most` bytes, in case the file grew. Larger ones are left out.

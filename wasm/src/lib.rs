@@ -141,7 +141,8 @@ impl Host for Outside {
         let url = remote.map_or("", |r| &r.url);
         let reference = remote.and_then(|r| r.reference.as_deref()).unwrap_or("");
         let name = remote.map_or("", |r| &r.name);
-        let mut answer = ask(&["open", &source.text, url, reference, name, &most.to_string()], remote).await?.map(text);
+        let folder = if source.folder { source.text.as_str() } else { "" };
+        let mut answer = ask(&["open", folder, url, reference, name, &most.to_string()], remote).await?.map(text);
         let fetched = answer.next().is_some_and(|f| f == "1");
         let name = answer.next().unwrap_or_default();
         let commit = answer.next().filter(|c| !c.is_empty());
