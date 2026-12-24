@@ -36,7 +36,19 @@ const MAX_DEPTH: u8 = 6;
 
 /// Splits `src` into tokens. Whitespace is skipped.
 pub fn lex(src: &str, lang: &Lang) -> Vec<Tok> {
-    let mut lexer = Lexer { b: src.as_bytes(), lang, i: 0, end: src.len(), line: 1, depth: 0, open: 0, wasted: 0, out: Vec::new() };
+    let mut lexer = Lexer {
+        b: src.as_bytes(),
+        lang,
+        i: 0,
+        end: src.len(),
+        line: 1,
+        depth: 0,
+        open: 0,
+        conditions: Vec::new(),
+        after_condition: false,
+        wasted: 0,
+        out: Vec::new(),
+    };
     lexer.run();
     lexer.out
 }
@@ -50,6 +62,10 @@ struct Lexer<'a> {
     depth: u8,
     /// Open brackets of any kind, to tell a Python docstring from an argument.
     open: u32,
+    /// For every open `(`, does it follow `if`, `for` or `while`?
+    conditions: Vec<bool>,
+    /// The same for the bracket that was closed last. A regex can follow it.
+    after_condition: bool,
     /// Bytes scanned while looking for a closing mark that was not there. See [`Lexer::gave_up`].
     wasted: usize,
     out: Vec<Tok>,
@@ -120,7 +136,7 @@ impl Lexer<'_> {
             self.i += 1;
             return;
         }
-        if self.comment() || self.string(c) || self.number(c) || self.ident(c) {
+        if self.markup() || self.comment() || self.character() || self.string(c) || self.number(c) || self.ident(c) {
             return;
         }
         self.punct(c);
@@ -192,7 +208,12 @@ impl Lexer<'_> {
         for prefix in lang.line {
             if self.rest().starts_with(prefix.as_bytes()) && self.starts_line_comment(prefix) {
                 let from = self.i + prefix.len();
-                let to = self.line_end(from);
+                let to = if lang.name == "PHP" {
+                    // `?>` ends the comment, too.
+                    (from..self.end).find(|&i| self.b[i] == b'\n' || self.b[i..].starts_with(b"?>")).unwrap_or(self.end)
+                } else {
+                    self.line_end(from)
+                };
                 self.push(Kind::Comment, from, to, to);
                 return true;
             }
@@ -256,6 +277,46 @@ impl Lexer<'_> {
     }
 
     // ---- strings ----
+
+    /// The part of a PHP file that is outside of `<?php … ?>`.
+    fn markup(&mut self) -> bool {
+        if self.lang.name != "PHP" || !(self.i == 0 || self.rest().starts_with(b"?>")) {
+            return false;
+        }
+        match self.find(self.i, b"<?") {
+            Some(at) if self.b[at + 2..].starts_with(b"php") => self.advance(at + 5),
+            Some(at) => self.advance(at + 2),
+            // A piece of code without any mark.
+            None if self.i == 0 => return false,
+            None => self.advance(self.end),
+        }
+        true
+    }
+
+    /// A single character that could be taken for the start of a string:
+    /// `\'` in a shell script, `?"` in Ruby, `$"` in Erlang, `#\"` in Scheme.
+    fn character(&mut self) -> bool {
+        let lead: &[u8] = match self.lang.name {
+            "Shell" | "Tcl" | "Clojure" => b"\\",
+            "PowerShell" => b"`",
+            "Ruby" | "Crystal" | "Elixir" if !self.after_value() && self.at(self.i) == b'?' => b"?",
+            "Ruby" | "Perl" if matches!(self.at(self.i + 1), b'"' | b'\'') => b"$",
+            "Erlang" => b"$",
+            "Lisp" if self.at(self.i) == b'?' => b"?",
+            "Lisp" => b"#\\",
+            _ => return false,
+        };
+        if !self.rest().starts_with(lead) {
+            return false;
+        }
+        let mut at = self.i + lead.len();
+        at += usize::from(!lead.ends_with(b"\\") && self.at(at) == b'\\');
+        let found = self.at(at).is_ascii_punctuation();
+        if found {
+            self.i = at + 1;
+        }
+        found
+    }
 
     fn string(&mut self, c: u8) -> bool {
         let lang = self.lang;
@@ -359,6 +420,13 @@ impl Lexer<'_> {
             () if self.lang.has(INTERP_SWIFT) => b"\\(",
             () => b"",
         };
+        let escape = match self.lang.name {
+            "PowerShell" if interpolate => Some(b'`'),
+            "PowerShell" => None,
+            // Only `$'…'` knows escapes.
+            "Shell" if quote == b'\'' && (from < 2 || self.b[from - 2] != b'$') => None,
+            _ => Some(b'\\'),
+        };
         let mut code = Vec::new();
         let mut i = from;
         while i < self.end {
@@ -377,7 +445,7 @@ impl Lexer<'_> {
                     continue;
                 }
             }
-            i += if c == b'\\' && self.at(i + 1) != b'\n' { 2 } else { 1 };
+            i += if Some(c) == escape && self.at(i + 1) != b'\n' { 2 } else { 1 };
         }
         let to = i.min(self.end);
         let next = if self.at(to) == quote { to + 1 } else { to };
@@ -545,7 +613,8 @@ impl Lexer<'_> {
         let text = &self.b[last.start as usize..last.end as usize];
         match last.kind {
             // Perl's `//` operator reads as two slashes.
-            Kind::Punct => !matches!(text, b")" | b"]" | b"}" | b"<" | b"++" | b"--" | b"/"),
+            Kind::Punct if text == b")" => self.after_condition,
+            Kind::Punct => !matches!(text, b"]" | b"}" | b"<" | b"++" | b"--" | b"/"),
             Kind::Ident if BEFORE_REGEX.contains(&text) => true,
             Kind::Ident if self.lang.has(PERL_QUOTES) => matches!(text, b"split" | b"grep" | b"map"),
             // Ruby and CoffeeScript allow `split /x/`: a space before, none after.
@@ -915,6 +984,12 @@ impl Lexer<'_> {
             b')' | b']' | b'}' => self.open = self.open.saturating_sub(1),
             _ => {}
         }
+        if c == b'(' {
+            let last = self.out.last().map_or(&b""[..], |t| &self.b[t.start as usize..t.end as usize]);
+            self.conditions.push(matches!(last, b"if" | b"for" | b"while"));
+        } else if c == b')' {
+            self.after_condition = self.conditions.pop().unwrap_or(false);
+        }
         let len = OPERATORS.iter().find(|op| self.rest().starts_with(op)).map_or(1, |op| op.len());
         self.push(Kind::Punct, self.i, self.i + len, self.i + len);
     }
@@ -1122,6 +1197,58 @@ mod tests {
         assert_eq!(only("C", "x = \"abc\ny = 1;", Kind::Ident), ["x", "y"]);
     }
 
+    /// A quote that opens no string must not swallow the rest of the file.
+    #[test]
+    fn quotes_that_open_no_string() {
+        for (lang, line) in [
+            ("Shell", r"echo don\'t"),
+            ("Shell", r"tr '\' /"),
+            ("Shell", r"echo 'it'\''s'"),
+            ("Shell", r"x=$'it\'s'"),
+            ("Tcl", r#"puts \""#),
+            ("PowerShell", r#"$root = "C:\""#),
+            ("PowerShell", r"$root = 'C:\'"),
+            ("PowerShell", "$x = \"a `\" b\""),
+            ("Elixir", r#"x = ?""#),
+            ("Elixir", r#"x = ?\""#),
+            ("Ruby", r#"x = s[0] == ?""#),
+            ("Ruby", "x = $'"),
+            ("Perl", r#"local $" = 1;"#),
+            ("Erlang", r#"one($") -> 1."#),
+            ("Erlang", r#"one($\") -> 1."#),
+            ("Clojure", r#"(def q \")"#),
+            ("Lisp", r#"(define q #\")"#),
+            ("Lisp", r#"(setq q ?\")"#),
+            ("JavaScript", "if (a) /[`]/.test(a);"),
+            ("JavaScript", "while (f(a)) /[`]/.test(a);"),
+            ("PHP", "<p>Don't</p>\n<?php"),
+            ("PHP", "<?php\nf(); ?>\n<p>Don't</p>\n<?php"),
+            ("PHP", "<?php\n// f() ?>\n<p>Don't</p>\n<?php"),
+        ] {
+            let src = format!("{line}\n after(\"text\")\n");
+            assert!(only(lang, &src, Kind::Ident).contains(&"after".to_string()), "{lang}: {line}: {:?}", all(lang, &src));
+            assert_eq!(only(lang, &src, Kind::Str).last().unwrap(), "text", "{lang}: {line}");
+        }
+    }
+
+    #[test]
+    fn a_question_mark_after_a_value_is_no_character() {
+        assert_eq!(only("Ruby", "x = (a)?\"b\":\"c\"", Kind::Str), ["b", "c"]);
+        assert_eq!(only("Ruby", "a.empty?\"b\":\"c\"", Kind::Str), ["b", "c"]);
+    }
+
+    #[test]
+    fn a_slash_after_a_call_is_a_division() {
+        assert_eq!(only("JavaScript", "x = f(a) / b / c;", Kind::Regex), [""; 0]);
+        assert_eq!(only("JavaScript", "if (f(a) / b / c) d();", Kind::Regex), [""; 0]);
+    }
+
+    #[test]
+    fn php_code_may_come_without_its_mark() {
+        assert_eq!(only("PHP", "function f() {}", Kind::Ident), ["function", "f"]);
+        assert_eq!(only("PHP", "<html lang='en'><?= g() ?></html>", Kind::Ident), ["g"]);
+    }
+
     /// Every token must be in order, in bounds and on character boundaries.
     fn check(lang: &crate::lang::Lang, src: &str) {
         let toks = lex(src, lang);
@@ -1182,6 +1309,11 @@ mod tests {
             "~r/",
             "~s(",
             "qw<",
+            "//?><?",
+            "?>",
+            "if (",
+            "?\"",
+            "$\"",
         ]
         .iter()
         .map(|p| format!("{}\"", p.repeat(n / p.len() + 1)))
@@ -1217,7 +1349,7 @@ mod tests {
 
     #[test]
     fn hostile_input_takes_linear_time_elsewhere() {
-        assert_linear(&["Ruby", "Elixir", "Perl", "Shell", "Lua", "Haskell"]);
+        assert_linear(&["Ruby", "Elixir", "Perl", "Shell", "Lua", "Haskell", "PowerShell", "Erlang", "Lisp"]);
     }
 
     #[test]

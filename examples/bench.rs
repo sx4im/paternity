@@ -31,6 +31,7 @@ fn load(repos: &str, name: &str) -> Project {
     let root = Path::new(repos).join(repo.replace('/', "_")).join(sub);
     let mut files = Vec::new();
     walk(&root, &mut files);
+    assert!(!files.is_empty(), "there are no files in {}", root.display());
     let mut p = Project::new(name);
     for f in files {
         if std::fs::metadata(&f).is_ok_and(|m| m.len() < 8_000_000)
