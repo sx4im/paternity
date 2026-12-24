@@ -36,6 +36,13 @@ pub struct Score {
     pub index: Vec<(Locus, f32)>,
 }
 
+impl Score {
+    /// Do only names speak for a common origin? Projects that follow the same standard look like that, too.
+    pub fn only_names(&self) -> bool {
+        self.index.iter().all(|(l, x)| matches!(l, Locus::Names | Locus::Functions | Locus::Twins) || *x <= 0.0)
+    }
+}
+
 /// Markers of one project are not independent draws, so a large count is worth this many at most.
 const MOST: f64 = 200.0;
 /// The share of projects that behave in a way the calibration has not seen. Keeps the index of a
@@ -57,12 +64,16 @@ pub fn score(findings: &[Finding]) -> Score {
     if markers < u64::from(LEAST) {
         return Score { value: 50, verdict: Verdict::TooSmall, index };
     }
-    let verdict = match value {
+    let mut score = Score { value, verdict: Verdict::Match, index };
+    if score.only_names() {
+        score.value = value.min(MATCH - 1);
+    }
+    score.verdict = match score.value {
         MATCH.. => Verdict::Match,
         NO_MATCH.. => Verdict::Inconclusive,
         _ => Verdict::NoMatch,
     };
-    Score { value, verdict, index }
+    score
 }
 
 /// Log10 of how much likelier the count is for a port than for an independent project.
@@ -149,6 +160,18 @@ mod tests {
             let s = score(&findings(counts));
             assert!(s.verdict != Verdict::Match, "{:?} {s:?}", LOCI[i].0);
         }
+    }
+
+    /// Two projects that implement AES have a `ShiftRows` and a `KeyExpansion`, because the standard does.
+    #[test]
+    fn names_alone_are_not_enough() {
+        let aes = [(9, 33), (9, 20), (0, 2), (0, 3), (3, 158), (2, 25), (0, 0)];
+        let s = score(&findings(aes));
+        assert_eq!((s.value, s.verdict, s.only_names()), (79, Verdict::Inconclusive, true));
+        let mut more = aes;
+        more[2] = (2, 2);
+        let s = score(&findings(more));
+        assert_eq!((s.verdict, s.only_names()), (Verdict::Match, false), "{s:?}");
     }
 
     #[test]

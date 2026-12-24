@@ -65,6 +65,8 @@ const BEFORE_A_CALL: [&str; 24] = [
 pub struct Reading {
     pub funcs: Vec<Func>,
     pub marks: Vec<Mark>,
+    /// Where each comment starts and ends. Line comments that follow each other are one.
+    pub comments: Vec<std::ops::Range<u32>>,
     /// Licence and copyright comments, as written.
     pub notices: Vec<String>,
 }
@@ -235,7 +237,8 @@ impl Reader<'_> {
         for f in funcs {
             if let Some(name) = words::canonical(&f.name) {
                 // Points to the name itself. `Ring::find` and `Ring.find` end in the token `find`.
-                let mut header = f.start..f.body.start.clamp(f.start, self.toks.len());
+                // Some languages do not set the body apart from the header.
+                let mut header = f.start..f.body.start.max(f.start + 4).min(self.toks.len());
                 let named = |i: &usize| f.name.ends_with(self.toks[*i].text(self.src)) && self.toks[*i].kind == lex::Kind::Ident;
                 self.add(hash(Kind::Title, &name), Kind::Title, header.find(named).unwrap_or(f.start));
             }
@@ -364,7 +367,6 @@ impl Reader<'_> {
                 i += 1;
                 continue;
             }
-            // Line comments that follow each other are one text.
             let first = i;
             let mut last_line = self.last_line(i);
             i += 1;
@@ -385,6 +387,7 @@ impl Reader<'_> {
                 self.out.notices.push(self.src.get(from..to).unwrap_or("").chars().take(4000).collect());
                 continue;
             }
+            self.out.comments.push(toks[first].start..toks[i - 1].end);
             self.wording(Kind::Comment, &words, 4, |w| tok_of[w]);
         }
     }
@@ -653,6 +656,8 @@ mod tests {
             ("a.cpp", "int Ring::findHole(int x) const { return x; }", "findHole"),
             ("a.go", "func (r *Ring) FindHole(x int) int { return x }", "FindHole"),
             ("a.java", "class R { @Override public int findHole(int x) { return x; } }", "findHole"),
+            ("a.pas", "procedure FindHole(x: Integer);\nvar i: Integer;\nbegin\n  Turn(x);\nend;\n", "FindHole"),
+            ("a.hs", "findHole :: Int -> Int\nfindHole x = x + 1\n", "findHole"),
         ] {
             let reading = read(src, crate::lang::detect(lang, src).unwrap());
             let title = reading.marks.iter().find(|m| m.kind == Kind::Title).expect(src);

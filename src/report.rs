@@ -173,6 +173,8 @@ pub struct Report {
     pub tracks: [Vec<Track>; 2],
     pub side_by_side: Vec<SideBySide>,
     pub files: Vec<FilePair>,
+    /// How many of all pairs of files share code, listed or not.
+    pub strong: usize,
     /// How many files of the rewrite are in the original too, word for word.
     pub same_files: usize,
     pub defence: Defence,
@@ -205,7 +207,7 @@ impl Report {
         let [a, b] = self.names();
         match self.score.verdict {
             Verdict::Match => format!("Match: {a} and {b} share an origin"),
-            Verdict::Partial => match self.files.iter().filter(|f| f.strong).count() {
+            Verdict::Partial => match self.strong {
                 1 => format!("Partial match: one file of {b} shares code with {a}"),
                 n => format!("Partial match: {n} files of {b} share code with {a}"),
             },
@@ -217,7 +219,6 @@ impl Report {
 
     /// What the verdict means. No text of the projects is in here.
     pub fn headline(&self) -> String {
-        let strong = self.files.iter().filter(|f| f.strong).count();
         let same = match self.same_files {
             0 => String::new(),
             1 => " One file is the same in both.".into(),
@@ -225,10 +226,17 @@ impl Report {
         };
         let meaning: String = match self.score.verdict {
             Verdict::Match => "The two share an origin: one comes from the other, or both come from a third project.".into(),
-            Verdict::Partial if strong == 1 => {
-                "As a whole the two are not related, but one file in each shares code with the other.".into()
+            Verdict::Partial if self.strong == 1 => {
+                "One file in each shares code with the other. Apart from it there is too little to connect the two projects.".into()
             }
-            Verdict::Partial => format!("As a whole the two are not related, but {strong} files share code."),
+            Verdict::Partial => {
+                format!("{} files share code. Apart from them there is too little to connect the two projects.", term::number(self.strong))
+            }
+            Verdict::Inconclusive if self.score.only_names() => {
+                "Only names match, which also happens when two projects follow the same standard. Give its text with --spec, and its words \
+                 no longer count."
+                    .into()
+            }
             Verdict::Inconclusive => "There are traces of a common origin, but too few to tell.".into(),
             Verdict::NoMatch => {
                 "There is no trace of a common origin. That is no proof of independence: a port that was disguised on purpose looks the same."
@@ -254,7 +262,8 @@ impl Report {
         let projects = [original, rewrite];
         let mut score = score(&c.findings);
         let files: Vec<FilePair> = c.pairs.iter().take(ITEMS).map(|p| file_pair(projects, p)).collect();
-        if score.verdict != Verdict::Match && files.iter().any(|f| f.strong) {
+        let strong = c.pairs.iter().filter(|p| p.is_strong()).count();
+        if score.verdict != Verdict::Match && strong > 0 {
             score.verdict = Verdict::Partial;
         }
         let rows = c.findings.iter().zip(&score.index).map(|(f, (_, index))| {
@@ -279,6 +288,7 @@ impl Report {
             matches,
             tracks,
             files,
+            strong,
             same_files: same_files(projects),
             defence: defence(projects, c),
             trimmed: c.findings.iter().any(|f| f.all != f.trimmed),
@@ -450,9 +460,15 @@ fn names(projects: [&Project; 2], shared: &[&Shared], families: u32) -> Vec<Draf
 /// Sentences that both have. Each is made of many markers, so they are put back together.
 /// Also returns how many more there are.
 fn wording(projects: [&Project; 2], shared: &[&Shared]) -> (Vec<Draft>, usize) {
+    // A marker knows only the line of a comment where it starts.
+    let whole = |n: usize, p: &Place| {
+        let comments = projects[n].files.get(p.file as usize).map_or(&[][..], |f| &f.reading.comments);
+        let comment = comments.get(comments.partition_point(|c| c.end <= p.start)).filter(|c| c.start <= p.start);
+        comment.map_or((p.file, p.start, p.end), |c| (p.file, c.start, c.end))
+    };
     let mut groups: BTreeMap<[(u32, u32, u32); 2], u32> = BTreeMap::new();
     for s in shared {
-        *groups.entry(s.at.map(|p| (p.file, p.start, p.end))).or_default() += 1;
+        *groups.entry([whole(0, &s.at[0]), whole(1, &s.at[1])]).or_default() += 1;
     }
     let mut groups: Vec<_> = groups.into_iter().collect();
     groups.sort_by_key(|(at, n)| (std::cmp::Reverse(*n), *at));
@@ -765,6 +781,17 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn quotes_a_comment_whose_lines_end_elsewhere() {
+        let text = "The bridge must be found before the ring is cut open, or else the hole vertex is lost for good.";
+        let a = project("a", &[("a.c", &format!("/* {text} */\nint splice_bridge(int x) {{ return x; }}\n"))]);
+        let lines = "# The\n# bridge must be found before\n# the ring is cut open, or else the hole vertex\n# is lost for good.\n";
+        let b = project("b", &[("b.py", &format!("{lines}def splice_bridge(x):\n    return x\n"))]);
+        let r = report(&a, &b);
+        let quotes: Vec<&str> = exhibit(&r, Topic::Comments).items.iter().map(|i| i.text[1].as_str()).collect();
+        assert_eq!(quotes, [text.trim_end_matches('.')]);
+    }
+
+    #[test]
     fn shows_odd_numbers() {
         let r = example();
         let numbers = exhibit(&r, Topic::Numbers);
@@ -838,6 +865,40 @@ pub(crate) mod tests {
         let strong: Vec<_> = r.files.iter().filter(|f| f.strong).map(|f| f.paths.clone()).collect();
         assert_eq!(strong, [["ring.c".to_string(), "hole.py".to_string()]]);
         assert!(r.trimmed && !example().trimmed, "{:?} {:?}", r.files, r.rows);
+        assert_eq!(r.title(), "Partial match: one file of b shares code with a");
+        assert!(r.headline().starts_with("One file in each shares code with the other. Apart from it"), "{}", r.headline());
+    }
+
+    #[test]
+    fn counts_all_files_that_share_code() {
+        // More than the report lists.
+        let count = ITEMS + 10;
+        let word = |n: usize| (0..5).map(|k| char::from(b'a' + (n * 7919 / 26usize.pow(k) % 26) as u8)).collect::<String>();
+        let file = |i: usize| {
+            let comment: String = (0..40).map(|k| format!(" {}", word(i * 100 + k))).collect();
+            (format!("{}.py", word(i)), format!("#{comment}\n{}", own(&word(i), 8)))
+        };
+        let both: Vec<(String, String)> = (0..count).map(file).collect();
+        let with = |tag: &str| {
+            let rest = own(tag, 700);
+            let files = both.iter().map(|(p, t)| (p.as_str(), t.as_str())).chain([("own.py", rest.as_str())]);
+            project(tag, &files.collect::<Vec<_>>())
+        };
+        let r = report(&with("alpha"), &with("omega"));
+        assert_eq!((r.score.verdict, r.files.len()), (Verdict::Partial, ITEMS));
+        assert!(r.headline().starts_with(&format!("{count} files share code.")), "{}", r.headline());
+        assert!(r.title().contains(&format!("{count} files")), "{}", r.title());
+    }
+
+    #[test]
+    fn names_alone_point_to_a_standard() {
+        let list = ["AddRoundKey", "SubBytes", "ShiftRows", "MixColumns", "KeyExpansion", "RotWord", "InvCipher", "InvSubBytes"];
+        let c: String = list.iter().map(|n| format!("void {n}(int x) {{ {n}State = x; }}\n")).collect();
+        let py: String = list.iter().map(|n| format!("def {n}(self, kettle):\n    self.{n}State = kettle\n")).collect();
+        let a = project("a", &[("aes.c", &c), ("own.py", &own("alpha", 12))]);
+        let r = report(&a, &project("b", &[("aes.py", &(py + &own("omega", 12)))]));
+        assert_eq!(r.score.verdict, Verdict::Inconclusive, "{:?}", r.score);
+        assert!(r.headline().starts_with("Only names match") && r.headline().contains("--spec"), "{}", r.headline());
     }
 
     #[test]
