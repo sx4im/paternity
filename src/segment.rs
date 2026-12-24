@@ -280,31 +280,34 @@ impl<'a> Scan<'a> {
         let n = self.len();
         let mut pair = vec![NONE; n];
         let mut stack: Vec<(u8, usize)> = Vec::new();
-        // One entry per open #if: the stack as its first branch left it.
-        let mut branches: Vec<Option<usize>> = Vec::new();
+        // One entry per open #if: the stack as its first branch left it, and the floor before it.
+        let mut branches: Vec<(Option<usize>, usize)> = Vec::new();
+        // What is below this was dealt with in the first branch, so another branch can't close it again.
+        let mut floor = 0;
         let directives = matches!(self.lang.name, "C" | "C++" | "Objective-C" | "C#" | "Shader");
         for k in 0..n {
             if directives && self.fresh(k) && self.text(k) == "#" {
                 match self.text(k + 1) {
-                    "if" | "ifdef" | "ifndef" => branches.push(None),
+                    "if" | "ifdef" | "ifndef" => branches.push((None, floor)),
                     // Both branches often open the same block. Only the first one counts.
                     "else" | "elif" | "elifdef" | "elifndef" => {
-                        if let Some(top) = branches.last_mut() {
+                        if let Some((top, _)) = branches.last_mut() {
                             match *top {
                                 None => *top = Some(stack.len()),
                                 Some(len) => stack.truncate(len),
                             }
+                            floor = top.unwrap_or(floor);
                         }
                     }
                     "endif" => {
-                        if let Some(Some(len)) = branches.pop() {
-                            stack.truncate(len);
+                        if let Some((top, before)) = branches.pop() {
+                            stack.truncate(top.unwrap_or(stack.len()));
+                            floor = before;
                         }
                     }
                     _ => {}
                 }
             }
-            let floor = branches.iter().rev().find_map(|b| *b).unwrap_or(0);
             let wanted = match self.text(k) {
                 "(" | "[" | "{" => {
                     stack.push((self.text(k).as_bytes()[0], k));

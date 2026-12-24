@@ -14,6 +14,10 @@ fn word(i: usize) -> String {
     format!("{}_{}", part(i % 1280), part(i / 1280 % 1280 + 7))
 }
 
+fn setting(name: &str, otherwise: u64) -> u64 {
+    std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(otherwise)
+}
+
 fn many(n: usize, line: impl Fn(usize) -> String) -> String {
     (0..n).fold(String::new(), |mut all, i| {
         let _ = writeln!(all, "{}", line(i));
@@ -41,6 +45,8 @@ fn traps(n: usize) -> Vec<(&'static str, Memory)> {
             "a readme that claims a clean room in every line",
             both(one("a.py", ORIGINAL.into()), with_code("README.md", many(n, |i| format!("{} is a clean room rewrite.\n", word(i))))),
         ),
+        ("a readme of short sentences", both(one("a.py", ORIGINAL.into()), with_code("README.md", "A.\n".repeat(3 * n)))),
+        ("conditions that never end", both(one("a.c", "#if x\n".repeat(4 * n)), one("b.c", "#if x\n#else\n".repeat(n)))),
         ("the same function again and again", {
             let same = many(n / 6, |_| function("spin"));
             both(one("a.py", same.clone()), one("b.py", same))
@@ -88,6 +94,7 @@ fn time_grows_with_the_input_and_no_faster() {
         eprintln!("{:6.0} ms {:6.0} ms  {name}", short * 1e3, long * 1e3);
         // Eight times the input. Quadratic work would take 64 times as long.
         assert!(long < 0.3 || long < short * 24.0, "{name}: {short:.2} s, then {long:.2} s");
+        assert!(peak() < 1500, "{name}: {} MB", peak());
     }
 }
 
@@ -159,15 +166,72 @@ fn reports_hold_no_control_characters_and_no_markup_of_strangers() {
     }
 }
 
+const ENDINGS: &[&str] = &[
+    "c", "py", "js", "ts", "rs", "go", "rb", "java", "cs", "php", "swift", "kt", "lua", "pl", "ex", "hs", "sh", "scala", "dart", "zig",
+    "ml", "md", "json", "d.ts", "sql", "r", "jl", "clj", "erl", "f90", "pas", "vue", "html", "css", "yaml", "toml", "lock", "nim", "m",
+];
+
+/// Files are made of these. One of them again and again is the shape of most attacks on parsers.
+#[rustfmt::skip]
+const ATOMS: &[&str] = &[
+    "a ", "a\n", "A.\n", "//A.\n", "# A. ", "-- A! ", "a.a", "a_", "aB", "A", "a = ", "a == ", "a, ", "a: ", "a;\n", "@a\n", "a(", "a() ", "a<",
+    "(", ")", "[", "]", "{", "}", "{\n", "}\n", "<", ">", "=> ", "-> ", "=> {", ";", ",", ".", "..", ":", ":\n", "::", "!", "?", "&", "|", "~", "^", "$",
+    "\"", "\"a\" ", "'", "'a' ", "`", "`a` ", "\\", "\\\n", "\"\"\"", "'''", "r#\"", "${", "#{", "%(", "%w(", "q(", "s/a/", "/a/ ",
+    "/", "//", "//\n", "/*", "*/", "/* */", "#", "#\n", "--", "--[[", "]]", "{-", "-}", "(*", "*)", "%", "<!--", "-->", "=begin\n", "=end\n", "=pod\n",
+    "\n#if ", "\n#if a\n#else\n", "\n#endif", "<<A\n", "<<~A\n", "<<<A\n", "0", "0x", "1 ", "1,", "1e", "\t", "\r", "\r\n", "\0", "é", "🎉",
+    "if ", "if (", "else ", "for ", "while ", "do ", "do\n", "end\n", "begin ", "function ", "function a() ", "function a() {\n", "def a", "def a:\n",
+    " def a\n", "fn a", "fn a() {\n", "class A ", "class A {\n", "struct ", "template<", "return ", "case ", "switch ", "var a = ", "let a = ", "import ",
+    "<script>", "</script>", "<a>", "ported from a. ", "from a ", "a port of ",
+];
+
+/// The most memory that this process ever had, in megabytes. Zero where nothing says so.
+fn peak() -> usize {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let line = status.lines().find_map(|l| l.strip_prefix("VmHWM:"));
+    line.and_then(|l| l.trim().trim_end_matches(" kB").parse::<usize>().ok()).map_or(0, |kb| kb / 1024)
+}
+
+/// Set `FUZZ` to try as many random sequences of these as well.
+#[test]
+#[ignore = "takes minutes, so only CI runs it"]
+fn no_piece_of_code_gets_expensive_when_it_repeats() {
+    const SIZE: usize = 160_000;
+    let mut dice = Dice(setting("SEED", 0x9E37_79B9_7F4A_7C15));
+    let mut jobs: Vec<(&str, String)> = ENDINGS.iter().flat_map(|e| ATOMS.iter().map(|a| (*e, a.to_string()))).collect();
+    for _ in 0..setting("FUZZ", 0) {
+        let sequence = (0..2 + dice.below(4)).map(|_| ATOMS[dice.below(ATOMS.len())]).collect();
+        jobs.push((ENDINGS[dice.below(ENDINGS.len())], sequence));
+    }
+    let (next, costly) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(Vec::new()));
+    let work = || {
+        while let Some((ending, piece)) = jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            // Without line breaks the file would pass for the work of a tool, and nobody would read it.
+            let line = if piece.contains('\n') { piece.clone() } else { piece.repeat(60 / piece.len()) + "\n" };
+            let time = |size: usize| {
+                let file = || vec![(format!("a.{ending}"), line.repeat(size / line.len()))];
+                let mut projects = Memory::default().with("a", file()).with("b", file());
+                let start = Instant::now();
+                projects.run(&["a", "b", "--json"]);
+                start.elapsed().as_secs_f64()
+            };
+            let before = peak();
+            let took = time(SIZE);
+            let more = peak().saturating_sub(before);
+            // Most are done in no time. The others have to prove that four times the text takes four times as long.
+            let best = |size: usize| (0..3).map(|_| time(size)).fold(f64::MAX, f64::min);
+            if more > 300 || took > 0.15 && best(SIZE) > 9.0 * best(SIZE / 4) {
+                costly.lock().unwrap().push(format!("{piece:?} in .{ending}: {took:.2} s, {more} MB"));
+            }
+        }
+    };
+    std::thread::scope(|s| (0..4).for_each(|_| drop(s.spawn(work))));
+    let costly = costly.into_inner().unwrap();
+    assert!(costly.is_empty(), "{costly:#?}");
+}
+
 /// Damages real files at random. Set `FUZZ` to the number of rounds for a longer run.
 #[test]
 fn random_damage_never_makes_it_crash() {
-    let rounds = std::env::var("FUZZ").ok().and_then(|n| n.parse().ok()).unwrap_or(150);
-    let seed = std::env::var("SEED").ok().and_then(|n| n.parse().ok()).unwrap_or(0x9E37_79B9_7F4A_7C15);
-    let endings = [
-        "c", "py", "js", "ts", "rs", "go", "rb", "java", "cs", "php", "swift", "kt", "lua", "pl", "ex", "hs", "sh", "scala", "dart", "zig",
-        "ml", "md", "json", "d.ts", "sql", "r", "jl", "clj", "erl", "f90", "pas", "vue", "html", "css", "yaml", "toml", "lock", "nim", "m",
-    ];
     let pieces = [
         "/*",
         "*/",
@@ -209,8 +273,8 @@ fn random_damage_never_makes_it_crash() {
         "0x",
         "%w(",
     ];
-    let mut dice = Dice(seed);
-    for round in 0..rounds {
+    let mut dice = Dice(setting("SEED", 0x9E37_79B9_7F4A_7C15));
+    for round in 0..setting("FUZZ", 150) {
         let start = dice.0;
         let mut project = |from: &str| {
             (0..=dice.below(4))
@@ -231,7 +295,7 @@ fn random_damage_never_makes_it_crash() {
                             _ => bytes.splice(at..at, pieces[dice.below(pieces.len())].repeat(dice.below(60)).into_bytes()).for_each(drop),
                         }
                     }
-                    (format!("{}{i}.{}", ["", "src/", "test/", "docs/README"][dice.below(4)], endings[dice.below(endings.len())]), bytes)
+                    (format!("{}{i}.{}", ["", "src/", "test/", "docs/README"][dice.below(4)], ENDINGS[dice.below(ENDINGS.len())]), bytes)
                 })
                 .collect::<Vec<_>>()
         };

@@ -396,10 +396,10 @@ fn undecorated(line: &str) -> &str {
 /// `<summary>`, `</p>`, `<see cref="x"/>`: a tag at the start of the text, and its length.
 fn tag(text: &str) -> Option<usize> {
     let name = text.strip_prefix('<')?.trim_start_matches('/');
-    let end = text.find('>')?;
+    let end = text.bytes().take(200).position(|b| b == b'>')?;
     let known = ["summary", "see", "para", "remarks", "p", "br", "b", "i", "em", "strong", "code", "c", "a", "h1", "h2", "h3", "li", "ul"];
     let word: String = name.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
-    (end < 200 && known.contains(&word.to_ascii_lowercase().as_str())).then_some(end + 1)
+    known.contains(&word.to_ascii_lowercase().as_str()).then_some(end + 1)
 }
 
 /// Splits collected lines where a sentence ends.
@@ -420,7 +420,8 @@ fn close(out: &mut Vec<Sentence>, open: &mut Sentence) {
 fn push(out: &mut Vec<Sentence>, text: &str, lines: &[(usize, u32)], from: usize, to: usize) {
     let mut sentence = Sentence { text: String::new(), lines: Vec::new() };
     let mut at = from;
-    let mut lines = lines.iter().filter(|(start, _)| *start < to).peekable();
+    let first = lines.partition_point(|(start, _)| *start <= from).saturating_sub(1);
+    let mut lines = lines[first..].iter().take_while(|(start, _)| *start < to).peekable();
     while let Some(c) = text[at..to].chars().next() {
         while let Some((_, n)) = lines.next_if(|(start, _)| *start <= at) {
             sentence.lines.push((sentence.text.len(), *n));
