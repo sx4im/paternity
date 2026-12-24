@@ -1,0 +1,12 @@
+{
+  "name": "paternity",
+  "owner": { "name": "OWNER" },
+  "description": "A paternity test for code",
+  "plugins": [
+    {
+      "name": "paternity",
+      "source": "./",
+      "description": "Find out whether a rewrite was derived from an original, even in another language"
+    }
+  ]
+}
