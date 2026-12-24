@@ -32,8 +32,8 @@ jobs:
       # The oldest version that Cargo.toml promises.
       - run: rustup toolchain install 1.88.0 --profile minimal
       - run: cargo +1.88.0 check --workspace --all-targets
-      # Random damage to source files, longer than in the normal tests.
-      - run: cargo test --release --test hostile random_damage
+      # Input that is made to be slow, and more random damage than in the normal tests.
+      - run: cargo test --release --test hostile -- --include-ignored
         env:
           FUZZ: 3000
           SEED: ${{ github.run_number }}

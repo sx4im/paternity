@@ -65,8 +65,6 @@ const BEFORE_A_CALL: [&str; 24] = [
 pub struct Reading {
     pub funcs: Vec<Func>,
     pub marks: Vec<Mark>,
-    /// Number of operations in each function.
-    pub sizes: Vec<u32>,
     /// Licence and copyright comments, as written.
     pub notices: Vec<String>,
 }
@@ -175,9 +173,10 @@ fn drop_test_modules(src: &str, toks: &mut Vec<Tok>) {
             continue;
         }
         let body = i + OPENING.len();
-        let is_mod = toks[body..].iter().take(4).any(|t| text(t) == "mod");
-        let open = toks[body..].iter().take(8).position(|t| text(t) == "{").map(|p| body + p);
-        let (true, Some(open)) = (is_mod, open) else {
+        // As in `pub(crate) mod tests {`. With `mod tests;` they are in another file.
+        let head: Vec<&str> = toks[body..].iter().take(8).map(text).collect();
+        let open = head.iter().position(|t| matches!(*t, "{" | ";")).filter(|&at| head[at] == "{" && head[..at].contains(&"mod"));
+        let Some(open) = open.map(|at| body + at) else {
             i = body;
             continue;
         };
@@ -396,12 +395,15 @@ impl Reader<'_> {
     }
 
     fn shapes(&mut self, funcs: &[Func], lang: &Lang) {
-        for (f, func) in funcs.iter().enumerate() {
-            // Named functions inside this one are looked at on their own.
-            let own: Vec<Tok> = func.body.clone().filter(|&i| self.owner[i] == f as u32).map(|i| self.toks[i]).collect();
-            let ops = shape::operations(self.src, &own, lang);
-            self.out.sizes.push(ops.len() as u32);
-            for w in ops.windows(GRAM) {
+        // Named functions inside others are looked at on their own.
+        let mut own: Vec<Vec<Tok>> = vec![Vec::new(); funcs.len()];
+        for (i, f) in self.owner.iter().enumerate() {
+            if funcs.get(*f as usize).is_some_and(|func| func.body.contains(&i)) {
+                own[*f as usize].push(self.toks[i]);
+            }
+        }
+        for (func, own) in funcs.iter().zip(&own) {
+            for w in shape::operations(self.src, own, lang).windows(GRAM) {
                 let h = w.iter().flat_map(|o| o.to_le_bytes()).fold(start(Kind::Shape), step);
                 self.add(finish(h), Kind::Shape, func.body.start);
             }
@@ -564,6 +566,15 @@ mod tests {
         assert!(!set("C", c, Kind::Comment).is_empty());
     }
 
+    /// Two people who link to the same page have not read each other's code.
+    #[test]
+    fn links_are_no_wording() {
+        let a =
+            "// Boxes are described in https://example.com/standards/iso-14496/part-12/boxes?lang=en#section-four of the standard.\nint x;";
+        assert_eq!(set("C", a, Kind::Comment), set("C", &a.replace("example.com/standards/iso", "example.org/x/y/z"), Kind::Comment));
+        assert!(!set("C", a, Kind::Comment).is_empty());
+    }
+
     #[test]
     fn licence_comments_are_kept_apart() {
         let src = "// Copyright 2020 Jane Doe. All rights reserved.\n// Licensed under the MIT licence, see the file.\n\n// Counts the number of bits that are still missing here.\nint x;";
@@ -585,6 +596,24 @@ mod tests {
         assert_eq!(of("outerName"), "outer");
         assert_eq!(of("innerName"), "inner");
         assert_eq!(of("outerAgain"), "outer");
+    }
+
+    #[test]
+    fn tests_inside_a_file_are_no_code() {
+        let code = "fn kept_one() {}\n";
+        let more = "use foo::{bar};\nfn kept_two() { bar(); }\n";
+        for (test, names) in [
+            ("#[cfg(test)]\nmod tests {\n  fn dropped() { if x { y } }\n}\n", 2),
+            ("#[cfg(test)]\npub(crate) mod tests {\n  fn dropped() {}\n}\n", 2),
+            // Here the tests are in another file.
+            ("#[cfg(test)]\nmod tests;\n", 2),
+            ("#[cfg(test)]\nfn kept_too() {}\n", 3),
+        ] {
+            let src = format!("{code}{test}{more}");
+            let found: Vec<String> = reading("Rust", &src).funcs.into_iter().map(|f| f.name).collect();
+            assert_eq!(found.len(), names, "{test}: {found:?}");
+            assert!(found.iter().all(|f| f.starts_with("kept")), "{found:?}");
+        }
     }
 
     #[test]

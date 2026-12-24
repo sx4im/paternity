@@ -57,7 +57,8 @@ It answers "v2.1.0 to v2.1.2". The README of that port says 2.1.1.
 ## Use
 
 The original comes first. A project is a folder, `owner/repo` on GitHub, or an https link to a git repository. Add `@ref` for a
-branch, tag or commit, and `:folder` for a part of the project.
+branch, tag or commit, and `:folder` for a part of the project. Start the path of a folder with `./`, because `some/folder` could
+also be a repository.
 
 ```
 paternity ./original ./rewrite                    compare two projects
@@ -144,7 +145,9 @@ each variant is, and asks how likely a match is by chance. This does the same:
 
 It is made for that. The code is only read, never run. The engine is written in Rust without `unsafe` and without dependencies. In the
 npm package and on the web page it is a WebAssembly module that imports nothing, so it can't open a file or a connection.
-[SECURITY.md](SECURITY.md) has the rest.
+
+Start `npx` from a folder of your own, though. Inside somebody else's project it would run a program of that project if one has the
+right name. [SECURITY.md](SECURITY.md) has the rest.
 
 ## Licence
 

@@ -5,7 +5,7 @@ use crate::project::Project;
 use crate::rarity::Table;
 use crate::words;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// What the comparison is allowed to know besides the two projects.
 #[derive(Default, Clone, Copy)]
@@ -242,8 +242,6 @@ struct Marker {
     /// Where its entries start and end.
     first: u32,
     last: u32,
-    /// The file, if there is only one.
-    sole: Option<u32>,
     /// Only found inside strings.
     quoted: bool,
     /// Always called and never defined, so it belongs to a library.
@@ -298,27 +296,23 @@ impl<'a> Sample<'a> {
         entries.sort_unstable_by_key(|e| (e.hash, e.unit, e.start));
         let mut markers: Vec<Marker> = Vec::new();
         for (i, e) in entries.iter().enumerate() {
-            let file = units[e.unit as usize].0;
             match markers.last_mut() {
                 Some(m) if m.hash == e.hash => {
                     m.last = i as u32 + 1;
-                    m.sole = m.sole.filter(|f| *f == file);
                     m.quoted &= e.quoted;
                     m.called &= e.called;
                 }
                 _ => {
                     let (first, last) = (i as u32, i as u32 + 1);
-                    let (bits, sole) = (table.bits(e.hash), Some(file));
-                    let text = &project.files[file as usize].text[e.start as usize..e.end as usize];
+                    let text = &project.files[units[e.unit as usize].0 as usize].text[e.start as usize..e.end as usize];
                     let series = if matches!(e.kind, Kind::Name | Kind::Title) { series(text) } else { 0 };
                     markers.push(Marker {
                         hash: e.hash,
                         kind: e.kind,
                         alias: e.alias,
-                        bits,
+                        bits: table.bits(e.hash),
                         first,
                         last,
-                        sole,
                         quoted: e.quoted,
                         called: e.called,
                         series,
@@ -526,34 +520,42 @@ impl<'a> Judge<'a> {
     }
 }
 
-/// Counts what is shared, by file, on the side that has less to share.
-struct Tally {
-    all: Count,
-    /// Markers that only this file has, and how many of them are shared.
-    files: BTreeMap<u32, Count>,
-}
-
-impl Tally {
-    fn new() -> Self {
-        Tally { all: Count::default(), files: BTreeMap::new() }
+impl Finding {
+    /// Counts what is shared, on the side that has less to share.
+    fn new(locus: Locus) -> Self {
+        Finding { locus, all: Count::default(), trimmed: Count::default() }
     }
 
-    fn add(&mut self, sole: Option<u32>, shared: bool) {
-        let add = |c: &mut Count| {
-            c.of += 1;
-            c.shared += u32::from(shared);
-        };
-        add(&mut self.all);
-        if let Some(f) = sole {
-            add(self.files.entry(f).or_default());
+    fn add(&mut self, shared: bool, borrowed: bool) {
+        for count in [Some(&mut self.all), (!borrowed).then_some(&mut self.trimmed)].into_iter().flatten() {
+            count.of += 1;
+            count.shared += u32::from(shared);
         }
     }
+}
 
-    /// The same count without the markers that only this file has.
-    fn without(&self, file: Option<u32>) -> Count {
-        let left_out = file.and_then(|f| self.files.get(&f)).copied().unwrap_or_default();
-        Count { shared: self.all.shared - left_out.shared, of: self.all.of - left_out.of }
-    }
+/// Files that both projects have prove something about these files, and little about the rest. This finds
+/// the files to leave out on each side.
+fn borrowed(sides: [&Side; 2], pairs: &[Pair]) -> [BTreeSet<u32>; 2] {
+    // Nearly the same, so somebody copied it, often from a library that both use.
+    let is_copy = |p: &Pair| {
+        let [x, y] = [0, 1].map(|i| sides[i].project.files[p.files[i] as usize].lang.name);
+        x == y && p.count.shared * 5 >= p.count.of * 4
+    };
+    // The files of some pairs, and how much of the project they are.
+    let part = |i: usize, wanted: &dyn Fn(&Pair) -> bool| {
+        let lines = &sides[i].lines;
+        let files: BTreeSet<u32> = pairs.iter().filter(|p| p.is_strong() && wanted(p)).map(|p| p.files[i]).collect();
+        let sum: u32 = files.iter().map(|f| lines[*f as usize]).sum();
+        (files, f64::from(sum) / f64::from(lines.iter().sum::<u32>().max(1)))
+    };
+    // If both projects consist of copies for the most part, the copies are what they are about.
+    let same = [0, 1].iter().all(|i| part(*i, &is_copy).1 >= 0.5);
+    [0, 1].map(|i| match part(i, &|_| true) {
+        (strong, share) if strong.len() == 1 && share <= 1.0 / 7.0 => strong,
+        _ if same => BTreeSet::new(),
+        _ => part(i, &is_copy).0,
+    })
 }
 
 pub fn compare<'a>(original: &'a Sample<'a>, rewrite: &'a Sample<'a>, rules: &Rules<'a>) -> Comparison {
@@ -586,14 +588,7 @@ pub fn compare<'a>(original: &'a Sample<'a>, rewrite: &'a Sample<'a>, rules: &Ru
     judge.check_phrases(&mut shared);
 
     let pairs = pairs(&a, &b, &joined, &shared);
-    // One file that both have proves something about that file. It says little about the rest,
-    // unless it is a large part of the project.
-    let strong = pairs.iter().find(|p| p.is_strong());
-    let borrowed = [0, 1].map(|i| {
-        let (lines, file) = ([&a, &b][i].lines.as_slice(), strong?.files[i]);
-        let all: u64 = lines.iter().map(|n| u64::from(*n)).sum();
-        (u64::from(lines[file as usize]) * 7 <= all).then_some(file)
-    });
+    let borrowed = borrowed([&a, &b], &pairs);
     let mut findings = Vec::new();
     let mut bands = Vec::new();
     for (locus, kind) in [
@@ -609,28 +604,29 @@ pub fn compare<'a>(original: &'a Sample<'a>, rewrite: &'a Sample<'a>, rules: &Ru
         for (pair, s) in joined.iter().zip(&shared) {
             is_shared[[pair.0, pair.1][less]] = s.aside.is_none();
         }
-        let mut tally = Tally::new();
+        let mut finding = Finding::new(locus);
         for i in side.of_kind(kind) {
-            tally.add(side.markers[i].sole, is_shared[i]);
+            let places = side.entries(&side.markers[i]);
+            finding.add(is_shared[i], places.iter().all(|e| borrowed[less].contains(&side.units[e.unit as usize].0)));
         }
-        findings.push(Finding { locus, all: tally.all, trimmed: tally.without(borrowed[less]) });
-        bands.push((locus, draw([&a, &b], kind, tally.all, &joined, &shared)));
+        bands.push((locus, draw([&a, &b], kind, finding.all, &joined, &shared)));
+        findings.push(finding);
     }
 
     let (twins, sizes) = twins(&a, &b, &joined, &shared);
     let less = usize::from(sizes[1].len() < sizes[0].len());
     let (side, big) = ([&a, &b][less], &sizes[less]);
     let paired: HashSet<u32> = twins.iter().map(|t| t.units[less]).collect();
-    let mut tally = Tally::new();
+    let mut finding = Finding::new(Locus::Twins);
     for u in big {
-        tally.add(Some(side.units[*u as usize].0), paired.contains(u));
+        finding.add(paired.contains(u), borrowed[less].contains(&side.units[*u as usize].0));
     }
-    findings.push(Finding { locus: Locus::Twins, all: tally.all, trimmed: tally.without(borrowed[less]) });
+    findings.push(finding);
     let twins: Vec<Twin> = twins.into_iter().map(|t| t.twin).collect();
     findings.push(Finding {
         locus: Locus::Order,
         all: order(&twins, |_| true),
-        trimmed: order(&twins, |t| borrowed[less] != Some(t.at[less].file)),
+        trimmed: order(&twins, |t| !borrowed[less].contains(&t.at[less].file)),
     });
 
     choose_places(&mut shared, &joined, &a, &b, &twins);
@@ -1163,6 +1159,31 @@ def flushTail(pendingBuffer, drainLimit):
         assert!(trimmed(&c, Locus::Names).1 > 50);
         // It is still reported.
         assert!(c.pairs[0].count.shared > 10 && c.pairs[0].count.shared == c.pairs[0].count.of, "{:?}", c.pairs);
+    }
+
+    /// Many projects hold a copy of the same library in one or two large files.
+    #[test]
+    fn copies_of_the_same_files_do_not_decide() {
+        const RING: &str = include_str!("../tests/fixtures/original/ring.c");
+        // Some names are in both copies. They are left out too.
+        let gap =
+            format!("{LIST_C}\nint gap_of(struct ring *left_side) {{\n  return splice_bridge(left_side, left_side->next_vertex);\n}}\n");
+        let build = |tag: &str, own: usize| {
+            let mut files: Vec<(String, String)> = own_files(tag).into_iter().take(own).collect();
+            files.extend([("lib/gap.c".into(), gap.clone()), ("lib/ring.c".into(), RING.into())]);
+            let list: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+            project(tag, &list)
+        };
+        for own in [12, 8] {
+            let c = run(&build("one", 12), &build("two", own));
+            for locus in [Locus::Names, Locus::Functions, Locus::Messages, Locus::Comments, Locus::Twins] {
+                assert!(all(&c, locus).0 > 0, "{locus:?}");
+                assert_eq!(trimmed(&c, locus).0, 0, "{own} {locus:?} {:?}", c.finding(locus));
+            }
+        }
+        // If the copies are most of both projects, they are what the projects are about.
+        let c = run(&build("one", 1), &build("two", 2));
+        assert!(c.findings.iter().all(|f| f.all == f.trimmed), "{:?}", c.findings);
     }
 
     #[test]

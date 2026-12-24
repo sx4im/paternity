@@ -45,10 +45,12 @@ pub fn from_string(raw: &str) -> Vec<Vec<String>> {
     out.phrases
 }
 
-/// The words of a comment, without decoration.
+/// The words of a comment, without decoration and links.
 pub fn from_comment(raw: &str) -> Vec<String> {
     let mut out = Words::default();
-    raw.chars().for_each(|c| out.push(c));
+    for part in raw.split_inclusive(char::is_whitespace).filter(|p| !p.contains("://")) {
+        part.chars().for_each(|c| out.push(c));
+    }
     out.cut();
     out.phrases.pop().unwrap_or_default()
 }

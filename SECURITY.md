@@ -1,39 +1,45 @@
 # Security
 
-paternity reads code that nobody has checked, so every file it gets is treated as hostile.
+paternity reads code that nobody has checked, so it treats every byte of it as hostile.
 
-## What it never does
+## What it doesn't do
 
-- It never runs, builds, imports or evaluates anything from the projects it compares.
-- It never uploads anything. The network is used only when you name a repository, and only to fetch it.
-- It never writes a file of a remote repository to your disk. git fetches into a bare repository in a private
-  temporary folder, without a checkout, and the files are read from its object store. The folder is removed at the end.
-- It never replaces a file that is not one of its own reports.
+- It doesn't run, build, import or evaluate anything from the projects.
+- It doesn't upload anything. It uses the network only when you name a repository, and then only to fetch that repository.
+- It doesn't write the files of a repository to your disk. git fetches into a bare repository in a new temporary folder that only
+  you can read, without a checkout. paternity reads the files from there and removes the folder at the end.
+- It writes reports to the files you name and nowhere else. It follows no link there, and it replaces nothing except its own reports.
 
-## How that is enforced
+## How it does that
 
 | Part | Measure |
 |---|---|
-| Engine | Rust without `unsafe` (the compiler forbids it) and without a single dependency. It does no input or output of its own. |
-| npm package and web page | The engine is a WebAssembly module that **imports nothing**. It has no way to open a file or a connection. The launcher refuses to run a module that imports anything. |
-| git | Only `https`. Other protocols are off, and so are hooks, `ext::` helpers, submodules, credential prompts, lazy fetching and `GIT_*` variables of the surroundings. |
-| Repositories made to do harm | Links are not followed. What git lists is limited to 150 MB, which stops trees that unfold to billions of paths. A project of more than 600 MB of code is refused. |
-| Reports | HTML reports contain no JavaScript and forbid it with a content security policy. Names, comments and messages from the projects are escaped, and control characters, including those that change the direction of text, are made visible. |
-| Web page | A report is shown in a sandboxed frame without scripts. The only hosts that the page may contact are `api.github.com` and `raw.githubusercontent.com`. |
-| Time | The work grows with the size of the input. Tests run inputs built to break that. |
+| Engine | Written in Rust. The compiler forbids `unsafe`, there are no dependencies, and the engine has no input or output of its own. |
+| npm package and web page | The engine is a WebAssembly module without a single import, so it can't open a file or a connection. The launcher refuses to run a module that imports anything. |
+| git | Only https is on. Hooks, helpers such as `ext::`, submodules, questions and lazy fetching are off. git runs in the temporary folder, where it finds nothing of the project under test, for example a program with the name `git`. Of the variables that start with `GIT_`, only those for your installation, configuration, certificates and ssh reach it. |
+| Names | If a name could be a folder here and a repository on GitHub, it is an error. Otherwise a project could bring along a folder that takes the place of the original. |
+| Limits | Code files over 1.5 MB are skipped. A project with more than 600 MB of code is refused. So is a repository whose list of files is longer than 150 MB, because a few folders that hold each other can stand for billions of paths. git may take at most 128 MB of memory in one piece, because a few hundred bytes can stand for gigabytes. |
+| Time and memory | They grow in proportion to the size of the input. The tests repeat pieces of code from many languages, and random mixtures of them, and fail if the time grows faster than the text. |
+| Reports | What comes from a project is escaped. Characters that control a terminal, turn text around or are invisible are replaced. HTML reports have no scripts and forbid them with a content security policy. |
+| Web page | It shows the report in a frame without scripts, and it can contact only `api.github.com` and `raw.githubusercontent.com`. |
 
-`tests/hostile.rs` holds the tests for most of this. For a long fuzzing run:
+These tests are in `tests/hostile.rs` and `tests/cli.rs`. The slow ones run in CI, and like this:
 
 ```
+cargo test --release --test hostile -- --include-ignored
 FUZZ=100000 SEED=7 cargo test --release --test hostile random_damage
 ```
 
-## What is left to you
+## What you have to look after
 
-- **Reports quote strangers.** If you hand a report to an AI agent, the quotes are data, not instructions. The JSON says so
-  in its `note`, but an agent can ignore that.
-- **git itself** talks to the server you name. Keep it up to date.
-- **`--out` writes where you say.** In CI, don't build that path from the title of a pull request.
+- `npx` starts a program from the `node_modules` of the current folder if there is one with the right name, and it obeys the `.npmrc` there. That is
+  the same for every package. So don't start `npx paternity` inside a project that you don't trust. Start it from another folder,
+  or install it with `npm install --global paternity`. The action for GitHub installs it outside of your checkout.
+- Reports quote strangers. If you give a report to an AI agent, it should treat the quotes as data. The JSON says so in its `note`,
+  but an agent can ignore that.
+- git talks to the server that you name. As with `git clone`, a hostile server can send more than you asked for until the disk is
+  full. Keep git up to date.
+- If you stop the native program while it fetches, its temporary folder stays behind. Its name starts with `paternity-`.
 
 ## Reporting a problem
 

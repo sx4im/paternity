@@ -30,6 +30,10 @@ fn traps(n: usize) -> Vec<(&'static str, Memory)> {
     let one = |path: &str, text: String| vec![(path.to_string(), text)];
     let with_code = |path: &str, text: String| vec![(path.to_string(), text), ("hole.py".into(), REWRITE.into())];
     let both = |a: Vec<(String, String)>, b: Vec<(String, String)>| Memory::default().with("a", a).with("b", b);
+    let nested = |path: &str, open: &str, close: &str| {
+        let text = many(n, |i| open.replace("NAME", &word(i))) + &format!("{close}\n").repeat(n);
+        both(one(path, text.clone()), one(path, text))
+    };
     let function = |name: &str| {
         format!("def {name}(x, y):\n    while x < y:\n        x = turn(x)\n        if x == y:\n            return emit(x)\n    return y\n")
     };
@@ -76,7 +80,11 @@ fn traps(n: usize) -> Vec<(&'static str, Memory)> {
             let files = |ending: &str| (0..n / 20).map(|i| (format!("src/{}.{ending}", word(i)), ORIGINAL.to_string())).collect::<Vec<_>>();
             both(files("c"), files("h"))
         }),
-        ("deep nesting", both(one("a.js", "(function(){".repeat(n)), one("b.js", "[{a:".repeat(n)))),
+        ("deep nesting", both(one("a.js", "(function(){\n".repeat(n)), one("b.js", "[{a:\n".repeat(n)))),
+        ("functions inside functions", nested("a.js", "function NAME(x) {", "}")),
+        ("conditions inside conditions", nested("a.c", "if (x < NAME) {", "}")),
+        ("blocks inside blocks", nested("a.ex", "def NAME(x) do", "end")),
+        ("lists inside lists", nested("a.scm", "(define (NAME x)", ")")),
     ]
 }
 
