@@ -125,6 +125,13 @@ test("saves a picture to share, in a format that every site takes", async () => 
   assert.deepEqual(trouble, []);
 });
 
+test("every file that the page names is there, for its icon and its preview too", () => {
+  const html = readFileSync(join(dist, "index.html"), "utf8").replace(/https:\/\/[\w-]+\.github\.io\/paternity\//g, "");
+  const files = [...html.matchAll(/<(?:link|script|meta)[^>]* (?:href|src|content)="([\w-]+\.\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(files.sort(), ["app.js", "card.png", "icon.svg", "style.css"]);
+  for (const file of files) assert.ok(existsSync(join(dist, file)), file);
+});
+
 test("compares folders without a word to anybody", async (t) => {
   const place = mkdtempSync(join(tmpdir(), "paternity-test-"));
   t.after(() => rmSync(place, { recursive: true, force: true }));

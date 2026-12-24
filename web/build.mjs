@@ -20,7 +20,7 @@ const EXAMPLES = {
 
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(join(dist, "examples"), { recursive: true });
-for (const file of ["style.css", "app.js", "worker.js", "host.js"]) cpSync(join(web, file), join(dist, file));
+for (const file of ["style.css", "icon.svg", "card.png", "app.js", "worker.js", "host.js"]) cpSync(join(web, file), join(dist, file));
 cpSync(join(root, "npm/lib/engine.js"), join(dist, "engine.js"));
 cpSync(join(root, "npm/paternity.wasm"), join(dist, "paternity.wasm"));
 for (const font of ["body.woff2", "head.woff2", "OFL.txt"]) cpSync(join(root, "assets", font), join(dist, font));
