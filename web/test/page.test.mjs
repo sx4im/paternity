@@ -57,6 +57,7 @@ beforeEach(async (t) => {
     asked.push(url.href);
     const answer = (status, body, headers = {}) => route.fulfill({ status, body, headers: { ...cors, ...headers } });
     const parts = url.pathname.split("/").slice(1);
+    if (parts.includes("silent")) return undefined;
     if (url.host === "api.github.com") {
       if (limit) return answer(403, "{}", { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1700000000" });
       const files = repositories[parts.slice(1, 3).join("/")];
@@ -123,6 +124,19 @@ test("saves a picture to share, in a format that every site takes", async () => 
     assert.ok(png.length > 50_000, "it is not empty");
   }
   assert.deepEqual(trouble, []);
+});
+
+test("the engine reaches GitHub and nobody else", async () => {
+  await page.goto(address);
+  const started = page.waitForEvent("worker");
+  await page.fill("#original", "holes/silent");
+  await page.fill("#rewrite", "holes/hole");
+  await page.click("#go");
+  const engine = await started;
+  const get = (url) => engine.evaluate((url) => fetch(url).then((answer) => answer.status, (error) => error.name), url);
+  assert.equal(await get("https://api.github.com/repos/holes/nothing"), 404);
+  assert.equal(await get("https://elsewhere.example/"), "TypeError");
+  assert.ok(!asked.includes("https://elsewhere.example/"));
 });
 
 test("every file that the page names is there, for its icon and its preview too", () => {

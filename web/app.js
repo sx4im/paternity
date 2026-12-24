@@ -8,6 +8,8 @@ const folders = new Map();
 const PLACES = ["The original", "The rewrite"];
 
 let worker;
+// Started like this, the engine is bound by the policy of this page. With a file of its own, it would be bound by none.
+const ENGINE = URL.createObjectURL(new Blob([`import "${new URL("worker.js", import.meta.url)}";`], { type: "text/javascript" }));
 let page = "";
 let png = "";
 
@@ -133,7 +135,7 @@ function start() {
     history.replaceState(null, "", address);
     $("share").href = address;
   }
-  worker = new Worker("worker.js", { type: "module" });
+  worker = new Worker(ENGINE, { type: "module" });
   worker.onmessage = ({ data }) => {
     if (data.name) return working(data.name, data.done, data.all);
     stop();
