@@ -1,0 +1,37 @@
+# Every pair of projects in pairs.tsv that has no label there and scores 20 or more, of 18,502.
+# score	one	other	why
+99	nodeca/pako	trifectatechfoundation/zlib-rs	both are ports of zlib
+99	nikolaydubina/llama2.go	tairov/llama2.py	both are ports of llama2.c
+99	joshuaskelly/earcut-python	mapbox/earcut.hpp	both are ports of earcut
+99	mapbox/earcut	mrdoob/three.js	three.js, src/extras/lib/earcut.js: "copy of mapbox/earcut version 3.0.2"
+99	mapbox/earcut.hpp	mrdoob/three.js	the same copy of earcut
+99	joshuaskelly/earcut-python	mrdoob/three.js	the same copy of earcut
+99	jquery/esprima	mrdoob/three.js	three.js holds a copy of it, editor/js/libs/esprima.js
+99	Kronuz/esprima-python	mrdoob/three.js	the same copy of esprima
+99	acornjs/acorn	mrdoob/three.js	three.js holds a copy of it, editor/js/libs/acorn
+99	mapbox/delaunator	mapbox/earcut	earcut, src/earcut.js: "Adapted from delaunator's edge legalization."
+99	graphql-python/graphql-core	vektah/gqlparser	both follow graphql-js. gqlparser, readme.md: "written to mirror the graphql-js reference implementation"
+99	github/cmark-gfm	readthedocs/commonmark.py	commonmark.py is a port of commonmark.js, and the author of that wrote cmark too
+99	erincatto/box2d-lite	piqnt/planck.js	planck.js rewrites Box2D. box2d-lite, README.md: "This is the original version of the larger [Box2D]"
+99	ByteArena/box2d	erincatto/box2d-lite	a port of Box2D, and its original version
+99	docopt/docopt.cpp	docopt/docopt.go	both are ports of docopt
+99	paul-mannino/go-fuzzywuzzy	xdrop/fuzzywuzzy	both are ports of fuzzywuzzy
+99	dragonflydb/dragonfly	valkey-io/valkey	valkey is a fork of Redis, and dragonfly has files of Redis in src/redis
+99	akheron/jansson	jqlang/jq	both ship a number parser, src/dtoa.c and src/jv_dtoa.c: "The author of this software is David M. Gay."
+98	facebook/zstd	madler/zlib	zstd, zlibWrapper/gzread.c: "gzread.c -- zlib functions for reading gzip files"
+97	go-yaml/yaml	yaml/pyyaml	go-yaml is a port of libyaml, and the author of that wrote PyYAML too
+96	delfrrr/delaunator-cpp	mourner/delaunator-rs	both are ports of delaunator
+96	Kronuz/esprima-python	dop251/goja	not explained in either project. Names like parseLeftHandSideExpressionAllowCall and the wording of errors
+91	dop251/goja	jquery/esprima	not explained in either project, see the line above
+84	scrivo/highlight.php	toss/es-toolkit	highlight.php ships tools/lodash.cloneDeep.js: "lodash (Custom Build)", and es-toolkit has the same functions for its compatibility with lodash
+78	mapbox/delaunator	mapbox/earcut.hpp	earcut.hpp, include/mapbox/earcut.hpp: "from delaunator's edge legalization."
+77	kivikakk/comrak	readthedocs/commonmark.py	ports of cmark-gfm and commonmark.js, see above
+75	nol13/fuzzball.js	xdrop/fuzzywuzzy	both are ports of fuzzywuzzy
+67	nol13/fuzzball.js	paul-mannino/go-fuzzywuzzy	both are ports of fuzzywuzzy
+49	commonmark/commonmark.js	kivikakk/comrak	comrak is a port of cmark-gfm, and the author of cmark wrote commonmark.js too
+47	delfrrr/delaunator-cpp	mapbox/earcut.hpp	the same function of delaunator
+32	google/re2	le0pard/re2js	re2js, README.md: "RE2JS is the JavaScript port of RE2"
+31	mapbox/delaunator	mapbox/geojson-vt	nothing but the names of two packages in their build scripts
+23	erincatto/box2d-lite	markaren/threepp	nothing but four names, such as bodyA and vOut
+22	mapbox/delaunator	markaren/threepp	nothing but two names, maxTriangles and minRadius
+20	delfrrr/delaunator-cpp	markaren/threepp	nothing but steps of functions, 14 of 185

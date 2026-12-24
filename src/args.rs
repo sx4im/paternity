@@ -190,7 +190,7 @@ pub fn parse(args: &[String]) -> Result<Request, String> {
         }
         _ if when => return Err(format!("Give the rewrite and the original. {HINT}")),
         (Some(original), Some(rewrite)) if count == 2 => Command::Compare { original, rewrite },
-        _ => return Err(format!("Give two projects, the original first. This is {count}. {HINT}")),
+        _ => return Err(format!("paternity compares two projects, the original first. You gave {count}. {HINT}")),
     };
     Ok(request)
 }

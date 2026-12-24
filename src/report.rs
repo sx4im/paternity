@@ -215,7 +215,7 @@ impl Report {
         }
     }
 
-    /// One or two sentences that say what the verdict means.
+    /// What the verdict means. No text of the projects is in here.
     pub fn headline(&self) -> String {
         let strong = self.files.iter().filter(|f| f.strong).count();
         let same = match self.same_files {
@@ -236,7 +236,13 @@ impl Report {
             }
             Verdict::TooSmall => "There is too little distinctive code to tell.".into(),
         };
-        meaning + &same
+        let credited = self.defence.credits[1].iter().any(|c| !c.denied);
+        let but = if credited && self.score.verdict != Verdict::Match {
+            " But the rewrite mentions the original, so read what it says about it."
+        } else {
+            ""
+        };
+        meaning + &same + but
     }
 
     /// Order of the neighbouring twins: how many keep it, of how many.
@@ -797,21 +803,33 @@ pub(crate) mod tests {
         assert_eq!(r.defence.copyrights, [("Copyright (c) 2019 Ada Example".to_string(), false)]);
     }
 
+    /// Functions that no other project has.
+    fn own(tag: &str, n: usize) -> String {
+        let word = |i: usize| [i / 26 % 26, i % 26].map(|k| char::from(b'a' + k as u8)).iter().collect::<String>();
+        let function = |i: usize| {
+            let w = word(i * 11 + 5);
+            let number = i * 37 + 1001;
+            format!("def {tag}{w}Handler(self):\n    {tag}{w}State = self.{w}{tag}Count + {number}\n    return {tag}{w}State\n")
+        };
+        (0..n).map(function).collect()
+    }
+
+    #[test]
+    fn the_verdict_does_not_overlook_what_the_rewrite_says() {
+        let a = project("x/ring", &[("main.py", &own("alpha", 60))]);
+        let says = |readme: &str| {
+            let r = report(&a, &project("y/hoop", &[("app.py", &own("omega", 60)), ("README.md", readme)]));
+            assert_eq!(r.score.verdict, Verdict::NoMatch, "{:?}", r.score);
+            r.headline().ends_with(" But the rewrite mentions the original, so read what it says about it.")
+        };
+        assert!(says("# hoop\n\nA Python port of ring.\n"));
+        assert!(!says("# hoop\n\nA small library.\n"));
+        assert!(!says("# hoop\n\nWritten from scratch, not a port of ring.\n"));
+    }
+
     #[test]
     fn one_shared_file_is_a_partial_match() {
         // Both projects have plenty of code of their own, and one file in common.
-        let own = |tag: &str, n: usize| {
-            let word = |i: usize| [i / 26 % 26, i % 26].map(|k| char::from(b'a' + k as u8)).iter().collect::<String>();
-            (0..n)
-                .map(|i| {
-                    let w = word(i * 11 + 5);
-                    format!(
-                        "def {tag}{w}Handler(self):\n    {tag}{w}State = self.{w}{tag}Count + {}\n    return {tag}{w}State\n",
-                        i * 37 + 1001
-                    )
-                })
-                .collect::<String>()
-        };
         let (left, right) = (own("alpha", 400), own("omega", 400));
         let a = project("a", &[("main.py", &left), ("ring.c", ORIGINAL)]);
         let b = project("b", &[("app.py", &right), ("hole.py", REWRITE)]);

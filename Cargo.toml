@@ -5,10 +5,11 @@ edition = "2024"
 rust-version = "1.88"
 description = "A paternity test for code. Finds out whether a rewrite was derived from an original, even in another language."
 license = "Apache-2.0"
+repository = "https://github.com/OWNER/paternity"
 keywords = ["plagiarism", "license", "provenance", "clean-room", "forensics"]
 categories = ["command-line-utilities", "development-tools"]
 readme = "README.md"
-exclude = ["bench/*", "web/*", "npm/*", "wasm/*", ".github/*", "docs/img/*"]
+include = ["/src", "/data", "/assets", "/tests", "/LICENSE", "/README.md", "/CHANGELOG.md", "/SECURITY.md"]
 
 [workspace]
 members = ["wasm"]
