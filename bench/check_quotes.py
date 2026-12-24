@@ -2,8 +2,8 @@
 
 usage: python3 -I bench/check_quotes.py PAIRS REPOS
 
-A quote looks like  README.md: "exact words"  and is looked up in the second project of the row,
-or in the first if the second does not have the file. White space does not matter.
+A quote looks like  README.md: "exact words"  and is looked up in the second project of the row, then
+in the first. White space does not matter. One row can have several, with a semicolon between them.
 """
 
 import re
@@ -11,33 +11,35 @@ import sys
 from pathlib import Path
 
 
+def problem(name, words, projects, repos):
+    """What is wrong with a quote, if anything."""
+    paths = [Path(repos, p.split(":")[0].replace("/", "_"), name) for p in projects]
+    paths = [p for p in paths if p.is_file() and not p.is_symlink()]
+    texts = [" ".join(p.read_text(encoding="utf-8", errors="replace").split()) for p in paths]
+    if not texts:
+        return "no file " + name
+    return None if any(words in t for t in texts) else "not in the file: " + words
+
+
 def main(pairs, repos):
     checked, unquoted, bad = 0, 0, []
     for line in open(pairs, encoding="utf-8"):
         if line.startswith("#") or not line.strip():
             continue
-        kind, a, b, why = line.rstrip("\n").split("\t")
-        if kind not in ("port", "fork"):
+        # The lists with results have the score in the second column.
+        kind, *_, a, b, why = line.rstrip("\n").split("\t")
+        if kind not in ("port", "fork", "common"):
             continue
         if a.split(":")[0] == b.split(":")[0]:
             unquoted += 1
             continue
-        found = re.fullmatch(r'(\S+): "(.+)"', why)
-        if not found:
+        quotes = re.findall(r'(\S+): "(.+?)"(?=; |$)', why)
+        if not quotes:
             bad.append((a, b, "no quote"))
-            continue
-        name, words = found[1], " ".join(found[2].split())
-        for project in (b, a):
-            path = Path(repos, project.split(":")[0].replace("/", "_"), name)
-            if path.is_file() and not path.is_symlink():
-                text = " ".join(path.read_text(encoding="utf-8", errors="replace").split())
-                break
-        else:
-            bad.append((a, b, "no file " + name))
-            continue
-        if words not in text:
-            bad.append((a, b, "not in the file: " + words))
-        checked += 1
+        for name, words in quotes:
+            checked += 1
+            if wrong := problem(name, " ".join(words.split()), (b, a), repos):
+                bad.append((a, b, wrong))
     print(f"{checked} quotes checked, {unquoted} pairs inside one repository, {len(bad)} problems")
     for b in bad:
         print("  ", *b, sep="  ")

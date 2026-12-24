@@ -44,7 +44,8 @@ The third one is what paternity does.
 4. **Leave out what proves nothing** (`compare.rs`). A marker is worth more bits the fewer popular projects have it (`rarity.rs`). Below 8
    bits it doesn't count, which means that one family in 250 has it. Four other groups don't count either: names and wording that the
    original's documentation contains, names that both only call but don't define, numbered series after the first, and long lists of data.
-   The same goes for whatever a `--spec` or `--control` contains. Shared but uncounted markers are listed in the report under "For the
+   The same goes for whatever a `--spec` or `--control` contains, and in a specification a name can be written in words: "reset the insertion
+   mode" covers `resetInsertionMode`. Shared but uncounted markers are listed in the report under "For the
    defence".
 5. **Pair the functions** (`compare.rs`). Two functions can be twins if the markers that they share add up to 30 bits and to a quarter of what
    both contain. The best pairs choose first, and each function gets one twin at most. Then it counts how many neighbours among the twins come

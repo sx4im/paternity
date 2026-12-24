@@ -82,11 +82,13 @@ pub fn hash(kind: Kind, text: &str) -> u64 {
 
 /// Every phrase in a text that could be a marker of this kind.
 pub fn phrases(kind: Kind, words: &[&str], mut found: impl FnMut(u64)) {
+    // The words of a name are joined as in `words::canonical`.
+    let (joint, most) = if kind == Kind::Name { (b'_', 12) } else { (b' ', SHINGLE + 1) };
     for i in 0..words.len() {
         let mut h = start(kind);
-        for (n, w) in words[i..].iter().take(SHINGLE + 1).enumerate() {
+        for (n, w) in words[i..].iter().take(most).enumerate() {
             if n > 0 {
-                h = step(h, b' ');
+                h = step(h, joint);
             }
             h = w.bytes().fold(h, step);
             if n > 0 {

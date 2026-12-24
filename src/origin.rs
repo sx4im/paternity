@@ -167,9 +167,10 @@ pub fn credits(project: &Project, name: &str) -> (Vec<Credit>, Option<(String, u
 fn weight(path: &str) -> usize {
     let file = path.rsplit('/').next().unwrap_or("").to_lowercase();
     let starts = |names: &[&str]| names.iter().any(|n| file.starts_with(n));
-    if starts(&["readme"]) {
+    // `README.ja.md` repeats what `README.md` says.
+    if file.strip_prefix("readme").is_some_and(|rest| rest.is_empty() || rest.rfind('.') == Some(0)) {
         0
-    } else if starts(&["license", "licence", "copying", "copyright", "notice", "authors", "credits"]) {
+    } else if starts(&["readme", "license", "licence", "copying", "copyright", "notice", "authors", "credits"]) {
         1
     } else if file.contains(".") && crate::project::is_manifest(path) {
         2
@@ -748,6 +749,16 @@ mod tests {
         // The name of a format can mean anything, but it is there.
         assert_eq!(credits(&project(&[("README.md", "Reads TOML files.")]), "toml-lang/toml").1, Some(("README.md".into(), 1)));
         assert_eq!(credits(&project(&[("README.md", "Reads TOML files.")]), "toml").1, Some(("README.md".into(), 1)));
+    }
+
+    #[test]
+    fn a_translated_readme_comes_after_the_first_one() {
+        for translated in ["README.ja.md", "README_CN.md", "README-fr.md"] {
+            let p = project(&[(translated, "zlib port to JavaScript."), ("README.md", "Loosely based on zlib.")]);
+            let found: Vec<String> = credits(&p, "madler/zlib").0.into_iter().map(|c| c.path).collect();
+            assert_eq!(found.first().map(String::as_str), Some("README.md"), "{found:?}");
+        }
+        assert_eq!([weight("readme"), weight("docs/README.rst"), weight("README.zh-CN.md")], [0, 0, 1]);
     }
 
     #[test]

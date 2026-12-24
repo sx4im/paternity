@@ -16,13 +16,12 @@
 99	ByteArena/box2d	erincatto/box2d-lite	a port of Box2D, and its original version
 99	docopt/docopt.cpp	docopt/docopt.go	both are ports of docopt
 99	paul-mannino/go-fuzzywuzzy	xdrop/fuzzywuzzy	both are ports of fuzzywuzzy
-99	dragonflydb/dragonfly	valkey-io/valkey	valkey is a fork of Redis, and dragonfly has files of Redis in src/redis
-99	akheron/jansson	jqlang/jq	both ship a number parser, src/dtoa.c and src/jv_dtoa.c: "The author of this software is David M. Gay."
-98	facebook/zstd	madler/zlib	zstd, zlibWrapper/gzread.c: "gzread.c -- zlib functions for reading gzip files"
+99	facebook/zstd	madler/zlib	zstd, zlibWrapper/gzread.c: "gzread.c -- zlib functions for reading gzip files"
+98	dragonflydb/dragonfly	valkey-io/valkey	valkey is a fork of Redis, and dragonfly has files of Redis in src/redis
 97	go-yaml/yaml	yaml/pyyaml	go-yaml is a port of libyaml, and the author of that wrote PyYAML too
 96	delfrrr/delaunator-cpp	mourner/delaunator-rs	both are ports of delaunator
-96	Kronuz/esprima-python	dop251/goja	not explained in either project. Names like parseLeftHandSideExpressionAllowCall and the wording of errors
-91	dop251/goja	jquery/esprima	not explained in either project, see the line above
+96	Kronuz/esprima-python	dop251/goja	goja, README.md: "largely inspired by [otto]", whose parser has functions with the names of esprima's, such as parseLeftHandSideExpressionAllowCall
+91	dop251/goja	jquery/esprima	the same functions, see the line above
 84	scrivo/highlight.php	toss/es-toolkit	highlight.php ships tools/lodash.cloneDeep.js: "lodash (Custom Build)", and es-toolkit has the same functions for its compatibility with lodash
 78	mapbox/delaunator	mapbox/earcut.hpp	earcut.hpp, include/mapbox/earcut.hpp: "from delaunator's edge legalization."
 77	kivikakk/comrak	readthedocs/commonmark.py	ports of cmark-gfm and commonmark.js, see above
@@ -31,7 +30,6 @@
 49	commonmark/commonmark.js	kivikakk/comrak	comrak is a port of cmark-gfm, and the author of cmark wrote commonmark.js too
 47	delfrrr/delaunator-cpp	mapbox/earcut.hpp	the same function of delaunator
 32	google/re2	le0pard/re2js	re2js, README.md: "RE2JS is the JavaScript port of RE2"
-31	mapbox/delaunator	mapbox/geojson-vt	nothing but the names of two packages in their build scripts
+24	mapbox/delaunator	markaren/threepp	nothing but two names, maxTriangles and minRadius
 23	erincatto/box2d-lite	markaren/threepp	nothing but four names, such as bodyA and vOut
-22	mapbox/delaunator	markaren/threepp	nothing but two names, maxTriangles and minRadius
 20	delfrrr/delaunator-cpp	markaren/threepp	nothing but steps of functions, 14 of 185

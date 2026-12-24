@@ -94,6 +94,10 @@ def usual(rows, locus):
     return [round(float(x), 1) for x in np.quantile(parts, (0.1, 0.9))] if parts else [0.0, 0.0]
 
 
+def shown(score):
+    return min(99, max(1, round(score)))
+
+
 def main():
     rows = read(sys.argv[1])
     model = fit(rows)
@@ -132,7 +136,7 @@ def main():
                 f.write(f"    (Locus::{locus}, {usual(groups[0], locus)}, {usual(groups[1], locus)}),\n")
             f.write("];\n")
             for name, what, group in (("PORTS", "known ports", groups[0]), ("OTHERS", "independent projects that do the same job", groups[1])):
-                scores = sorted(min(99, max(1, round(r["score"]))) for r in group)
+                scores = sorted(shown(r["score"]) for r in group)
                 f.write(f"\n/// Scores of {what}. No score comes from a fit that has seen the project.\npub const {name}: [u8; {len(scores)}] = {scores};\n")
             # The same numbers as the constants above, or the check would fail on rounding.
             rounded = {x: tuple(np.round(p, 4) for p in model[x]) for x in LOCI}
@@ -146,7 +150,7 @@ def main():
         with open(os.path.join(root, "bench/results.tsv"), "w") as f:
             f.write("# Each pair scored by a fit that has seen neither project.\n# kind\tscore\toriginal\trewrite\t" + "\t".join(LOCI) + "\n")
             for r in rows:
-                f.write(f"{r['kind']}\t{r['score']:.0f}\t{r['names'][0]}\t{r['names'][1]}\t" + "\t".join(f"{x:.1f}" for x in r["index"]) + "\n")
+                f.write(f"{r['kind']}\t{shown(r['score'])}\t{r['names'][0]}\t{r['names'][1]}\t" + "\t".join(f"{x:.1f}" for x in r["index"]) + "\n")
 
 
 main()

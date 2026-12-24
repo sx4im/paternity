@@ -469,13 +469,20 @@ impl<'a> Side<'a> {
 struct Judge<'a> {
     original: &'a Project,
     specs: &'a [Project],
+    /// Names in a specification.
+    specified: HashSet<u64>,
     control_marks: HashSet<u64>,
 }
 
 impl<'a> Judge<'a> {
-    fn new(original: &'a Project, rules: &Rules<'a>) -> Self {
+    fn new(original: &Sample<'a>, rewrite: &Sample<'a>, rules: &Rules<'a>) -> Self {
+        let mut specified = HashSet::new();
+        if !rules.specs.is_empty() {
+            let names: HashSet<u64> = original.markers.iter().chain(&rewrite.markers).map(|m| m.alias).collect();
+            specified.extend(rules.specs.iter().flat_map(|s| s.spells(&names)));
+        }
         let control_marks = rules.controls.iter().flat_map(|p| &p.files).flat_map(|f| &f.reading.marks).map(|m| m.hash).collect();
-        Judge { original, specs: rules.specs, control_marks }
+        Judge { original: original.project, specs: rules.specs, specified, control_marks }
     }
 
     fn reason(&self, m: &Marker) -> Option<Reason> {
@@ -483,7 +490,7 @@ impl<'a> Judge<'a> {
             Some(Reason::Common)
         } else if self.original.public_names.contains(&m.alias) {
             Some(Reason::Documented)
-        } else if self.specs.iter().any(|s| s.public_names.contains(&m.alias)) {
+        } else if self.specified.contains(&m.alias) {
             Some(Reason::Specified)
         } else if self.control_marks.contains(&m.hash) {
             Some(Reason::Control)
@@ -550,7 +557,7 @@ fn borrowed(sides: [&Side; 2], pairs: &[Pair]) -> [BTreeSet<u32>; 2] {
 }
 
 pub fn compare<'a>(original: &'a Sample<'a>, rewrite: &'a Sample<'a>, rules: &Rules<'a>) -> Comparison {
-    let judge = Judge::new(original.project, rules);
+    let judge = Judge::new(original, rewrite, rules);
     let (mut a, mut b) = (Side::new(original, &judge), Side::new(rewrite, &judge));
     let joined = join(&a, &b);
     // What is an enum in one language is often a string in another. One of them is enough.
@@ -1125,6 +1132,18 @@ def flushTail(pendingBuffer, drainLimit):
         let c = run_with(&a, &b, &[], &Rules { controls: &[], specs: &wording });
         assert_eq!(all(&c, Locus::Messages), (0, 0));
         assert_eq!(shared(&a, &c, Kind::Text, Some(Reason::Specified)).len(), 1);
+    }
+
+    #[test]
+    fn a_specification_can_write_names_in_words() {
+        let (a, b) = (project("a", &[("buf.c", LIST_C)]), project("b", &[("buf.py", LIST_PY)]));
+        let text = "To drain the limit, move the spill-index to the Cursor\nslot.";
+        let spec = [project("spec", &[("rfc.txt", text)])];
+        let c = run_with(&a, &b, &[], &Rules { controls: &[], specs: &spec });
+        assert_eq!(shared(&a, &c, Kind::Name, Some(Reason::Specified)), ["cursor_slot", "drain_limit", "spill_index"]);
+        // Not in the documentation of the original, where words that happen to follow each other are no name.
+        let a = project("a", &[("buf.c", LIST_C), ("README.md", text)]);
+        assert_eq!(shared(&a, &run(&a, &b), Kind::Name, Some(Reason::Documented)), [""; 0]);
     }
 
     /// Twelve files that have nothing to do with each other.

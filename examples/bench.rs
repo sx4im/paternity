@@ -108,7 +108,8 @@ fn main() {
     let table = Table::parse(include_bytes!("../data/rarity.bin")).unwrap();
     let list = std::fs::read_to_string(pairs).unwrap();
     let rows: Vec<Vec<&str>> = list.lines().filter(|l| !l.starts_with('#') && !l.is_empty()).map(|l| l.split('\t').collect()).collect();
-    let mut names: Vec<&str> = rows.iter().flat_map(|r| [r[1], r[2]]).collect();
+    // A row is a labelled pair, or a project and its commit.
+    let mut names: Vec<&str> = rows.iter().flat_map(|r| if r.len() > 2 { &r[1..3] } else { &r[..1] }).copied().collect();
     names.sort_unstable();
     names.dedup();
     let started = std::time::Instant::now();

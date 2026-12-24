@@ -238,9 +238,9 @@ impl Report {
                 format!("{} files share code. Apart from them there is too little to connect the two projects.", term::number(self.strong))
             }
             Verdict::Inconclusive if self.score.only_names() => {
-                "Only names match, which also happens when two projects follow the same standard. On the command line, --spec takes its \
-                 text, and then its words no longer count."
-                    .into()
+                let given = self.defence.aside.iter().any(|a| a.reason == Reason::Specified);
+                let hint = if given { "" } else { " On the command line, --spec takes its text, and then its words no longer count." };
+                format!("Only names match, which also happens when two projects follow the same standard.{hint}")
             }
             Verdict::Inconclusive => "There are traces of a common origin, but too few to tell.".into(),
             Verdict::NoMatch => {
@@ -917,6 +917,10 @@ pub(crate) mod tests {
         let r = report(&a, &project("b", &[("aes.py", &(py + &own("omega", 12)))]));
         assert_eq!(r.score.verdict, Verdict::Inconclusive, "{:?}", r.score);
         assert!(r.headline().starts_with("Only names match") && r.headline().contains("--spec"), "{}", r.headline());
+        // Whoever gave one needs no such advice.
+        let mut r = r;
+        r.defence.aside.push(Aside { reason: Reason::Specified, count: 1, examples: vec!["MixColumns".into()] });
+        assert_eq!(r.headline(), "Only names match, which also happens when two projects follow the same standard.");
     }
 
     #[test]

@@ -6,8 +6,10 @@
 | `results.tsv` | the score of each pair, by a fit that has seen neither of its projects |
 | `validation.tsv` | 64 more pairs, scored once, after the score was frozen |
 | `commits.tsv` | the commit of every project in these lists |
+| `unexpected.tsv` | pairs that share code although `pairs.tsv` doesn't say so |
+| `matches.tsv` | what matches among 394 other projects, and why |
+| `others.tsv` | these 394 projects with their commits |
 | `versions.tsv` | 23 statements of ports about the version that they follow |
-| `unexpected.tsv` | pairs that share code although neither is a port of the other |
 | `cleanroom/` | nine libraries that an AI wrote again from their documentation only |
 
 ## Labels
@@ -42,16 +44,30 @@ used on them once.
 | 32 independent pairs | 0 | 1 | 0 | 31 |
 
 The two misses are `vercel-labs/just-bash` with its Elixir port (14) and `boltdb/bolt` with `jammdb` (2), which "started life
-as a Rust port" and has moved far away since. The independent pair with 61 is two Go libraries for MP4 files that both quote the
-ISO standard in their comments. `--spec` exists for that.
+as a Rust port" and has moved far away since. The independent pair with 61 is two Go libraries for MP4 files. They share
+the names of the ISO standard, and their comments link to the same page.
 
 ## Projects that have nothing to do with each other
 
-Comparing every project of `pairs.tsv` with every other gives 18,502 pairs without a label. 24 of them score 80 or more, and
-each of these shares real code. three.js ships a copy of earcut, jansson and jq both contain David Gay's number parser from
-1991, and highlight.php carries a file of lodash. `unexpected.tsv` lists them with the place.
+Comparing every project of `pairs.tsv` with every other gives 18,502 pairs without a label. 23 of them score 80 or more, and
+each of these shares real code. three.js ships a copy of earcut, for example, and highlight.php carries a file of lodash.
+`unexpected.tsv` lists them with the place.
 
-The same pairs served for a second rule. Two unrelated projects can share one file, and the report then says PARTIAL. A pair of
+394 more projects turned up in the search for the 64 pairs. They had no part in making the score. Compared with each other they give
+77,421 pairs, of which 90 match:
+
+| | |
+|---|---|
+| 75 | One project says that it comes from the other. |
+| 12 | Both have code from a third project, such as two ports of FPDF. |
+| 1 | They have whole comments in common, word for word, and don't say why. |
+| 2 | Mistakes. Two NES emulators explain the processor's instructions in the words of the same reference (84), and two HTML parsers have the names and the order of the HTML standard (99). |
+
+`matches.tsv` has the reason for each. `--spec` helps with the second mistake: with the text of the HTML standard, the two parsers go from
+99 to 35, while justjshtml and its port to Swift stay at 99. Most of these pairs don't even do the same job, so this is easier than telling rivals apart. It
+was done with the current version, after the changes below.
+
+The 18,502 pairs served for a second rule. Two unrelated projects can share one file, and the report then says PARTIAL. A pair of
 files counts if it shares 20 markers and a quarter of those of the smaller file, and if these include 5 comments, or 10
 functions with the same steps and 3 other markers, or 60 functions with the same steps. Names alone never do: files that
 implement one standard share a hundred of them.
@@ -87,15 +103,25 @@ lack some of an earlier one.
 
 ## What was changed after the check
 
-The numbers above are those of the frozen score. Later changes touch how files are read, never the constants:
+The numbers above are those of the frozen score. Its constants are still the same, but what is read and counted has changed since:
 
-1. Type declarations (`.d.ts`, `.pyi`) that repeat a source file next to them count as generated, not as documentation.
-2. A package overview counts as documentation: the package comment in Go, `//!` in `lib.rs`, the docstring of `__init__.py`.
-3. JavaScript with Flow types is read with its types.
-4. Ties between functions are broken the same way on every platform.
+| Now | Because |
+|---|---|
+| All files that both projects have copied are left out | It used to be one at most, and two unrelated projects that both ship `json.hpp`, `stb_truetype.h` or a generated parser got a 99 |
+| Names alone reach 79 at most | Two implementations of AES share the names of the standard |
+| The words of a link in a comment don't count | Two libraries for MP4 files link to the same page |
+| The name of an imported package is no message | Two projects that import the same package share it |
+| Messages and comments that the original's documentation quotes are taken out of the total too | Only the shared ones were, which made the share too small |
+| `.d.ts` and `.pyi` files that repeat a source file are generated, package overviews are documentation, and JavaScript with Flow types is read with its types | `when` found 18 of the 23 versions before that |
+| Scripts of build tools are generated, licence files in bundled folders are documentation, `com/example/` and Haskell's `src/Test/` are code | They were taken for something else |
+| Quotes that open no string, PHP between its marks, and what follows `#[cfg(test)] mod tests;` are read correctly | Parts of files were lost |
+| Ties between functions are broken the same way on every computer | One came out differently in the native program and in WebAssembly |
 
-The first three came from `paternity when`, which found the stated version in 18 of 23 cases before them. They change no score
-of the 64 pairs. Of the 180 pairs they change one by more than a point: React and Preact go from 9 to 20.
+One of the 64 pairs has another verdict since: the two MP4 libraries went from 61 to 8. The other scores that moved are three ports, from 68 to
+62, from 45 to 46 and from 14 to 17. Among the 180 pairs, no port and no independent pair has another verdict, and React and Preact moved
+the most, from 9 to 19.
+
+Both lists were known when these changes were made, so that second result proves less than the first.
 
 ## How common a name is
 
@@ -112,6 +138,7 @@ There is no source code in it.
 ```
 python3 -I bench/check_quotes.py bench/pairs.tsv REPOS
 cargo run --release --example bench -- counts bench/pairs.tsv REPOS counts.tsv
+cargo run --release --example bench -- cross bench/others.tsv REPOS all.tsv
 python3 bench/calibrate.py counts.tsv
 python3 bench/versions.py
 ```

@@ -191,12 +191,24 @@ impl Project {
 
     /// Which of these phrases the documentation contains, word for word.
     pub fn mentions(&self, phrases: &HashSet<u64>) -> HashSet<u64> {
+        self.search(phrases, &[Kind::Text, Kind::Comment], &[])
+    }
+
+    /// Which of these names a specification has, as a name or in words: "reset the insertion mode" for
+    /// `resetInsertionMode`.
+    pub fn spells(&self, names: &HashSet<u64>) -> HashSet<u64> {
+        let mut found = self.search(names, &[Kind::Name], &["a", "an", "the"]);
+        found.extend(names.intersection(&self.public_names));
+        found
+    }
+
+    fn search(&self, wanted: &HashSet<u64>, kinds: &[Kind], skipped: &[&str]) -> HashSet<u64> {
         let mut found = HashSet::new();
         for document in self.public_words.split('|') {
-            let words: Vec<&str> = document.split_ascii_whitespace().collect();
-            for kind in [Kind::Text, Kind::Comment] {
-                marks::phrases(kind, &words, |h| {
-                    if phrases.contains(&h) {
+            let words: Vec<&str> = document.split_ascii_whitespace().filter(|w| !skipped.contains(w)).collect();
+            for kind in kinds {
+                marks::phrases(*kind, &words, |h| {
+                    if wanted.contains(&h) {
                         found.insert(h);
                     }
                 });
