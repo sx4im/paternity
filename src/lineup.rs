@@ -4,11 +4,12 @@ use crate::DISCLAIMER;
 use crate::compare::{Comparison, Reason};
 use crate::excerpt::flat;
 use crate::json::{SCHEMA, Value, verdict_id};
+use crate::left_out::LeftOut;
 use crate::marks::Kind;
 use crate::project::Project;
 use crate::report::Report;
 use crate::score::Verdict;
-use crate::term::{columns, fit, number, pad};
+use crate::term::{columns, fit, number, pad, wrap};
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -27,12 +28,14 @@ pub struct Candidate {
     /// Those that no other candidate shares.
     pub alone: usize,
     pub examples: Vec<String>,
+    pub left_out: LeftOut,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lineup {
     pub rewrite: String,
     pub commit: Option<String>,
+    pub left_out: LeftOut,
     /// Closest first.
     pub candidates: Vec<Candidate>,
     /// Markers that the rewrite shares with at least one of them.
@@ -83,13 +86,14 @@ impl Seen {
             shared: marks.len(),
             alone: 0,
             examples: Vec::new(),
+            left_out: party.left_out.clone(),
         };
         Seen { candidate, marks }
     }
 }
 
 impl Lineup {
-    pub fn new(rewrite: String, commit: Option<String>, seen: Vec<Seen>) -> Lineup {
+    pub fn new(rewrite: &Project, seen: Vec<Seen>) -> Lineup {
         let mut holders: HashMap<u64, u32> = HashMap::new();
         seen.iter().flat_map(|s| &s.marks).for_each(|m| *holders.entry(m.hash).or_default() += 1);
         let mut candidates: Vec<Candidate> = seen
@@ -108,7 +112,19 @@ impl Lineup {
         // All that match have about the same score. The source has most of what the rewrite shares with its relatives.
         let rank = |c: &Candidate| (c.verdict == Verdict::Match, if c.verdict == Verdict::Match { c.shared } else { 0 }, c.score, c.shared);
         candidates.sort_by(|a, b| rank(b).cmp(&rank(a)).then(a.name.cmp(&b.name)));
-        Lineup { rewrite, commit, candidates, all: holders.len() }
+        Lineup {
+            rewrite: rewrite.name.clone(),
+            commit: rewrite.commit.clone(),
+            left_out: rewrite.left_out.shown(),
+            candidates,
+            all: holders.len(),
+        }
+    }
+
+    /// A line for each project that was not compared as a whole.
+    fn left_out(&self, name: &dyn Fn(&str) -> String) -> Vec<String> {
+        let candidates = self.candidates.iter().map(|c| (&c.name, &c.left_out));
+        [(&self.rewrite, &self.left_out)].into_iter().chain(candidates).filter_map(|(who, left)| left.line(who, name)).collect()
     }
 
     /// What the lineup says, in one or two sentences.
@@ -172,10 +188,16 @@ impl Lineup {
         for c in self.candidates.iter().filter(|c| !c.examples.is_empty()) {
             let _ = writeln!(out, "\n  Only {} has these too:\n    {}", fit(&c.name, width / 2), fit(&c.examples.join(", "), width - 4));
         }
+        let say = |out: &mut String, text: &str| wrap(text, width - 4).iter().for_each(|line| _ = writeln!(out, "  {line}"));
         out.push('\n');
-        crate::term::wrap(&self.headline(), width - 4).iter().for_each(|line| _ = writeln!(out, "  {line}"));
+        say(&mut out, &self.headline());
         out.push('\n');
-        crate::term::wrap(DISCLAIMER, width - 4).iter().for_each(|line| _ = writeln!(out, "  {line}"));
+        let left_out = self.left_out(&str::to_string);
+        left_out.iter().for_each(|line| say(&mut out, line));
+        if !left_out.is_empty() {
+            out.push('\n');
+        }
+        say(&mut out, DISCLAIMER);
         out
     }
 
@@ -199,7 +221,9 @@ impl Lineup {
             let examples: Vec<String> = c.examples.iter().map(|e| code(e)).collect();
             let _ = write!(out, "\nOnly {} has these too: {}\n", code(&c.name), examples.join(", "));
         }
-        let _ = write!(out, "\n{}\n\n{DISCLAIMER}\n", self.sentence(&code));
+        let _ = writeln!(out, "\n{}", self.sentence(&code));
+        self.left_out(&code).iter().for_each(|line| _ = writeln!(out, "\n{line}"));
+        let _ = writeln!(out, "\n{DISCLAIMER}");
         out
     }
 
@@ -216,13 +240,17 @@ impl Lineup {
                 ("shared", Value::Int(c.shared as u64)),
                 ("shared_only_with_this_one", Value::Int(c.alone as u64)),
                 ("examples", Value::List(c.examples.iter().map(|e| text(e)).collect())),
+                ("not_compared", c.left_out.json()),
             ])
         });
         Value::Map(vec![
             ("paternity", text(env!("CARGO_PKG_VERSION"))),
             ("schema", Value::Int(u64::from(SCHEMA))),
             ("note", text(crate::json::NOTE)),
-            ("rewrite", Value::Map(vec![("name", text(&self.rewrite)), ("commit", maybe(&self.commit))])),
+            (
+                "rewrite",
+                Value::Map(vec![("name", text(&self.rewrite)), ("commit", maybe(&self.commit)), ("not_compared", self.left_out.json())]),
+            ),
             ("meaning", text(&self.headline())),
             ("candidates", Value::List(candidates.collect())),
         ])
@@ -234,11 +262,21 @@ impl Lineup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::left_out::Why;
 
     fn seen(name: &str, score: u8, marks: &[&str]) -> Seen {
         let verdict = if score >= 80 { Verdict::Match } else { Verdict::NoMatch };
-        let candidate =
-            Candidate { name: name.into(), commit: None, score, verdict, twins: 7, shared: marks.len(), alone: 0, examples: vec![] };
+        let candidate = Candidate {
+            name: name.into(),
+            commit: None,
+            score,
+            verdict,
+            twins: 7,
+            shared: marks.len(),
+            alone: 0,
+            examples: vec![],
+            left_out: LeftOut::default(),
+        };
         let mark = |m: &&str| Mark { hash: crate::marks::hash(Kind::Name, m), bits: 11.0, kind: Kind::Name, text: m.to_string() };
         Seen { candidate, marks: marks.iter().map(mark).collect() }
     }
@@ -250,7 +288,9 @@ mod tests {
     fn lineup(list: &[(&str, u8, std::ops::Range<usize>)]) -> Lineup {
         let list: Vec<(&str, u8, Vec<String>)> = list.iter().map(|(n, s, r)| (*n, *s, words(r.start, r.end))).collect();
         let seen = list.iter().map(|(n, s, w)| seen(n, *s, &w.iter().map(String::as_str).collect::<Vec<_>>())).collect();
-        Lineup::new("the/rewrite".into(), Some("0123456789".into()), seen)
+        let mut rewrite = Project::new("the/rewrite");
+        rewrite.commit = Some("0123456789".into());
+        Lineup::new(&rewrite, seen)
     }
 
     #[test]
@@ -300,8 +340,31 @@ mod tests {
     }
 
     #[test]
+    fn says_what_was_left_out() {
+        let mut l = lineup(&[("a/one", 99, 0..12), ("a/two", 1, 0..0)]);
+        assert!([l.text(90), l.markdown()].iter().all(|out| !out.contains("Not compared")));
+        assert_eq!(l.json().matches("\"not_compared\": []").count(), 3);
+        l.left_out.add(Why::Vendored, "vendor");
+        l.candidates[1].left_out.add(Why::Submodule, "zlib");
+        let text = l.text(90);
+        let want =
+            "\n\n  Not compared in the/rewrite: 1 bundled file (vendor)\n  Not compared in a/two: 1 submodule (zlib)\n\n  This measures";
+        assert!(text.contains(want), "{text}");
+        let markdown = l.markdown();
+        assert!(
+            markdown.contains("\n\nNot compared in `the/rewrite`: 1 bundled file (`vendor`)\n\nNot compared in `a/two`: "),
+            "{markdown}"
+        );
+        let json = l.json();
+        assert!(json.find("\"name\": \"vendor\"") < json.find("\"name\": \"zlib\""), "{json}");
+        assert_eq!(json.matches("\"not_compared\": []").count(), 1);
+    }
+
+    #[test]
     fn names_of_strangers_stay_in_code_spans() {
-        let l = lineup(&[("a/`x`<b>|", 99, 0..12), ("@someone/two", 3, 0..1)]);
+        let mut l = lineup(&[("a/`x`<b>|", 99, 0..12), ("@someone/two", 3, 0..1)]);
+        l.left_out.add(Why::Vendored, "<b>`@someone");
+        l.candidates[0].left_out.add(Why::Vendored, "<b>`@someone");
         let out = l.markdown();
         // Nothing foreign is outside of a code span, so nothing links, mentions or breaks the table.
         let bare = crate::markdown::tests::without_code(&out);

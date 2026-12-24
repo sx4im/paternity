@@ -34,7 +34,7 @@ fn main() -> io::Result<()> {
                 let data = block(&mut input)?;
                 let mut p = Project::new("");
                 p.add(&String::from_utf8_lossy(&path), &data);
-                for m in p.files.iter().filter(|f| !f.test).flat_map(|f| &f.reading.marks) {
+                for m in p.files.iter().flat_map(|f| &f.reading.marks) {
                     family.insert((m.kind as u8, m.hash as u32));
                 }
             }

@@ -39,7 +39,8 @@ export class GitError extends Error {}
  * How the requests of the engine reach a host:
  *
  * - `open({ text, url, reference, name, most })` returns `{ fetched, name, commit, files }`, where `files`
- *   is a sorted list of `[path, size]`. A file larger than `most` will not be read.
+ *   is a sorted list of `[path, size]`. A file larger than `most` will not be read. A path with a slash at its end is a
+ *   folder that nobody could look into.
  * - `read(indexes)` returns the bytes of these files, or null for a file that can't be read.
  * - `write(file, text)` writes a report.
  * - `tags({ text, url })` returns the names of all tags.

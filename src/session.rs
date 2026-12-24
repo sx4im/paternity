@@ -7,12 +7,14 @@ use crate::excerpt::clean;
 use crate::history::History;
 use crate::html;
 use crate::json;
+use crate::left_out::Why;
 use crate::lineup::{Candidate, Lineup, Seen};
 use crate::markdown;
 use crate::picture;
 use crate::project::{MAX_FILE, Project, wants};
 use crate::rarity::Table;
 use crate::report::Report;
+use crate::roles::{Filled, is_installed};
 use crate::score::Verdict;
 use crate::source::Source;
 use crate::term::{self, Style};
@@ -27,7 +29,8 @@ pub struct Opened {
     pub fetched: bool,
     pub name: String,
     pub commit: Option<String>,
-    /// Paths inside the project with their size, in a stable order.
+    /// Paths inside the project with their size, in a stable order. One with a slash at its end is a folder that nobody could
+    /// look into: a submodule, or on this machine a folder that is locked.
     pub files: Vec<(String, u64)>,
 }
 
@@ -211,7 +214,7 @@ async fn history<H: Host>(
     }
     let unread = unread.into_iter().map(|(i, why)| (releases[i].clone(), why)).collect();
     let tried = seen.into_iter().map(|(i, s)| (releases[i].clone(), s)).collect();
-    let history = History::new([remote.name.clone(), rewrite.name.clone()], rewrite.commit.clone(), releases.len(), tried, unread);
+    let history = History::new(&remote.name, &rewrite, releases.len(), tried, unread);
     print(request, terminal, host, o, &|format, width| match format {
         Format::Json => history.json(),
         Format::Markdown => history.markdown(),
@@ -257,7 +260,7 @@ async fn line_up<H: Host>(
         let comparison = compare(&Sample::new(&original, &table), &sample, &rules);
         seen.push(Seen::new(&Report::new(&original, &rewrite, &comparison, table.families()), &comparison, &original, false));
     }
-    let lineup = Lineup::new(rewrite.name.clone(), rewrite.commit.clone(), seen);
+    let lineup = Lineup::new(&rewrite, seen);
     print(request, terminal, host, o, &|format, width| match format {
         Format::Json => lineup.json(),
         Format::Markdown => lineup.markdown(),
@@ -353,13 +356,26 @@ pub async fn load<H: Host>(host: &mut H, source: &Source) -> Result<Project, Str
     let (opened, places) = open(host, source, MAX_FILE as u64).await?;
     let mut project = Project::new(&opened.name);
     project.commit = opened.commit.clone();
-    let (wanted, rest): (Vec<usize>, Vec<usize>) = (0..opened.files.len()).partition(|i| wants(&opened.files[*i].0, opened.files[*i].1));
-    for i in rest {
-        project.skip(&opened.files[i].0, opened.files[i].1);
+    let filled = Filled::find(&opened.files);
+    let mut wanted = Vec::new();
+    for (i, (path, size)) in opened.files.iter().enumerate() {
+        if let Some(folder) = path.strip_suffix('/') {
+            project.left_out.add(if opened.fetched { Why::Submodule } else { Why::Unreadable }, folder);
+        } else if let Some(folder) = filled.holding(path) {
+            project.left_out.add(Why::Generated, folder);
+        } else if wants(path, *size) {
+            wanted.push(i);
+        } else {
+            project.skip(path, *size);
+        }
     }
-    project.counts.unreadable = in_batches(host, &opened, &places, &wanted, |files| project.add_all(files)).await?;
+    for i in in_batches(host, &opened, &places, &wanted, |files| project.add_all(files)).await? {
+        project.left_out.add(Why::Unreadable, &opened.files[i].0);
+    }
     if project.files.is_empty() {
-        return Err(format!("There is no source code in {} that paternity can read.", clean(&source.text)));
+        let left_out = project.left_out.shown().words(&str::to_string);
+        let left_out = if left_out.is_empty() { left_out } else { format!(" It left out {left_out}.") };
+        return Err(format!("There is no source code in {} that paternity compares.{left_out}", clean(&source.text)));
     }
     project.finish();
     Ok(project)
@@ -368,9 +384,12 @@ pub async fn load<H: Host>(host: &mut H, source: &Source) -> Result<Project, Str
 async fn load_spec<H: Host>(host: &mut H, source: &Source) -> Result<Project, String> {
     let (opened, places) = open(host, source, MAX_SPEC).await?;
     let mut project = Project::new(&opened.name);
-    let wanted: Vec<usize> = (0..opened.files.len()).filter(|i| opened.files[*i].1 <= MAX_SPEC).collect();
+    let filled = Filled::find(&opened.files);
+    let part =
+        |(path, size): &(String, u64)| *size <= MAX_SPEC && !path.ends_with('/') && !is_installed(path) && filled.holding(path).is_none();
+    let wanted: Vec<usize> = (0..opened.files.len()).filter(|i| part(&opened.files[*i])).collect();
     in_batches(host, &opened, &places, &wanted, |files| files.iter().for_each(|(path, bytes)| project.add_spec(path, bytes))).await?;
-    if project.counts.docs == 0 {
+    if project.prose.is_empty() {
         return Err(format!("There is no text in {} that could be a specification.", clean(&source.text)));
     }
     project.finish();
@@ -383,13 +402,13 @@ async fn in_batches<H: Host>(
     places: &[usize],
     wanted: &[usize],
     mut take: impl FnMut(Vec<(String, Vec<u8>)>),
-) -> Result<usize, String> {
+) -> Result<Vec<usize>, String> {
     let size: u64 = wanted.iter().map(|i| opened.files[*i].1).sum();
     if size > MAX_SUM {
         let name = clean(&opened.name);
         return Err(format!("{name} holds {} MB of code and text, too much for one test. Name a folder in it.", size / 1_000_000));
     }
-    let (mut rest, mut unreadable) = (wanted, 0);
+    let (mut rest, mut unreadable) = (wanted, Vec::new());
     while !rest.is_empty() {
         let mut size = 0;
         let fits = |i: &&usize| {
@@ -399,9 +418,13 @@ async fn in_batches<H: Host>(
         let count = rest.iter().take_while(fits).count().max(1);
         let (now, later) = rest.split_at(count);
         let there: Vec<usize> = now.iter().map(|i| places[*i]).collect();
-        let bytes = host.read(&there).await?;
-        let files: Vec<_> = now.iter().zip(bytes).filter_map(|(i, b)| Some((opened.files[*i].0.clone(), b?))).collect();
-        unreadable += now.len() - files.len();
+        let mut files = Vec::new();
+        for (i, bytes) in now.iter().zip(host.read(&there).await?) {
+            match bytes {
+                Some(bytes) => files.push((opened.files[*i].0.clone(), bytes)),
+                None => unreadable.push(*i),
+            }
+        }
         take(files);
         rest = later;
     }
@@ -459,6 +482,7 @@ mod tests {
         f.projects.insert("names.txt".into(), files(&[("names.txt", "best_so_far steiner_flag pruned_total")]));
         f.projects.insert("empty".into(), files(&[("notes.bin", "x")]));
         f.projects.insert("locked".into(), files(&[("ring.c", ORIGINAL), ("locked.c", "x"), ("vendor/a.c", "x"), ("core/", "")]));
+        f.projects.insert("bundle".into(), files(&[("test/a.c", "x"), ("vendor/a.c", "x"), ("README", "x")]));
         f.projects.insert("long".into(), files(&[(&("x/".repeat(2047) + "a.c"), "")]));
         f
     }
@@ -518,9 +542,44 @@ mod tests {
     }
 
     #[test]
-    fn counts_what_it_could_not_read() {
+    fn names_what_it_could_not_read() {
         let (o, _) = go("locked new");
-        assert!(o.out.contains("Not compared in locked: 1 bundled file (vendor), 1 submodule (core), 1 unreadable file"), "{}", o.out);
+        let left = "Not compared in locked: 1 bundled file (vendor), 2 unreadable files or folders (core, locked.c)";
+        assert!(o.out.contains(left), "{}", o.out);
+        // In a repository from the web, such a folder is a submodule.
+        let mut host = fake();
+        host.projects.insert("a/ring".into(), host.projects["locked"].clone());
+        let o = run_now(&["a/ring".into(), "new".into()], Terminal { color: false, width: 200 }, &mut host);
+        let left = "Not compared in ring: 1 bundled file (vendor), 1 submodule (core), 1 unreadable file or folder (locked.c)";
+        assert!(o.out.contains(left), "{}", o.out);
+        let (o, _) = go("bundle new");
+        let (code, said) =
+            (2, "There is no source code in bundle that paternity compares. It left out 1 test file (test), 1 bundled file (vendor).\n");
+        assert_eq!((o.code, o.err.as_str()), (code, said));
+    }
+
+    #[test]
+    fn nothing_is_read_that_a_tool_has_put_there() {
+        let mut host = fake();
+        let packages = [
+            "env/bin/activate.c",
+            "env/pyvenv.cfg",
+            "node_modules/x/LICENSE",
+            "node_modules/x/package.json",
+            "target/CACHEDIR.TAG",
+            "target/x.md",
+        ];
+        host.projects.get_mut("old").unwrap().extend(packages.map(|p| (p.to_string(), b"Copyright 2020 Somebody".to_vec())));
+        let run = |host: &mut Fake, line: &str| {
+            let args: Vec<String> = line.split_whitespace().map(String::from).collect();
+            run_now(&args, Terminal { color: false, width: 200 }, host)
+        };
+        let o = run(&mut host, "old new");
+        assert!(o.out.contains("Not compared in old: 2 bundled files (node_modules), 4 generated files (env, target)"), "{}", o.out);
+        assert_eq!(host.reads, ["ring.c", "LICENSE", "hole.py", "package.json"]);
+        host.reads.clear();
+        run(&mut host, "old new --spec old");
+        assert_eq!(host.reads[4..], ["ring.c", "logo.png", "LICENSE"]);
     }
 
     #[test]

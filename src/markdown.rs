@@ -5,7 +5,7 @@
 
 use crate::report::{LEFT_OUT, Match, Party, Report, Spot, Topic};
 use crate::score::Verdict;
-use crate::term::{number, odds, percent};
+use crate::term::{number, odds, percent, some};
 
 pub fn render(r: &Report) -> String {
     let mut out = format!("<!-- {} -->\n", crate::MADE_WITH);
@@ -20,7 +20,9 @@ pub fn render(r: &Report) -> String {
         line(&format!("- {} {}", code(&p.name), describe(p)));
     }
     line(&format!("\n{}\n", r.headline()));
+    let left_out = r.parties.iter().filter_map(|p| p.left_out.line(&p.name, &code));
     if r.score.verdict == Verdict::TooSmall {
+        left_out.for_each(|text| line(&format!("{text}\n")));
         line(&format!("<sub>{}</sub>", crate::DISCLAIMER));
         return out;
     }
@@ -114,12 +116,7 @@ pub fn render(r: &Report) -> String {
         let examples = if examples.is_empty() { String::new() } else { format!(": {}", examples.join(", ")) };
         line(&format!("- {} shared but not counted, because {}{examples}", number(a.count), a.reason.label()));
     }
-    for p in &r.parties {
-        let files = p.not_compared(code);
-        if !files.is_empty() {
-            line(&format!("- Not compared in {}: {files}", code(&p.name)));
-        }
-    }
+    left_out.for_each(|text| line(&format!("- {text}")));
     if r.trimmed {
         line(&format!("- {LEFT_OUT}"));
     }
@@ -135,7 +132,7 @@ fn describe(p: &Party) -> String {
     let languages: Vec<&str> = p.languages.iter().take(3).map(|l| l.0).collect();
     let lines: usize = p.languages.iter().map(|l| l.1).sum();
     let commit = p.commit.as_deref().map_or(String::new(), |c| format!(", commit {}", code(&c.chars().take(7).collect::<String>())));
-    format!("({}, {} lines{commit})", languages.join(", "), number(lines))
+    format!("({}, {}{commit})", languages.join(", "), some(lines, "line"))
 }
 
 /// A code span that shows a text as it is, also in a table.
@@ -158,6 +155,7 @@ pub fn code(text: &str) -> String {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::left_out::Why;
     use crate::report::tests::example;
 
     /// A text without its code spans.
@@ -231,7 +229,7 @@ pub mod tests {
         r.defence.credits[1][0].path = evil.into();
         r.defence.copyrights[0].0 = evil.into();
         r.defence.aside[0].examples = vec![evil.into()];
-        (r.parties[1].counts.vendored, r.parties[1].vendored_in) = (1, vec![evil.into()]);
+        r.parties[1].left_out.add(Why::Vendored, evil);
         let text = render(&r);
         // Without the code spans nothing of it is left.
         let bare = without_code(&text);

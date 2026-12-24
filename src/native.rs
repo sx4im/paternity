@@ -123,27 +123,26 @@ fn folder(root: &Path) -> std::io::Result<(Opened, Vec<PathBuf>)> {
     let mut found: Vec<(String, u64, PathBuf)> = Vec::new();
     let mut open = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, prefix)) = open.pop() {
-        let entries = match fs::read_dir(&dir) {
+        let entries: Vec<fs::DirEntry> = match fs::read_dir(&dir).and_then(Iterator::collect) {
             Ok(entries) => entries,
             Err(e) if prefix.is_empty() => return Err(e),
-            // Listed like this, it counts as a file that can't be read.
+            // The slash at its end says that nobody could look into it.
             Err(_) => {
-                found.push((prefix.trim_end_matches('/').into(), 0, dir));
+                found.push((prefix, 0, dir));
                 continue;
             }
         };
-        for entry in entries.flatten() {
-            let Ok(kind) = entry.file_type() else { continue };
+        for entry in entries {
+            let kind = entry.file_type().ok();
             let file = entry.file_name().to_string_lossy().into_owned();
             let path = entry.path();
-            if kind.is_dir() {
+            if kind.is_some_and(|k| k.is_dir()) {
                 if !SKIPPED.contains(&file.as_str()) {
                     open.push((path, format!("{prefix}{file}/")));
                 }
-            } else if kind.is_file()
-                && let Ok(m) = entry.metadata()
-            {
-                found.push((format!("{prefix}{file}"), m.len(), path));
+            } else if kind.is_none_or(|k| k.is_file()) {
+                // Some folders tell only the names of their files. Reading those fails later, and the reports say so.
+                found.push((format!("{prefix}{file}"), entry.metadata().map_or(0, |m| m.len()), path));
             }
         }
         if found.len() > MAX_FILES {
@@ -565,18 +564,21 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_locked_folder_counts_as_an_unreadable_file() {
+    fn lists_what_is_locked() {
         use std::os::unix::fs::PermissionsExt;
         let dir = Scratch::new("locked");
-        dir.put("a.py", "fine").put("private/b.py", "secret");
-        let lock = |mode| fs::set_permissions(dir.0.join("private"), fs::Permissions::from_mode(mode)).unwrap();
-        lock(0o000);
+        dir.put("a.py", "fine").put("Company.Core/b.py", "secret").put("names/c.py", "secret");
+        let lock = |folder, mode| fs::set_permissions(dir.0.join(folder), fs::Permissions::from_mode(mode)).unwrap();
+        lock("Company.Core", 0o000);
+        // This one shows the names of its files, but not more.
+        lock("names", 0o444);
         // Nothing is locked for the administrator.
-        let locked = fs::read_dir(dir.0.join("private")).is_err();
+        let locked = fs::read_dir(dir.0.join("Company.Core")).is_err();
         let files = open(&mut Native::default(), dir.path()).unwrap();
-        lock(0o700);
-        let private = if locked { ("private", "unreadable") } else { ("private/b.py", "secret") };
-        assert_eq!(files, [("a.py", "fine"), private].map(|(a, b)| (a.to_string(), b.to_string())));
+        lock("Company.Core", 0o700);
+        lock("names", 0o700);
+        let (core, text) = if locked { ("Company.Core/", "unreadable") } else { ("Company.Core/b.py", "secret") };
+        assert_eq!(files, [(core, text), ("a.py", "fine"), ("names/c.py", text)].map(|(a, b)| (a.to_string(), b.to_string())));
     }
 
     #[cfg(unix)]

@@ -248,7 +248,7 @@ struct Marker {
 /// compare a project with several others.
 pub struct Sample<'a> {
     pub project: &'a Project,
-    /// Lines of code in each file, zero for tests.
+    /// Lines of code in each file.
     lines: Vec<u32>,
     /// File and function of each unit. The top level of a file is a unit too.
     units: Vec<(u32, u32)>,
@@ -262,7 +262,7 @@ impl<'a> Sample<'a> {
     pub fn new(project: &'a Project, table: &Table) -> Self {
         let mut units = Vec::new();
         let mut entries = Vec::new();
-        for (f, file) in project.files.iter().enumerate().filter(|(_, f)| !f.test) {
+        for (f, file) in project.files.iter().enumerate() {
             let base = units.len() as u32;
             let top = file.reading.funcs.len() as u32;
             units.extend((0..top).map(|g| (f as u32, g)));
@@ -316,7 +316,7 @@ impl<'a> Sample<'a> {
         }
         let defined: HashSet<u64> = markers.iter().filter(|m| m.kind == Kind::Title).map(|m| m.alias).collect();
         markers.iter_mut().for_each(|m| m.called &= !defined.contains(&m.hash));
-        let lines = project.files.iter().map(|f| if f.test { 0 } else { f.text.lines().count() as u32 }).collect();
+        let lines = project.files.iter().map(|f| f.text.lines().count() as u32).collect();
         Sample { project, lines, units, entries, markers }
     }
 

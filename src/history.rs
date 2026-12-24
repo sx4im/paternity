@@ -2,10 +2,12 @@
 
 use crate::DISCLAIMER;
 use crate::json::{NOTE, SCHEMA, Value, verdict_id};
+use crate::left_out::LeftOut;
 use crate::lineup::{Mark, Seen};
 use crate::marks::Kind;
+use crate::project::Project;
 use crate::score::Verdict;
-use crate::term::{columns, fit, number, pad, wrap};
+use crate::term::{columns, fit, number, pad, some, wrap};
 use std::collections::HashSet;
 use std::fmt::Write;
 
@@ -22,6 +24,7 @@ pub struct Version {
     pub verdict: Verdict,
     /// Markers that it shares with the rewrite.
     pub shared: usize,
+    pub left_out: LeftOut,
 }
 
 /// A version and what the rewrite has of it, or has not.
@@ -37,6 +40,7 @@ pub struct History {
     pub original: String,
     pub rewrite: String,
     pub commit: Option<String>,
+    pub left_out: LeftOut,
     /// How many releases there are.
     pub releases: usize,
     /// Those that were tried, oldest first.
@@ -53,13 +57,7 @@ pub struct History {
 
 impl History {
     /// From the versions that were tried, oldest first. There has to be one.
-    pub fn new(
-        [original, rewrite]: [String; 2],
-        commit: Option<String>,
-        releases: usize,
-        tried: Vec<(String, Seen)>,
-        unread: Vec<(String, String)>,
-    ) -> History {
+    pub fn new(original: &str, rewrite: &Project, releases: usize, tried: Vec<(String, Seen)>, unread: Vec<(String, String)>) -> History {
         let count = |i: usize| tried[i].1.marks.len();
         let most = (0..tried.len()).map(count).max().unwrap_or(0);
         let top = (0..tried.len()).find(|i| count(*i) == most).unwrap_or(0);
@@ -81,8 +79,26 @@ impl History {
             score: s.candidate.score,
             verdict: s.candidate.verdict,
             shared: s.marks.len(),
+            left_out: s.candidate.left_out.clone(),
         });
-        History { original, rewrite, commit, releases, versions: versions.collect(), unread, best: (first, last), not_older, not_newer }
+        History {
+            original: original.into(),
+            rewrite: rewrite.name.clone(),
+            commit: rewrite.commit.clone(),
+            left_out: rewrite.left_out.shown(),
+            releases,
+            versions: versions.collect(),
+            unread,
+            best: (first, last),
+            not_older,
+            not_newer,
+        }
+    }
+
+    /// A line for the rewrite and one for the best version, if they were not compared as a whole.
+    fn left_out(&self, name: &dyn Fn(&str) -> String) -> Vec<String> {
+        let best = &self.versions[self.best.0];
+        [(&self.rewrite, &self.left_out), (&best.tag, &best.left_out)].iter().filter_map(|(who, left)| left.line(who, name)).collect()
     }
 
     /// Whether the best version matches at all.
@@ -122,12 +138,13 @@ impl History {
         let (first, last) = (&self.versions[self.best.0].tag, &self.versions[self.best.1].tag);
         let older = self.not_older.iter().filter(|n| n.count > 0).map(|n| {
             (
-                format!("Not older: {} of {} are in the rewrite and not yet in {}", marks(n.count), name(first), name(&n.tag)),
+                format!("Not older: {} of {} are in the rewrite and not yet in {}", some(n.count, "marker"), name(first), name(&n.tag)),
                 &n.examples[..],
             )
         });
         let newer = self.not_newer.iter().filter(|n| n.count > 0).map(|n| {
-            let text = format!("Not newer: {} of {} are in the rewrite and no longer in {}", marks(n.count), name(last), name(&n.tag));
+            let text =
+                format!("Not newer: {} of {} are in the rewrite and no longer in {}", some(n.count, "marker"), name(last), name(&n.tag));
             (text, &n.examples[..])
         });
         older.chain(newer).collect()
@@ -188,6 +205,11 @@ impl History {
         if !tried.is_empty() {
             say(&mut out, &tried, 2);
         }
+        let left_out = self.left_out(&str::to_string);
+        left_out.iter().for_each(|line| say(&mut out, line, 2));
+        if !left_out.is_empty() {
+            out.push('\n');
+        }
         say(&mut out, DISCLAIMER, 2);
         out
     }
@@ -207,6 +229,7 @@ impl History {
             let _ =
                 write!(out, "\n{reason}{}\n", if examples.is_empty() { ".".into() } else { format!(", such as {}", examples.join(", ")) });
         }
+        self.left_out(&code).iter().for_each(|line| _ = writeln!(out, "\n{line}"));
         let tried = self.tried(&code);
         let _ = write!(out, "\n{tried}{}{DISCLAIMER}\n", if tried.is_empty() { "" } else { " " });
         out
@@ -223,6 +246,7 @@ impl History {
                 ("shared", count(v.shared)),
                 ("score", if v.verdict == Verdict::TooSmall { Value::Null } else { Value::Int(u64::from(v.score)) }),
                 ("verdict", text(verdict_id(v.verdict))),
+                ("not_compared", v.left_out.json()),
             ])
         });
         let unread = self.unread.iter().map(|(tag, why)| Value::Map(vec![("version", text(tag)), ("reason", text(why))]));
@@ -238,7 +262,10 @@ impl History {
             ("schema", Value::Int(u64::from(SCHEMA))),
             ("note", text(NOTE)),
             ("original", text(&self.original)),
-            ("rewrite", Value::Map(vec![("name", text(&self.rewrite)), ("commit", maybe(&self.commit))])),
+            (
+                "rewrite",
+                Value::Map(vec![("name", text(&self.rewrite)), ("commit", maybe(&self.commit)), ("not_compared", self.left_out.json())]),
+            ),
             ("meaning", text(&self.headline())),
             ("best", Value::List(best.iter().map(|v| text(&v.tag)).collect())),
             ("not_older", neighbour(&self.not_older)),
@@ -250,10 +277,6 @@ impl History {
         .pretty()
             + "\n"
     }
-}
-
-fn marks(count: usize) -> String {
-    format!("{} marker{}", number(count), if count == 1 { "" } else { "s" })
 }
 
 fn lower(text: &str) -> String {
@@ -281,6 +304,7 @@ fn examples(marks: &[&Mark]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::left_out::Why;
     use crate::lineup::Candidate;
 
     /// Versions that hold the words from one number to another.
@@ -304,10 +328,11 @@ mod tests {
                 shared: marks.len(),
                 alone: 0,
                 examples: vec![],
+                left_out: LeftOut::default(),
             };
             (tag.to_string(), Seen { candidate, marks })
         });
-        History::new(["a/original", "b/port"].map(String::from), None, 40, tried.collect(), Vec::new())
+        History::new("a/original", &Project::new("b/port"), 40, tried.collect(), Vec::new())
     }
 
     #[test]
@@ -358,8 +383,29 @@ mod tests {
     }
 
     #[test]
+    fn says_what_was_left_out() {
+        let mut h = history(&[("v1", 0..30), ("v2", 0..60), ("v3", 9..58)]);
+        assert!([h.text(90), h.markdown()].iter().all(|out| !out.contains("Not compared")));
+        assert_eq!(h.json().matches("\"not_compared\": []").count(), 4);
+        // Of the versions, only the best one matters to a reader.
+        h.versions[0].left_out.add(Why::Vendored, "deps");
+        h.versions[1].left_out.add(Why::Submodule, "zlib");
+        h.left_out.add(Why::Vendored, "vendor");
+        let text = h.text(90);
+        let want = "\n  Not compared in b/port: 1 bundled file (vendor)\n  Not compared in v2: 1 submodule (zlib)\n\n  This measures";
+        assert!(text.contains(want) && !text.contains("deps"), "{text}");
+        let markdown = h.markdown();
+        let want = "\n\nNot compared in `b/port`: 1 bundled file (`vendor`)\n\nNot compared in `v2`: 1 submodule (`zlib`)\n\n";
+        assert!(markdown.contains(want) && !markdown.contains("deps"), "{markdown}");
+        let json = h.json();
+        assert!(["deps", "zlib", "vendor"].iter().all(|name| json.contains(&format!("\"name\": \"{name}\""))), "{json}");
+    }
+
+    #[test]
     fn foreign_text_stays_in_code_spans() {
         let mut h = history(&[("v1`<b>|", 0..30), ("v2@someone", 0..60), ("v3`<b>|", 9..58)]);
+        h.left_out.add(Why::Vendored, "<b>`@someone");
+        h.versions[1].left_out.add(Why::Vendored, "<b>`@someone");
         h.not_older.as_mut().unwrap().examples = vec!["<script>`".into(), "@someone".into()];
         let out = h.markdown();
         let bare = crate::markdown::tests::without_code(&out);

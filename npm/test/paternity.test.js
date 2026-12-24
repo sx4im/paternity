@@ -145,13 +145,25 @@ test("does not follow links out of a folder", { skip: process.platform === "win3
   assert.equal(JSON.parse(out).original.files, 1);
 });
 
-test("says that it could not read a folder", { skip: (process.platform === "win32" || process.getuid() === 0) && "nothing is locked here" }, async () => {
-  const file = put("locked/private/a.py", HOLE);
+test("says what it could not read", { skip: (process.platform === "win32" || process.getuid() === 0) && "nothing is locked here" }, async () => {
+  const locked = dirname(put("locked/Company.Core/a.py", HOLE));
+  // This one shows the names of its files, but not more.
+  const names = dirname(put("locked/names/b.py", HOLE));
   put("locked/ring.c", RING);
-  chmodSync(dirname(file), 0);
+  chmodSync(locked, 0);
+  chmodSync(names, 0o444);
   const { out } = await paternity([join(place, "old"), join(place, "locked")]);
-  chmodSync(dirname(file), 0o700);
-  assert.match(out, /Not compared in locked: 1 unreadable file/);
+  chmodSync(locked, 0o700);
+  chmodSync(names, 0o700);
+  assert.match(out, /Not compared in locked: 2 unreadable files or folders \(Company.Core, names\/b.py\)/);
+});
+
+test("reads files with a name in an old encoding", { skip: process.platform !== "linux" && "names are always Unicode here" }, async () => {
+  put("latin/x.txt", "");
+  writeFileSync(Buffer.concat([Buffer.from(join(place, "latin/caf")), Buffer.from([0xe9]), Buffer.from(".py")]), HOLE);
+  const { out } = await paternity([join(place, "old"), join(place, "latin")]);
+  assert.match(out, /MATCH/);
+  assert.match(out, /caf\ufffd\.py/);
 });
 
 test("reads a repository without a checkout, and leaves nothing behind", async () => {

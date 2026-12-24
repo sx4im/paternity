@@ -15,6 +15,7 @@ pub mod history;
 pub mod html;
 pub mod json;
 pub mod lang;
+pub mod left_out;
 pub mod lex;
 pub mod lineup;
 pub mod markdown;

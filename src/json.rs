@@ -178,7 +178,6 @@ pub fn verdict_id(v: Verdict) -> &'static str {
 }
 
 fn party(p: &Party) -> Value {
-    let c = &p.counts;
     Value::Map(vec![
         ("name", text(&p.name)),
         ("commit", p.commit.as_deref().map_or(Value::Null, text)),
@@ -186,22 +185,9 @@ fn party(p: &Party) -> Value {
         ("languages", list(&p.languages, |(name, lines)| Value::Map(vec![("name", text(name)), ("lines", int(*lines))]))),
         ("functions", int(p.functions)),
         ("code_in_twin_functions", Value::Real(p.in_twins)),
-        ("files", int(c.code)),
-        (
-            "not_compared",
-            Value::Map(vec![
-                ("tests", int(c.tests)),
-                ("documents", int(c.docs)),
-                ("vendored", int(c.vendored)),
-                ("submodules", int(c.submodules)),
-                ("generated", int(c.generated)),
-                ("minified", int(c.minified)),
-                ("too_large", int(c.too_large)),
-                ("unreadable", int(c.unreadable)),
-            ]),
-        ),
-        ("vendored_in", list(&p.vendored_in, |folder| text(folder))),
-        ("submodules", list(&p.submodules, |folder| text(folder))),
+        ("files", int(p.files)),
+        ("documents", int(p.documents)),
+        ("not_compared", p.left_out.json()),
     ])
 }
 

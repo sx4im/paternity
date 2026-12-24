@@ -12,7 +12,11 @@ fn every_field_is_described() {
     let files = |files: &[(&str, &str)]| files.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect::<Vec<_>>();
     let old =
         [("ring.c", ORIGINAL), ("LICENSE", "Copyright (c) 2019 Olga Original\n"), ("README.md", "hole is a port of ring to Python.\n")];
-    let new = [("hole.py", REWRITE), ("README.md", "# hole\n\nThis is a port of ring. It is a clean-room implementation.\n")];
+    let new = [
+        ("hole.py", REWRITE),
+        ("README.md", "# hole\n\nThis is a port of ring. It is a clean-room implementation.\n"),
+        ("vendor/earcut.py", REWRITE),
+    ];
     let mut projects = Memory::default().with("a/ring", files(&old)).with("a/hole", files(&new));
     // An older version lacks something, and an even older one has no code at all.
     let older = ORIGINAL.replace("splice", "merge");

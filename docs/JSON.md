@@ -32,10 +32,12 @@ These fields are in every answer:
 An example or a pair of functions has the text on both sides (`original`, `rewrite`) and the places (`original_at`, `rewrite_at`), as
 `path:line`. If a name is also in some popular projects, `also_in_popular_projects` says in about how many.
 
-A project has a `name`, a `commit` (`null` for a folder), a `licence`, its `languages` (`name` and `lines`), the number of `functions` and of
-compared `files`, and the share of its code that is in functions with a counterpart (`code_in_twin_functions`, 0 to 1). `not_compared` counts
-the files that were left out: `tests`, `documents`, `vendored`, `generated`, `minified`, `too_large` and `unreadable`, and the `submodules`.
-`vendored_in` names up to five folders with `vendored` files, the largest first. `submodules` names up to five submodules.
+A project has a `name`, a `commit` (`null` for a folder), a `licence`, its `languages` (`name` and `lines`), the number of `functions`, of
+compared `files` and of `documents`, and the share of its code that is in functions with a counterpart (`code_in_twin_functions`, 0 to 1).
+
+`not_compared` is a list of what was left out. An entry has a `kind` (`tests`, `vendored`, `submodules`, `generated`, `minified`, `too_large`
+or `unreadable`), the number of `files`, and up to 100 `places`, those with the most files first. A place is a folder that was left out as a
+whole, or a single file. It has a `name` and a number of `files`. `more_places` says how many others there are.
 
 Each of the seven entries in `evidence` has these fields:
 
@@ -58,17 +60,17 @@ And these are in `defence`:
 
 ## `who`
 
-`rewrite` has a `name` and a `commit`. `candidates` is a list, best first, in which each has a `name`, a `commit`, a `score`, a `verdict`, the
-number of `twins`, the number of markers that it shares with the rewrite (`shared`), and how many of them no other candidate has
-(`shared_only_with_this_one`), with some `examples`.
+`rewrite` has a `name`, a `commit` and `not_compared`, as above. `candidates` is a list, best first, in which each has the same three, a
+`score`, a `verdict`, the number of `twins`, the number of markers that it shares with the rewrite (`shared`), and how many of them no other
+candidate has (`shared_only_with_this_one`), with some `examples`.
 
 ## `when`
 
 | Field | What it holds |
 |---|---|
-| `original`, `rewrite` | the name of the original, and the `name` and `commit` of the rewrite |
+| `original`, `rewrite` | the name of the original, and the `name`, the `commit` and `not_compared` of the rewrite |
 | `best` | the versions that fit best, from the oldest to the newest. It is empty if nothing was found |
 | `not_older`, `not_newer` | why it isn't an older or a newer version `than` this one: how many `markers` speak against it, and `examples` |
 | `releases` | how many releases the original has |
-| `versions` | those that were compared, each with a `version`, a `commit`, the markers in common (`shared`), a `score` and a `verdict` |
+| `versions` | those that were compared, each with a `version`, a `commit`, the markers in common (`shared`), a `score`, a `verdict` and `not_compared` |
 | `not_read` | releases that couldn't be read, with the `reason` |

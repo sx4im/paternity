@@ -7,6 +7,9 @@ import { Repository, sort, tags } from "./git.js";
 // Folders that hold no files of a project. All others are listed, so that the reports can say what was left out.
 const SKIPPED = new Set([".git", ".hg", ".svn"]);
 const MAX_FILES = 1_000_000;
+// Linux takes any bytes for a name. Windows opens a long path only if it comes as a text.
+const NAMES = process.platform === "win32" ? "utf8" : "buffer";
+const below = (dir, name) => (NAMES === "utf8" ? path.join(dir, name) : Buffer.concat([dir, Buffer.from("/"), name]));
 // How reports begin, as in src/session.rs. A file that begins in another way belongs to somebody else.
 const STARTS = [
   "<!doctype html>\n<!-- Made with paternity ",
@@ -32,25 +35,26 @@ function folder(root) {
     return { name, files: [{ path: path.basename(root), size: about.size, place: root }] };
   }
   const files = [];
-  const open = [{ dir: root, prefix: "" }];
+  const open = [{ dir: NAMES === "utf8" ? root : Buffer.from(root), prefix: "" }];
   while (open.length > 0) {
     const { dir, prefix } = open.pop();
     let entries;
     try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
+      entries = fs.readdirSync(dir, { withFileTypes: true, encoding: NAMES });
     } catch (error) {
       if (prefix === "") throw error;
-      // Listed like this, it counts as a file that can't be read.
-      files.push({ path: prefix.slice(0, -1), size: 0, place: dir });
+      // The slash at its end says that nobody could look into it.
+      files.push({ path: prefix, size: 0, place: dir });
       continue;
     }
     for (const entry of entries) {
-      const place = path.join(dir, entry.name);
+      const name = entry.name.toString();
+      const place = below(dir, entry.name);
       if (entry.isDirectory()) {
-        if (!SKIPPED.has(entry.name)) open.push({ dir: place, prefix: `${prefix}${entry.name}/` });
+        if (!SKIPPED.has(name)) open.push({ dir: place, prefix: `${prefix}${name}/` });
       } else if (entry.isFile()) {
-        const size = fs.lstatSync(place, { throwIfNoEntry: false })?.size;
-        if (size !== undefined) files.push({ path: prefix + entry.name, size, place });
+        // Some folders tell only the names of their files. Reading those fails later, and the reports say so.
+        files.push({ path: prefix + name, size: lookAt(place)?.size ?? 0, place });
       }
     }
     if (files.length > MAX_FILES) throw new Error("it holds more than a million files");

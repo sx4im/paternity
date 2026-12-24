@@ -2,11 +2,12 @@
 
 use crate::excerpt::clean;
 use crate::lang::{self, Lang};
+use crate::left_out::{LeftOut, Why};
 use crate::marks::{self, Kind, Reading};
 use crate::phrase;
 use crate::roles::{self, Role};
 use crate::words;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// Files larger than this are data.
@@ -22,22 +23,6 @@ pub struct File {
     pub lang: &'static Lang,
     pub text: String,
     pub reading: Reading,
-    /// Tests and examples are read, but reported apart.
-    pub test: bool,
-}
-
-/// How many files were set aside, and why.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct Counts {
-    pub code: usize,
-    pub tests: usize,
-    pub docs: usize,
-    pub vendored: usize,
-    pub submodules: usize,
-    pub generated: usize,
-    pub minified: usize,
-    pub too_large: usize,
-    pub unreadable: usize,
 }
 
 #[derive(Debug, Default)]
@@ -45,11 +30,7 @@ pub struct Project {
     pub name: String,
     pub commit: Option<String>,
     pub files: Vec<File>,
-    pub counts: Counts,
-    /// Folders with the code of others, and how many files each holds.
-    pub vendored_in: BTreeMap<String, usize>,
-    /// Folders that belong to another repository.
-    pub submodules: Vec<String>,
+    pub left_out: LeftOut,
     /// Names that the documentation, type declarations or public headers mention.
     pub public_names: HashSet<u64>,
     /// The documentation as lowercase words, to look phrases up in.
@@ -108,21 +89,9 @@ impl Project {
         self.take(e);
     }
 
-    /// Counts a file that was not read, because [`wants`] said so. A path that ends with a slash is a submodule.
+    /// Notes a file that was not read, because [`wants`] said so.
     pub fn skip(&mut self, path: &str, size: u64) {
-        if let Some(folder) = path.strip_suffix('/') {
-            self.counts.submodules += 1;
-            return self.submodules.push(folder.into());
-        }
-        let what = match roles::by_path(path) {
-            Role::Vendored => vendored(path),
-            Role::Generated => What::Generated,
-            Role::Minified => What::Minified,
-            Role::Docs if size > MAX_FILE as u64 => What::TooLarge,
-            Role::Code | Role::Test if size > MAX_FILE as u64 && lang::detect(path, "").is_some() => What::TooLarge,
-            _ => What::Nothing,
-        };
-        self.take(Examined { what, ..Default::default() });
+        self.take(Examined { what: skipped(path, size), ..Default::default() });
     }
 
     fn take(&mut self, e: Examined) {
@@ -132,35 +101,21 @@ impl Project {
         }
         match e.what {
             What::Nothing => {}
-            What::Vendored(folder) => {
-                self.counts.vendored += 1;
-                *self.vendored_in.entry(folder).or_default() += 1;
-            }
-            What::Generated => self.counts.generated += 1,
-            What::Minified => self.counts.minified += 1,
-            What::TooLarge => self.counts.too_large += 1,
+            What::LeftOut(why, place) => self.left_out.add(why, &place),
             What::Docs { path, prose, words } => {
-                if is_declaration(&path) {
+                if roles::is_declaration(&path) {
                     // Whether they document anything is known when all code is there.
                     self.declarations.push(Declaration { path, prose, words, names: e.public_names });
                     return;
                 }
                 self.document(path, prose, &words);
             }
-            What::Code(file) => {
-                if file.test {
-                    self.counts.tests += 1;
-                } else {
-                    self.counts.code += 1;
-                }
-                self.files.push(*file);
-            }
+            What::Code(file) => self.files.push(*file),
         }
         self.public_names.extend(e.public_names);
     }
 
     fn document(&mut self, path: String, prose: String, words: &str) {
-        self.counts.docs += 1;
         self.publish(words);
         self.prose.push((path, prose));
     }
@@ -177,7 +132,7 @@ impl Project {
     /// projects have such a file next to every source file. Those only repeat the code with all that is internal.
     fn sort_declarations(&mut self) {
         let stem = |path: &str| path.rsplit('/').next().unwrap_or(path).split('.').next().unwrap_or("").to_string();
-        let code: HashSet<String> = self.files.iter().filter(|f| !f.test).map(|f| stem(&f.path)).collect();
+        let code: HashSet<String> = self.files.iter().map(|f| stem(&f.path)).collect();
         let repeats = |d: &Declaration| stem(&d.path) != "index" && code.contains(&stem(&d.path));
         let mut declarations = std::mem::take(&mut self.declarations);
         declarations.sort_by(|a, b| a.path.cmp(&b.path));
@@ -185,7 +140,7 @@ impl Project {
         let all_over = copies >= 5 && copies * 2 >= declarations.len();
         for d in declarations {
             if all_over && repeats(&d) {
-                self.counts.generated += 1;
+                self.left_out.add(Why::Generated, &d.path);
             } else {
                 self.public_names.extend(d.names);
                 self.document(d.path, d.prose, &d.words);
@@ -197,7 +152,7 @@ impl Project {
     pub fn finish(&mut self) {
         self.sort_declarations();
         self.public_words.push(' ');
-        self.files.sort_by(|a, b| (a.test, &a.path).cmp(&(b.test, &b.path)));
+        self.files.sort_by(|a, b| a.path.cmp(&b.path));
         self.prose.sort();
         self.manifests.sort();
     }
@@ -233,7 +188,11 @@ impl Project {
 
 /// Whether a file has to be read at all.
 pub fn wants(path: &str, size: u64) -> bool {
-    let useful = matches!(roles::by_path(path), Role::Code | Role::Test | Role::Docs) || is_manifest(path);
+    let useful = match roles::by_path(path) {
+        Role::Code | Role::Docs => true,
+        Role::Other => is_manifest(path),
+        _ => false,
+    };
     useful && size <= MAX_FILE as u64
 }
 
@@ -256,18 +215,12 @@ struct Declaration {
     names: Vec<u64>,
 }
 
-fn is_declaration(path: &str) -> bool {
-    [".d.ts", ".d.mts", ".d.cts", ".pyi"].iter().any(|end| path.to_lowercase().ends_with(end))
-}
-
 #[derive(Debug, Default)]
 enum What {
     #[default]
     Nothing,
-    Vendored(String),
-    Generated,
-    Minified,
-    TooLarge,
+    /// Also says where it is.
+    LeftOut(Why, String),
     Docs {
         path: String,
         prose: String,
@@ -276,57 +229,60 @@ enum What {
     Code(Box<File>),
 }
 
+/// A file that [`wants`] does not ask for. Those that hold no code, like pictures, are not worth a word.
+fn skipped(path: &str, size: u64) -> What {
+    let role = roles::by_path(path);
+    let why = match role {
+        Role::Test => Why::Test,
+        Role::Vendored => Why::Vendored,
+        Role::Generated => Why::Generated,
+        Role::Minified => Why::Minified,
+        Role::Code | Role::Docs if size > MAX_FILE as u64 => Why::TooLarge,
+        _ => return What::Nothing,
+    };
+    What::LeftOut(why, roles::folder(path, role).unwrap_or(path).into())
+}
+
 fn examine(path: &str, bytes: &[u8]) -> Examined {
     let mut e = Examined::default();
-    let role = roles::by_path(path);
-    if matches!(role, Role::Other | Role::Code) && is_manifest(path) && bytes.len() <= MAX_PROSE {
-        e.manifest = Some((path.replace('\\', "/"), String::from_utf8_lossy(bytes).into_owned()));
+    if !wants(path, bytes.len() as u64) {
+        e.what = skipped(path, bytes.len() as u64);
+        return e;
     }
-    let large = bytes.len() > MAX_FILE;
-    e.what = match role {
-        Role::Other => What::Nothing,
-        Role::Vendored => vendored(path),
-        Role::Generated => What::Generated,
-        Role::Minified => What::Minified,
-        Role::Docs if large => What::TooLarge,
-        Role::Docs => examine_docs(path, &String::from_utf8_lossy(bytes), &mut e.public_names),
-        Role::Code | Role::Test => {
-            let text = String::from_utf8_lossy(bytes);
-            let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
-            match lang::detect(path, text) {
-                None => What::Nothing,
-                Some(_) if large => What::TooLarge,
-                Some(lang) => match roles::by_content(text) {
-                    Role::Generated => What::Generated,
-                    Role::Minified => What::Minified,
-                    Role::Code => {
-                        if let Some(overview) = overview(path, lang, text).filter(|_| role == Role::Code) {
-                            e.public_names.extend(published(overview));
-                            e.overview = Some(spoken(overview));
-                        }
-                        examine_code(path, lang, text, role == Role::Test, &mut e.public_names)
-                    }
-                    // Not text at all.
-                    _ => What::Nothing,
-                },
+    let text = String::from_utf8_lossy(bytes);
+    let role = roles::by_path(path);
+    if role == Role::Docs {
+        e.what = examine_docs(path, &text, &mut e.public_names);
+        return e;
+    }
+    if is_manifest(path) && bytes.len() <= MAX_PROSE {
+        e.manifest = Some((path.replace('\\', "/"), text.to_string()));
+    }
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
+    let Some(lang) = lang::detect(path, text).filter(|_| role == Role::Code) else { return e };
+    e.what = match roles::by_content(text) {
+        Role::Generated => What::LeftOut(Why::Generated, path.into()),
+        Role::Minified => What::LeftOut(Why::Minified, path.into()),
+        Role::Code => {
+            if let Some(overview) = overview(path, lang, text) {
+                e.public_names.extend(published(overview));
+                e.overview = Some(spoken(overview));
             }
+            examine_code(path, lang, text, &mut e.public_names)
         }
+        // Not text at all.
+        _ => What::Nothing,
     };
     e
 }
 
-fn vendored(path: &str) -> What {
-    What::Vendored(roles::vendored_in(path).unwrap_or_default().to_string())
-}
-
-fn examine_code(path: &str, lang: &'static Lang, text: &str, test: bool, public: &mut Vec<u64>) -> What {
+fn examine_code(path: &str, lang: &'static Lang, text: &str, public: &mut Vec<u64>) -> What {
     // What a C library publishes in its headers is no secret.
-    let header = path.split(['/', '\\']).any(|d| d == "include") && path.rsplit('.').next().is_some_and(|e| e.starts_with('h'));
-    if header && !test {
+    if path.split(['/', '\\']).any(|d| d == "include") && path.rsplit('.').next().is_some_and(|e| e.starts_with('h')) {
         public.extend(published(text));
     }
     let reading = marks::read(text, lang);
-    What::Code(Box::new(File { path: path.replace('\\', "/"), lang, text: text.to_string(), reading, test }))
+    What::Code(Box::new(File { path: path.replace('\\', "/"), lang, text: text.to_string(), reading }))
 }
 
 fn examine_docs(path: &str, text: &str, public: &mut Vec<u64>) -> What {
@@ -418,6 +374,10 @@ mod tests {
     use super::*;
     use crate::marks::{Kind, hash};
 
+    fn left_out(p: &Project) -> String {
+        p.left_out.words(&str::to_string)
+    }
+
     fn project(files: &[(&str, &str)]) -> Project {
         let mut p = Project::new("demo");
         for (path, text) in files {
@@ -438,12 +398,12 @@ mod tests {
             ("a.min.js", "x()"),
             ("README.md", "# Demo\nCall `oneName`."),
             ("logo.png", "\u{0}"),
+            ("src/made.js", "// Code generated by hand. DO NOT EDIT.\nx()\n"),
         ]);
-        let paths: Vec<_> = p.files.iter().map(|f| (f.path.as_str(), f.test)).collect();
-        assert_eq!(paths, [("src/a.js", false), ("src/b.js", false), ("test/a.js", true)]);
-        let want =
-            Counts { code: 2, tests: 1, docs: 1, vendored: 1, submodules: 0, generated: 1, minified: 1, too_large: 0, unreadable: 0 };
-        assert_eq!(p.counts, want);
+        let paths: Vec<_> = p.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!((paths, p.prose.len()), (vec!["src/a.js", "src/b.js"], 1));
+        let all = "1 test file (test), 1 bundled file (node_modules), 2 generated files (dist, src/made.js), 1 minified file (a.min.js)";
+        assert_eq!(left_out(&p), all);
     }
 
     #[test]
@@ -471,7 +431,8 @@ mod tests {
         files.push(("src/index.d.ts".into(), "export function publicEntry(): void;".into()));
         let public = |files: &[(String, String)], name: &str| {
             let p = project(&files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect::<Vec<_>>());
-            (p.public_names.contains(&marks::hash(Kind::Name, name)), p.counts.docs, p.counts.generated)
+            let copies = left_out(&p).split(' ').next().and_then(|n| n.parse().ok()).unwrap_or(0);
+            (p.public_names.contains(&marks::hash(Kind::Name, name)), p.prose.len(), copies)
         };
         // They repeat the code, with everything that is internal.
         assert_eq!(public(&files, "parser_step_inside"), (false, 1, 6));
@@ -487,7 +448,7 @@ mod tests {
     fn the_overview_of_a_package_is_documentation() {
         let known = |path: &str, text: &str, name: &str| {
             let p = project(&[(path, text)]);
-            assert_eq!((p.counts.docs, p.files.len()), (0, 1), "{path}");
+            assert_eq!((p.prose.len(), p.files.len()), (0, 1), "{path}");
             p.public_names.contains(&marks::hash(Kind::Name, name))
         };
         let go = "// Licence of paperHolder.\n\n// Package ring keeps chains.\n//\n//\tring.PruneChain(1)\npackage ring\n\n// keepSpare is inside.\nfunc keepSpare() {}\n";
@@ -553,11 +514,11 @@ mod tests {
         let mut p = Project::new("demo");
         p.add("a.c", b"int caf\xE9(void) { return 1; }");
         p.add("b.c", &vec![b'x'; MAX_FILE + 1]);
+        p.add("bin/tool", &vec![b'x'; MAX_FILE + 1]);
         p.add("", b"");
         p.add("../../etc/passwd.c", b"int x;");
         p.finish();
-        assert_eq!(p.counts.too_large, 1);
-        assert_eq!(p.counts.code, 2);
+        assert_eq!((left_out(&p).as_str(), p.files.len()), ("2 files over 1.5 MB (b.c, bin/tool)", 2));
     }
 
     #[test]
@@ -584,31 +545,31 @@ mod tests {
         }
         let mut all = Project::new("p");
         all.add_all(files);
-        assert_eq!(one.counts, all.counts);
+        assert_eq!(one.left_out, all.left_out);
         assert_eq!(one.public_names, all.public_names);
         assert_eq!(one.public_words, all.public_words);
         assert_eq!((&one.prose, &one.manifests), (&all.prose, &all.manifests));
         assert_eq!(one.files.len(), all.files.len());
         for (a, b) in one.files.iter().zip(&all.files) {
-            assert_eq!((&a.path, &a.text, a.test, &a.reading.marks), (&b.path, &b.text, b.test, &b.reading.marks));
+            assert_eq!((&a.path, &a.text, &a.reading.marks), (&b.path, &b.text, &b.reading.marks));
         }
     }
 
     #[test]
     fn knows_which_files_to_read() {
-        for path in ["src/a.rs", "README.md", "LICENSE", "package.json", "tests/a.py", "bin/tool", "docs/x.rst"] {
+        for path in ["src/a.rs", "README.md", "LICENSE", "package.json", "bin/tool", "docs/x.rst"] {
             assert!(wants(path, 100), "{path}");
         }
-        for path in ["logo.png", "a.wasm", "node_modules/x/index.js", "vendor/lib/a.c", "x.min.js"] {
+        for path in ["logo.png", "a.wasm", "tests/a.py", "node_modules/x/package.json", "vendor/lib/a.c", "x.min.js"] {
             assert!(!wants(path, 100), "{path}");
         }
         assert!(!wants("src/table.c", MAX_FILE as u64 + 1));
-        // The project counts what it does not read.
+        // The project notes what it does not read.
         let mut p = project(&[]);
         for (path, size) in [("a.png", 9), ("node_modules/a.js", 9), ("x.min.js", 9), ("src/big.c", MAX_FILE as u64 + 1)] {
             p.skip(path, size);
         }
-        assert_eq!((p.counts.vendored, p.counts.minified, p.counts.too_large, p.counts.code), (1, 1, 1, 0));
+        assert_eq!(left_out(&p), "1 bundled file (node_modules), 1 minified file (x.min.js), 1 file over 1.5 MB (src/big.c)");
     }
 
     #[test]
@@ -617,7 +578,7 @@ mod tests {
         p.add_spec("rfc.html", b"<p>The <code>sealed_frame_header</code> must be<br>sent before any other frame.</p>");
         p.add_spec("grammar.ebnf", b"rule = window_update_size ;");
         p.add_spec("logo.png", b"\x89PNG\0\0\0");
-        assert_eq!(p.counts.docs, 2);
+        assert_eq!(p.prose.len(), 2);
         let has = |n: &str| p.public_names.contains(&marks::hash(Kind::Name, &words::canonical(n).unwrap()));
         assert!(has("sealedFrameHeader") && has("window_update_size") && !has("code"));
         assert!(p.public_words.contains("must be sent before any other frame"), "{}", p.public_words);

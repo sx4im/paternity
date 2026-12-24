@@ -9,7 +9,7 @@ use crate::origin::Credit;
 use crate::picture::{self, escape};
 use crate::report::{CodeLine, Exhibit, Item, LEFT_OUT, Party, Report, SideBySide, Spot, Topic};
 use crate::score::Verdict;
-use crate::term::{number, odds, percent};
+use crate::term::{number, odds, percent, some};
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::ops::Range;
@@ -81,17 +81,13 @@ fn parties(out: &mut String, r: &Report) {
 }
 
 fn describe(p: &Party) -> String {
-    let some = |n: usize, what: &str| format!("{} {what}{}", number(n), if n == 1 { "" } else { "s" });
     let lines: usize = p.languages.iter().map(|l| l.1).sum();
     let languages: Vec<String> = p.languages.iter().take(3).map(|l| escape(l.0)).collect();
-    if languages.is_empty() {
-        return "No code found.".into();
-    }
-    let (functions, files) = (some(p.functions, "function"), some(p.counts.code, "file"));
+    let (functions, files) = (some(p.functions, "function"), some(p.files, "file"));
     let mut out = format!("{}, {} and {functions} in {files}.", languages.join(", "), some(lines, "line"));
-    let files = p.not_compared(escape);
-    if !files.is_empty() {
-        let _ = write!(out, " Not compared: {files}.");
+    let left_out = p.left_out.words(&escape);
+    if !left_out.is_empty() {
+        let _ = write!(out, " Not compared: {left_out}.");
     }
     if let Some(licence) = &p.licence {
         let _ = write!(out, " Licence: {}.", escape(licence));

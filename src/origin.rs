@@ -1,7 +1,7 @@
 //! What a project says about where it comes from: credits, licence and copyright lines.
 
 use crate::project::Project;
-use crate::roles;
+use crate::roles::{self, Role};
 use std::collections::HashSet;
 
 /// A sentence that names another project as a source.
@@ -129,7 +129,7 @@ pub fn credits(project: &Project, name: &str) -> (Vec<Credit>, Option<(String, u
     };
     let documents = project.prose.iter().map(|(p, t)| (p.as_str(), t.as_str(), Source::Prose));
     let manifests = project.manifests.iter().map(|(p, t)| (p.as_str(), t.as_str(), Source::Fields));
-    let code = project.files.iter().filter(|f| !f.test).map(|f| (f.path.as_str(), f.text.as_str(), Source::Code));
+    let code = project.files.iter().map(|f| (f.path.as_str(), f.text.as_str(), Source::Code));
     // Where it stands, and the credit.
     let mut found: Vec<((usize, usize, usize), Credit)> = Vec::new();
     let mut known: HashSet<Vec<String>> = HashSet::new();
@@ -174,7 +174,7 @@ fn weight(path: &str) -> usize {
         1
     } else if file.contains(".") && crate::project::is_manifest(path) {
         2
-    } else if roles::by_path(path) == roles::Role::Code {
+    } else if roles::by_path(path) == Role::Code {
         3
     } else if starts(&["change", "history", "news", "release"]) {
         5
@@ -489,7 +489,7 @@ pub fn licence(project: &Project) -> Option<String> {
 fn licence_files(project: &Project) -> Vec<&(String, String)> {
     let is_licence = |p: &str| {
         let file = p.rsplit('/').next().unwrap_or("").to_lowercase();
-        ["license", "licence", "copying", "unlicense"].iter().any(|n| file.starts_with(n)) && roles::vendored_in(p).is_none()
+        ["license", "licence", "copying", "unlicense"].iter().any(|n| file.starts_with(n)) && roles::folder(p, Role::Vendored).is_none()
     };
     let depth = |p: &str| p.matches('/').count();
     let files: Vec<_> = project.prose.iter().chain(&project.manifests).filter(|(p, _)| is_licence(p)).collect();
@@ -583,7 +583,7 @@ pub fn copyrights(project: &Project) -> Vec<String> {
             add(line, 1_000_000);
         }
     }
-    for notice in project.files.iter().filter(|f| !f.test).flat_map(|f| &f.reading.notices) {
+    for notice in project.files.iter().flat_map(|f| &f.reading.notices) {
         notice.lines().for_each(|l| add(l, 1));
     }
     found.sort_by_key(|f| std::cmp::Reverse(f.2));

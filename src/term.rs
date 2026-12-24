@@ -410,10 +410,7 @@ impl Page {
             self.paragraph(4, LEFT_OUT, PLAIN);
         }
         for (p, name) in r.parties.iter().zip(r.names()) {
-            let files = p.not_compared(str::to_string);
-            if !files.is_empty() {
-                self.paragraph(4, &format!("Not compared in {name}: {files}"), PLAIN);
-            }
+            p.left_out.line(&name, &str::to_string).iter().for_each(|line| self.paragraph(4, line, PLAIN));
         }
         self.gap();
     }
@@ -454,9 +451,8 @@ fn fold(bands: Vec<[bool; 2]>, cells: usize) -> Vec<[bool; 2]> {
 fn describe(p: &Party) -> String {
     let languages: Vec<&str> = p.languages.iter().take(3).map(|l| l.0).collect();
     let lines: usize = p.languages.iter().map(|l| l.1).sum();
-    let languages = if languages.is_empty() { "no code found".to_string() } else { languages.join(", ") };
     let commit = p.commit.as_deref().map_or(String::new(), |c| format!(", commit {}", c.chars().take(7).collect::<String>()));
-    format!("{languages}, {} lines, {} functions{commit}", number(lines), number(p.functions))
+    format!("{}, {}, {}{commit}", languages.join(", "), some(lines, "line"), some(p.functions, "function"))
 }
 
 /// `owner/repo:folder` without the owner.
@@ -482,6 +478,11 @@ pub fn number(n: usize) -> String {
         out.push(c);
     }
     out
+}
+
+/// `1 line` or `2,000 lines`.
+pub fn some(n: usize, what: &str) -> String {
+    format!("{} {what}{}", number(n), if n == 1 { "" } else { "s" })
 }
 
 pub fn percent(x: f32) -> String {
