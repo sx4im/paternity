@@ -171,7 +171,7 @@ fn shebang(src: &str) -> Option<&'static Lang> {
     })
 }
 
-/// Looks a language up by name. Used by tests and the panel builder.
+/// Looks a language up by name.
 pub fn by_name(name: &str) -> Option<&'static Lang> {
     LANGS.iter().find(|l| l.name == name)
 }
