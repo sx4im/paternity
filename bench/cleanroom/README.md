@@ -9,8 +9,8 @@ Then `paternity` compared each rewrite with the original.
 | Library | Rewrite | Score | Shared names that the agent was never given |
 |---|---|---|---|
 | [robfig/cron](https://github.com/robfig/cron/tree/bc59245fe10efaed9d51b56900192527ed733435) | Python | 77 | 9, and 3 messages |
-| [sirupsen/logrus](https://github.com/sirupsen/logrus/tree/4d34fabd0cbaa2c5a8b0d2cb21ad7adc7ffc23f8) | TypeScript | 61 | 13 |
-| [gorilla/mux](https://github.com/gorilla/mux/tree/db9d1d0073d27a0a2d9a8c1bc52aa0af4374d265) | Python | 40 | 3 |
+| [sirupsen/logrus](https://github.com/sirupsen/logrus/tree/4d34fabd0cbaa2c5a8b0d2cb21ad7adc7ffc23f8) | TypeScript | 61 | 12 |
+| [gorilla/mux](https://github.com/gorilla/mux/tree/db9d1d0073d27a0a2d9a8c1bc52aa0af4374d265) | Python | 40 | 4 |
 | [python-tabulate](https://github.com/astanin/python-tabulate/tree/268615a5c27dc40e5c22454c07b44d5c50410da0) | TypeScript | 2 | 3, and 1 message |
 | [jsmn](https://github.com/zserge/jsmn/tree/25647e692c7906b96ffd2b05ca54c097948e879c) | Go | 2 | none |
 | [inih](https://github.com/benhoyt/inih/tree/523093ea012a3591550a676f9d811557a1243ee0) | Python | 2 | none |
@@ -32,7 +32,7 @@ No rewrite shares comments, or the order of its functions, with the original. Wh
 messages.
 
 Where they come from can't be proven. The likeliest source is the model's memory, because these libraries are public and popular.
-A part of it can be guessed: whoever knows `Info`, `Errorf` and Go's `Println` can come up with `Infoln`, and 9 of the 13 names in
+A part of it can be guessed: whoever knows `Info`, `Errorf` and Go's `Println` can come up with `Infoln`, and 9 of the 12 names in
 logrus are of that sort. It is harder to guess `_asciidoc_row`.
 
 Five of the nine have no such trace, so it is possible.
@@ -62,5 +62,8 @@ A tenth library, mustache.js in Rust, scored 1. The tool calls of that run were 
 ```
 paternity robfig/cron@bc59245fe10efaed9d51b56900192527ed733435 bench/cleanroom/rewrites/cron
 ```
+
+The last column of the table counts what is left when every file in the library's `given/` folder is added with `--spec`. The scores are
+without it.
 
 The documents in `given/` belong to the authors of the originals. They and the rewrites are under the licences in `licences/`.

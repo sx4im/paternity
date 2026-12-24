@@ -20,9 +20,9 @@ const PROTOCOLS: &[&str] = &["https", "ssh"];
 const SKIPPED: [&str; 8] = [".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", ".tox"];
 const MAX_DEPTH: usize = 100;
 const MAX_FILES: usize = 1_000_000;
-/// What git may say about a project, in bytes. A few folders that hold each other many times can
-/// stand for billions of files.
+/// What git may say about a project, in bytes.
 const MAX_LIST: u64 = 150_000_000;
+const TOO_MANY: &str = "it lists far too many files";
 
 #[derive(Default)]
 pub struct Native {
@@ -195,7 +195,35 @@ impl Temporary {
 
 impl Drop for Temporary {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        remove(&self.0);
+    }
+}
+
+fn remove(dir: &Path) {
+    // On Windows, a program that has just ended can hold its folder a little longer, and a virus scanner a file.
+    for wait in [0, 10, 100, 500] {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        if fs::remove_dir_all(dir).is_ok() {
+            break;
+        }
+        #[cfg(windows)]
+        unprotect(dir);
+    }
+}
+
+/// Git writes its packs read-only, and Windows can refuse to delete such files.
+#[cfg(windows)]
+#[allow(clippy::permissions_set_readonly_false)]
+fn unprotect(dir: &Path) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(about) = entry.metadata() else { continue };
+        if about.is_dir() {
+            unprotect(&entry.path());
+        } else if about.is_file() {
+            let mut permissions = about.permissions();
+            permissions.set_readonly(false);
+            let _ = fs::set_permissions(entry.path(), permissions);
+        }
     }
 }
 
@@ -217,26 +245,24 @@ impl Repository {
         let options = ["fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", &filter, "--"];
         git(&[&options[..], &[&remote.url, reference]].concat()).map_err(|e| remote.explain(&e))?;
         let commit = text(git(&["rev-parse", "--verify", "FETCH_HEAD^{commit}"])?);
+        let root = text(git(&["rev-parse", "--verify", "FETCH_HEAD^{tree}"])?);
 
         // Asking for a file that stayed on the server is an error, so this lists what is here.
         let here = git(&["cat-file", "--batch-all-objects", "--unordered", "--batch-check=%(objecttype) %(objectname) %(objectsize)"])?;
         let here = String::from_utf8_lossy(&here).into_owned();
-        let sizes: HashMap<&str, u64> = here
-            .lines()
-            .filter_map(|l| l.strip_prefix("blob ")?.split_once(' '))
-            .filter_map(|(hash, size)| Some((hash, size.parse().ok()?)))
-            .collect();
-        let list = git(&["ls-tree", "-r", "-z", "--full-tree", "FETCH_HEAD"])?;
-        let mut all: Vec<(String, String)> = Vec::new();
-        for entry in list.split(|b| *b == 0) {
-            let entry = String::from_utf8_lossy(entry);
-            let Some((about, path)) = entry.split_once('\t') else { continue };
-            // Plain files. Links and submodules lead elsewhere.
-            if let ["100644" | "100755" | "100664", "blob", hash] = about.split(' ').collect::<Vec<_>>()[..] {
-                all.push((path.to_string(), hash.to_string()));
-            }
+        let sizes = |kind: &str| -> Vec<(&str, u64)> {
+            let lines = here.lines().filter_map(|l| l.strip_prefix(kind)?.trim_start().split_once(' '));
+            lines.filter_map(|(hash, size)| Some((hash, size.parse().ok()?))).collect()
+        };
+        let folders = sizes("tree");
+        if folders.iter().map(|f| f.1).sum::<u64>() > MAX_LIST {
+            return Err(TOO_MANY.into());
         }
+        let hashes: Vec<&str> = folders.iter().map(|f| f.0).collect();
+        let folders = hashes.iter().copied().zip(contents(&dir.0, &hashes)?).collect();
+        let mut all = list(&root, &folders)?;
         all.sort();
+        let sizes: HashMap<&str, u64> = sizes("blob").into_iter().collect();
         let size = |hash: &String| sizes.get(hash.as_str()).copied().unwrap_or(u64::MAX);
         let files = all.iter().map(|(path, hash)| (path.clone(), size(hash))).collect();
         let opened = Opened { fetched: true, name: remote.name.clone(), commit: Some(commit), files };
@@ -245,28 +271,72 @@ impl Repository {
 
     fn read(&mut self, files: &[usize]) -> Result<Vec<Option<Vec<u8>>>, String> {
         let here = |i: &usize| self.opened.files.get(*i).is_some_and(|f| f.1 != u64::MAX);
-        let mut child = command(&self.dir.0, &[], &["cat-file", "--batch", "--buffer"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| missing(&e))?;
-        let ask: String = files.iter().filter(|i| here(i)).map(|i| format!("{}\n", self.hashes[*i])).collect();
-        let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
-        let result = std::thread::scope(|s| {
-            // Written on the side, because git answers before it has read all questions.
-            s.spawn(move || stdin.map(|mut i| i.write_all(ask.as_bytes())));
-            let mut answers = BufReader::new(stdout?);
-            files.iter().map(|i| if here(i) { answer(&mut answers).map(Some) } else { Some(None) }).collect::<Option<Vec<_>>>()
-        });
-        let _ = child.wait();
-        result.ok_or_else(|| "git stopped while reading the files.".into())
+        let hashes: Vec<&str> = files.iter().filter(|i| here(i)).map(|i| self.hashes[*i].as_str()).collect();
+        let mut texts = contents(&self.dir.0, &hashes)?.into_iter();
+        Ok(files.iter().map(|i| if here(i) { texts.next() } else { None }).collect())
     }
 
     #[cfg(test)]
     fn folder(&self) -> &Path {
         &self.dir.0
     }
+}
+
+/// All plain files below a folder, with their hashes. A few folders that hold each other many times can stand for billions of
+/// files. `git ls-tree -r` would list them all, and on Windows it can't be stopped: there `git` often is a small program that
+/// starts the real one.
+fn list(root: &str, folders: &HashMap<&str, Vec<u8>>) -> Result<Vec<(String, String)>, String> {
+    let (mut files, mut open, mut size) = (Vec::new(), vec![(String::new(), root.to_string())], 0);
+    while let Some((above, hash)) = open.pop() {
+        let mut rest = folders.get(hash.as_str()).ok_or("a folder in it is missing")?.as_slice();
+        while !rest.is_empty() {
+            let (mode, name, hash);
+            (mode, name, hash, rest) = entry(rest, root.len() / 2).ok_or("a folder in it is broken")?;
+            let path = above.clone() + &name;
+            size += path.len() as u64 + 100;
+            if size > MAX_LIST {
+                return Err(TOO_MANY.into());
+            }
+            match mode & 0o170000 {
+                0o040000 => open.push((path + "/", hash)),
+                0o100000 => files.push((path, hash)),
+                // Links and submodules lead elsewhere.
+                _ => {}
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// The first entry of a folder, and what comes after it.
+fn entry(folder: &[u8], length: usize) -> Option<(u32, String, String, &[u8])> {
+    // The mode, a space, the name, a zero, and the hash in bytes.
+    let zero = folder.iter().position(|b| *b == 0)?;
+    let about = String::from_utf8_lossy(&folder[..zero]);
+    let (mode, name) = about.split_once(' ')?;
+    let (hash, rest) = folder[zero + 1..].split_at_checked(length)?;
+    let digits = hash.iter().flat_map(|b| [b >> 4, b & 15]).filter_map(|n| char::from_digit(n.into(), 16));
+    Some((u32::from_str_radix(mode, 8).ok()?, name.into(), digits.collect(), rest))
+}
+
+/// What git has under these hashes.
+fn contents(dir: &Path, hashes: &[&str]) -> Result<Vec<Vec<u8>>, String> {
+    let mut child = command(dir, &[], &["cat-file", "--batch", "--buffer"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| missing(&e))?;
+    let ask: String = hashes.iter().flat_map(|h| [*h, "\n"]).collect();
+    let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+    let result = std::thread::scope(|s| {
+        // Written on the side, because git answers before it has read all questions.
+        s.spawn(move || stdin.map(|mut i| i.write_all(ask.as_bytes())));
+        let mut answers = BufReader::new(stdout?);
+        hashes.iter().map(|_| answer(&mut answers)).collect::<Option<Vec<_>>>()
+    });
+    let _ = child.wait();
+    result.ok_or_else(|| "git stopped while reading the files.".into())
 }
 
 /// One file as `cat-file` writes it: a line with the hash, the type and the size, and then the bytes.
@@ -345,7 +415,7 @@ fn git(dir: &Path, protocols: &[&str], args: &[&str]) -> Result<Vec<u8>, String>
     let status = child.wait().map_err(|e| format!("git stopped: {e}"))?;
     let said = said.join().unwrap_or_default();
     if too_much {
-        return Err("it lists far too many files".into());
+        return Err(TOO_MANY.into());
     }
     if status.success() && matches!(read, Some(Ok(_))) {
         return Ok(list);
@@ -397,7 +467,7 @@ mod tests {
 
     impl Drop for Scratch {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            remove(&self.0);
         }
     }
 
@@ -577,6 +647,35 @@ mod tests {
         assert!(!place.exists());
         let missing = Remote { url: format!("file://{}/gone", dir.path()), ..remote };
         assert!(Repository::fetch(&missing, &["file"], 100).is_err());
+    }
+
+    #[test]
+    fn folders_can_be_broken_or_endless() {
+        let hash = |n: u32| format!("{n:040x}");
+        let entry = |mode: &str, name: &str, n: u32| [format!("{mode} {name}\0").as_bytes(), &[0; 16], &n.to_be_bytes()].concat();
+        let list = |folders: &[Vec<u8>]| {
+            let hashes: Vec<String> = (0..).map(hash).take(folders.len()).collect();
+            super::list(&hash(0), &hashes.iter().map(String::as_str).zip(folders.iter().cloned()).collect())
+        };
+        let root =
+            [entry("100644", "a b.c", 700), entry("40000", "src", 1), entry("120000", "link", 8), entry("160000", "sub", 9)].concat();
+        // Some programs write a zero in front, or other rights.
+        let src = [entry("040000", "x", 2), entry("100600", "b.c", 5)].concat();
+        let expected = [("a b.c".to_string(), hash(700)), ("src/b.c".into(), hash(5)), ("src/x/c.sh".into(), hash(6))];
+        assert_eq!(list(&[root.clone(), src, entry("100755", "c.sh", 6)]).unwrap(), expected);
+
+        assert_eq!(list(&[root]).unwrap_err(), "a folder in it is missing");
+        let whole = entry("100644", "a.c", 7);
+        for cut in 1..whole.len() {
+            assert_eq!(list(&[whole[..cut].to_vec()]).unwrap_err(), "a folder in it is broken", "{cut}");
+        }
+        for wrong in ["644a a.c", "a.c", " a.c", ""] {
+            let bytes = [wrong.as_bytes(), &[0; 21]].concat();
+            assert_eq!(list(&[bytes]).unwrap_err(), "a folder in it is broken", "{wrong}");
+        }
+        // Deep instead of wide.
+        let chain: Vec<Vec<u8>> = (1..100_000).map(|n| entry("40000", "deeper", n)).collect();
+        assert_eq!(list(&chain).unwrap_err(), "it lists far too many files");
     }
 
     /// A few hundred bytes that unfold to ten billion paths.

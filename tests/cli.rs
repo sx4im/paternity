@@ -34,7 +34,7 @@ impl Folder {
         Folder(path)
     }
     fn file(&self, name: &str) -> String {
-        self.0.join(name).to_str().unwrap().to_string()
+        self.0.join(name).to_str().unwrap().replace('\\', "/")
     }
     fn put(&self, name: &str, text: &str) -> String {
         std::fs::create_dir_all(self.0.join(name).parent().unwrap()).unwrap();
@@ -149,6 +149,7 @@ fn a_name_that_could_be_both_is_not_guessed() {
         assert_eq!(code, 0, "{path}: {err}");
     }
     // A link is a link, whatever lies here. Nothing listens at this port.
+    #[cfg(unix)]
     folder.put("https:/127.0.0.1:9/some/project/a.c", "int x;");
     let (code, _, err) = run_in(&here, &["https://127.0.0.1:9/some/project", REWRITE]);
     assert!(code == 2 && err.contains("127.0.0.1:9"), "{code} {err}");

@@ -90,5 +90,5 @@ See [SECURITY.md](../SECURITY.md). What it means for the code:
 
 - No recursion that depends on the input. Nesting is counted.
 - No work that grows with the square of the input. `tests/hostile.rs` has a trap for each case that was found.
-- Repositories are never checked out. git fetches into a bare repository, and the files are read with `git cat-file --batch`.
+- Repositories are never checked out. git fetches into a bare repository, and files and folders are read with `git cat-file --batch`.
 - Reports escape everything that comes from a project, in every format.

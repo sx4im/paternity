@@ -98,7 +98,10 @@ seen. A pair counts as a port only if the rewrite itself says so.
 | 32 ports | 27 | 2 | 1 | 2 |
 | 32 independent projects that do the same job | 0 | 1 | 0 | 31 |
 
-[bench/](bench/README.md) has the pairs, the scores, what went wrong, and what was changed later.
+Then 394 other projects were compared with each other. Of the 77,421 pairs, 90 matched. In 87 of these, one project comes from the other
+or both hold the same code, one is unexplained, and two are mistakes.
+
+[bench/](bench/README.md) has the pairs, the scores, the reason for each match, what went wrong, and what was changed later.
 
 ### What it can't tell
 
@@ -107,7 +110,8 @@ seen. A pair counts as a port only if the rewrite itself says so.
 - A low score doesn't prove that a rewrite is clean. We had an agent disguise a port on purpose. It renamed everything and rewrote
   every comment, and the score was 1.
 - It can't judge a tiny library. With fewer than 30 rare names, comments and functions it says that there is too little to compare.
-- Two projects that follow the same standard share its words. Names alone never make a match, but quoted comments can. `--spec` helps.
+- Two projects that follow the same standard share its words, which can be enough for a match. With the text of the standard as `--spec`,
+  two unrelated HTML parsers went from 99 to 35, and a real port stayed at 99.
 - It can't say whether a licence was broken. Most ports are welcome, and many are better than the original.
 
 If a report goes against you, look at "For the defence" at its end. It lists what was left out and why, what the projects say about

@@ -24,9 +24,9 @@ const SETTINGS = [
   "http.lowSpeedTime=60",
 ];
 
-// What git may say about a project, in bytes. A few folders that hold each other many times can
-// stand for billions of files.
+// What git may say about a project, in bytes.
 const MAX_LIST = 150_000_000;
+const TOO_MANY = "it lists far too many files";
 
 // Variables of git that stay: the user's own configuration, certificates and ssh. The others can
 // change what it reads, writes and trusts. Windows doesn't mind lowercase.
@@ -69,7 +69,7 @@ function git(dir, args, { protocols = [], input = "", most = MAX_LIST } = {}) {
       fail(new Error(e.code === "ENOENT" ? missing : `Git can't be started: ${e.message}.`));
     });
     child.on("close", (code) => {
-      if (size > most) return fail(new GitError("it lists far too many files"));
+      if (size > most) return fail(new GitError(TOO_MANY));
       if (code === 0) return done(Buffer.concat(out));
       const lines = Buffer.concat(err).toString().split("\n").map((l) => l.trim()).filter(Boolean);
       // The first line often says more than the last.
@@ -115,38 +115,36 @@ export class Repository {
     const options = ["fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", filter, "--"];
     await git(this.dir, [...options, url, reference], { protocols });
     this.commit = (await git(this.dir, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"])).toString().trim();
+    const root = (await git(this.dir, ["rev-parse", "--verify", "FETCH_HEAD^{tree}"])).toString().trim();
 
     // Asking for a file that stayed on the server is an error, so this lists what is here.
     const check = "--batch-check=%(objecttype) %(objectname) %(objectsize)";
     const here = await git(this.dir, ["cat-file", "--batch-all-objects", "--unordered", check]);
-    const sizes = new Map();
-    for (const line of here.toString().split("\n")) {
-      const [type, hash, size] = line.split(" ");
-      if (type === "blob") sizes.set(hash, Number(size));
-    }
-    const list = await git(this.dir, ["ls-tree", "-r", "-z", "--full-tree", "FETCH_HEAD"]);
-    this.files = [];
-    for (const entry of list.toString().split("\0")) {
-      const tab = entry.indexOf("\t");
-      const [mode, type, hash] = entry.slice(0, tab).split(" ");
-      // Plain files. Links and submodules lead elsewhere.
-      if (tab > 0 && type === "blob" && ["100644", "100755", "100664"].includes(mode)) {
-        this.files.push({ path: entry.slice(tab + 1), size: sizes.get(hash), hash });
-      }
-    }
-    sort(this.files);
+    const objects = here.toString().split("\n").map((line) => line.split(" "));
+    const of = (kind) => objects.filter(([type]) => type === kind).map(([, hash, size]) => ({ hash, size: Number(size) }));
+    const trees = of("tree");
+    if (trees.reduce((sum, t) => sum + t.size, 0) > MAX_LIST) throw new GitError(TOO_MANY);
+    const folders = new Map((await this.#contents(trees)).map((folder, i) => [trees[i].hash, folder]));
+    const sizes = new Map(of("blob").map((f) => [f.hash, f.size]));
+    this.files = sort(list(root, folders).map((f) => ({ ...f, size: sizes.get(f.hash) })));
   }
 
   async read(indexes) {
     const wanted = indexes.map((i) => this.files[i]);
-    const here = wanted.filter((f) => f?.size !== undefined);
-    const input = here.map((f) => `${f.hash}\n`).join("");
-    const most = here.reduce((sum, f) => sum + f.size + 200, 0);
-    const out = here.length > 0 ? await git(this.dir, ["cat-file", "--batch", "--buffer"], { input, most }) : Buffer.alloc(0);
+    const here = (f) => f?.size !== undefined;
+    const texts = (await this.#contents(wanted.filter(here))).values();
+    return wanted.map((f) => (here(f) ? texts.next().value : null));
+  }
+
+  /** What git has under the hashes of these objects. */
+  async #contents(objects) {
+    if (objects.length === 0) return [];
+    const input = objects.map((o) => `${o.hash}\n`).join("");
+    const most = objects.reduce((sum, o) => sum + o.size + 200, 0);
+    const out = await git(this.dir, ["cat-file", "--batch", "--buffer"], { input, most });
     let at = 0;
-    // Each file is a line with the hash, the type and the size, and then the bytes.
-    return wanted.map((f) => {
-      if (f?.size === undefined) return null;
+    // Each one is a line with the hash, the type and the size, and then the bytes.
+    return objects.map((f) => {
       const start = out.indexOf(10, at) + 1;
       const size = Number(out.toString("latin1", at, start - 1).split(" ").at(-1));
       if (start === 0 || size !== f.size) throw new Error("git stopped while reading the files.");
@@ -158,6 +156,39 @@ export class Repository {
   close() {
     remove(this.dir);
   }
+}
+
+/**
+ * All plain files below a folder, with their hashes. A few folders that hold each other many times can stand for billions of
+ * files. `git ls-tree -r` would list them all, and on Windows it can't be stopped: there `git` often is a small program that
+ * starts the real one.
+ */
+export function list(root, folders) {
+  const files = [];
+  const open = [["", root]];
+  let size = 0;
+  while (open.length > 0) {
+    const [above, hash] = open.pop();
+    const folder = folders.get(hash);
+    if (!folder) throw new GitError("a folder in it is missing");
+    for (let at = 0; at < folder.length; ) {
+      // The mode, a space, the name, a zero, and the hash in bytes.
+      const zero = folder.indexOf(0, at);
+      const end = zero + 1 + root.length / 2;
+      const [, mode, name] = /^([0-7]+) (.*)$/s.exec(folder.toString("utf8", at, Math.max(at, zero))) ?? [];
+      if (!mode || end > folder.length) throw new GitError("a folder in it is broken");
+      const path = above + name;
+      size += Buffer.byteLength(path) + 100;
+      if (size > MAX_LIST) throw new GitError(TOO_MANY);
+      const hash = folder.toString("hex", zero + 1, end);
+      const kind = Number.parseInt(mode, 8) & 0o170000;
+      if (kind === 0o040000) open.push([`${path}/`, hash]);
+      // Links and submodules lead elsewhere.
+      if (kind === 0o100000) files.push({ path, hash });
+      at = end;
+    }
+  }
+  return files;
 }
 
 /** By path, in the order of the bytes, as the native program does it. */
