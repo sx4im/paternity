@@ -121,6 +121,10 @@ fn no_report_goes_through_a_link() {
     symlink("../home/real.txt", folder.0.join("checkout/report.txt")).unwrap();
     symlink("../home", folder.0.join("checkout/reports")).unwrap();
     symlink("own", folder.0.join("checkout/inside")).unwrap();
+    // These belong to the user, but the way goes on through one of the project.
+    symlink("checkout/own", folder.0.join("deep")).unwrap();
+    symlink("checkout/reports", folder.0.join("latest")).unwrap();
+    symlink("round", folder.0.join("round")).unwrap();
     let write = |file: &str| run_in(&folder.file("checkout"), &[ORIGINAL, REWRITE, "--md", "-o", file]);
     let whole = folder.file("checkout/reports/new.txt");
     let ways = [
@@ -131,20 +135,34 @@ fn no_report_goes_through_a_link() {
         "own/../reports/new.txt",
         &whole,
         "inside/new.txt",
+        "../deep/../reports/new.txt",
+        "../latest/new.txt",
+        "../round/new.txt",
     ];
     for file in ["dangling.txt", "report.txt"].iter().chain(&ways) {
         let (code, _, err) = write(file);
         assert_eq!(code, 2, "{file}: {err}");
     }
-    let names: Vec<_> = std::fs::read_dir(folder.0.join("home")).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert_eq!(names, ["real.txt"]);
+    let home = || std::fs::read_dir(folder.0.join("home")).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>();
+    assert_eq!(home(), ["real.txt"]);
     assert_eq!(std::fs::read(&report).unwrap(), before);
-    // Outside of the current folder, a link belongs to the user.
-    symlink("checkout", folder.0.join("mine")).unwrap();
-    for file in ["new.txt", "own/new.txt", "../home/real.txt", "../mine/own/other.txt"] {
+    symlink("checkout", folder.0.join("shortcut")).unwrap();
+    symlink(folder.0.join("home"), folder.0.join("far")).unwrap();
+    let fine = [
+        "new.txt",
+        "own/new.txt",
+        "own/../next.txt",
+        "../home/real.txt",
+        "../shortcut/own/other.txt",
+        "../far/new.txt",
+        "../deep/../last.txt",
+    ];
+    for file in fine {
         let (code, _, err) = write(file);
         assert_eq!(code, 0, "{file}: {err}");
     }
+    assert_eq!(home().len(), 2);
+    assert!(folder.0.join("checkout/last.txt").exists());
 }
 
 /// Otherwise a project under test could bring a folder along that takes the place of the original.

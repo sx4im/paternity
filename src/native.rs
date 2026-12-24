@@ -93,10 +93,23 @@ impl Host for Native {
 
 /// Whether a link in the current folder is on the way to a file. A project under test can bring one along, with the name `reports`.
 fn through_a_link(file: &Path) -> bool {
-    let real = |p: &Path| fs::canonicalize(if p.as_os_str().is_empty() { Path::new(".") } else { p });
-    let Ok(here) = real(Path::new(".")) else { return false };
-    let links = file.ancestors().skip(1).filter(|f| fs::symlink_metadata(f).is_ok_and(|m| m.is_symlink()));
-    links.filter_map(Path::parent).any(|folder| real(folder).is_ok_and(|f| f.starts_with(&here)))
+    // On Windows this takes `..` by its text, as the system does. Elsewhere `a/..` goes to `a` first, which can be a link.
+    let (Ok(here), Ok(file)) = (fs::canonicalize("."), std::path::absolute(file)) else { return false };
+    let (mut at, mut rest, mut links) = (PathBuf::new(), file.parent().unwrap_or(&file).to_path_buf(), 0);
+    // One step at a time, because a link of the user can lead to one of the project.
+    while let Some(part) = rest.components().next() {
+        let (next, after) = (at.join(part), rest.components().skip(1).collect::<PathBuf>());
+        if let Ok(target) = fs::read_link(&next) {
+            links += 1;
+            if links > 40 || fs::canonicalize(&at).is_ok_and(|folder| folder.starts_with(&here)) {
+                return true;
+            }
+            rest = target.join(after);
+        } else {
+            (at, rest) = (next, after);
+        }
+    }
+    false
 }
 
 fn is_report(file: &Path) -> bool {

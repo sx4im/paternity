@@ -97,14 +97,30 @@ function lookAt(place) {
 
 /** Whether a link in the current folder is on the way to a file. A project under test can bring one along, with the name `reports`. */
 function throughALink(file) {
-  const here = fs.realpathSync(".");
-  const parts = file.split(process.platform === "win32" ? /[\\/]+/ : /\/+/).slice(0, -1);
-  const folders = parts.map((_, i) => parts.slice(0, i + 1).join("/") || "/");
-  return folders.some((folder) => {
-    if (!lookAt(folder)?.isSymbolicLink()) return false;
-    const way = path.relative(here, fs.realpathSync(path.dirname(folder)));
-    return !path.isAbsolute(way) && way.split(path.sep)[0] !== "..";
-  });
+  const windows = process.platform === "win32";
+  const split = (way) => way.split(windows ? /[\\/]+/ : /\/+/).filter(Boolean);
+  // The other `realpathSync` takes `..` by its text. So does Windows, but elsewhere `a/..` goes to `a` first, which can be a link.
+  const real = fs.realpathSync.native;
+  const here = real(".");
+  const whole = windows ? path.resolve(file) : path.isAbsolute(file) ? file : `${here}/${file}`;
+  let at = path.parse(whole).root;
+  let rest = split(whole.slice(at.length)).slice(0, -1);
+  // One step at a time, because a link of the user can lead to one of the project.
+  for (let links = 0; rest.length > 0; ) {
+    const next = at.endsWith(path.sep) ? at + rest[0] : at + path.sep + rest[0];
+    rest = rest.slice(1);
+    if (!lookAt(next)?.isSymbolicLink()) {
+      at = next;
+      continue;
+    }
+    const way = path.relative(here, real(at));
+    if (++links > 40 || (!path.isAbsolute(way) && way.split(path.sep)[0] !== "..")) return true;
+    const target = fs.readlinkSync(next);
+    const { root } = path.parse(target);
+    if (root) at = root;
+    rest = [...split(target.slice(root.length)), ...rest];
+  }
+  return false;
 }
 
 const reason = (error) => String(error.message).replace(/^[A-Z]+: /, "").replace(/,? '.*$/s, "");

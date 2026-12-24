@@ -9,7 +9,7 @@ paternity reads code that nobody has checked, so it treats every byte of it as h
 - It doesn't write the files of a repository to your disk. git fetches into a bare repository in a new temporary folder that only
   you can read, without a checkout. paternity reads the files from there and removes the folder at the end.
 - It writes reports to the files you name and nowhere else. It goes through no link that lies in the current folder, because a project
-  can bring one along, and it replaces nothing except its own reports.
+  can bring one along. That holds if a link of yours leads there, too. It replaces nothing except its own reports.
 
 ## How it does that
 

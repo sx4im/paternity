@@ -114,14 +114,22 @@ test("writes nothing through a link that the project brought along", { skip: pro
   symlinkSync("../home/real.txt", join(place, "checkout/report.txt"));
   symlinkSync("../home", join(place, "checkout/reports"));
   symlinkSync("own", join(place, "checkout/inside"));
+  // These belong to the user, but the way goes on through one of the project.
+  symlinkSync("checkout/own", join(place, "deep"));
+  symlinkSync("checkout/reports", join(place, "latest"));
+  symlinkSync("round", join(place, "round"));
   const write = (file) => inside(join(place, "checkout"), [...both, "--md", "-o", file]);
   const ways = ["reports/new.txt", "./reports/new.txt", "reports//new.txt", "reports/./new.txt", "own/../reports/new.txt", join(place, "checkout/reports/new.txt"), "inside/new.txt"];
+  ways.push("../deep/../reports/new.txt", "../latest/new.txt", "../round/new.txt");
   for (const file of ["dangling.txt", "report.txt", ...ways]) assert.equal((await write(file)).code, 2, file);
   assert.deepEqual(readdirSync(join(place, "home")), ["real.txt"]);
   assert.equal(readFileSync(join(place, "home/real.txt"), "utf8"), before);
-  // Outside of the current folder, a link belongs to the user.
   symlinkSync("checkout", join(place, "shortcut"));
-  for (const file of ["new.txt", "own/new.txt", "../home/real.txt", "../shortcut/own/other.txt"]) assert.equal((await write(file)).code, 0, file);
+  symlinkSync(join(place, "home"), join(place, "far"));
+  const fine = ["new.txt", "own/new.txt", "own/../next.txt", "../home/real.txt", "../shortcut/own/other.txt", "../far/new.txt", "../deep/../last.txt"];
+  for (const file of fine) assert.equal((await write(file)).code, 0, file);
+  assert.deepEqual(readdirSync(join(place, "home")).sort(), ["new.txt", "real.txt"]);
+  assert.ok(existsSync(join(place, "checkout/last.txt")));
 });
 
 test("does not guess what a name means", async () => {
