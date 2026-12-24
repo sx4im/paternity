@@ -33,7 +33,8 @@ same language. paternity compares any two of about 50 languages, and every claim
 ### You wrote the rewrite
 
 Maybe with an agent. Before you call it independent, find out what is left of the original. Agents write things down that nobody
-showed them, see [below](#can-an-ai-do-a-clean-room-rewrite).
+showed them, see [below](#can-an-ai-do-a-clean-room-rewrite). A low score is within reach: [gojq](https://github.com/itchyny/gojq), an
+implementation of [jq](https://github.com/jqlang/jq) in Go, gets 1 of 99.
 
 ### You depend on a port
 
