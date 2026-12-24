@@ -295,6 +295,7 @@ fn command(dir: &Path, protocols: &[&str], args: &[&str]) -> Command {
         "credential.interactive=false",
         "gc.auto=0",
         "maintenance.auto=false",
+        "core.bigFileThreshold=32m",
         "http.lowSpeedLimit=1000",
         "http.lowSpeedTime=60",
     ] {
@@ -311,6 +312,8 @@ fn command(dir: &Path, protocols: &[&str], args: &[&str]) -> Command {
         }
     }
     c.envs([("GIT_TERMINAL_PROMPT", "0"), ("GIT_ASKPASS", ""), ("SSH_ASKPASS", ""), ("GIT_NO_LAZY_FETCH", "1"), ("LC_ALL", "C")]);
+    // For one piece of memory. A server can send some hundred bytes that stand for gigabytes.
+    c.env("GIT_ALLOC_LIMIT", "128m");
     c.args(args);
     c
 }
@@ -601,6 +604,25 @@ mod tests {
         let error = Repository::fetch(&remote, &["file"], 1_500_000).err().unwrap();
         assert_eq!(error, "it lists far too many files");
         assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn a_large_file_is_not_unfolded_in_memory() {
+        let dir = Scratch::new("unfold");
+        dir.put("a.c", "int a;");
+        fs::write(dir.0.join("1.bin"), vec![0; 140 << 20]).unwrap();
+        fs::write(dir.0.join("2.bin"), [vec![0; 140 << 20], vec![1]].concat()).unwrap();
+        git(&dir.0, &["init", "-q"]);
+        git(&dir.0, &["add", "-A"]);
+        git(&dir.0, &["commit", "-qm", "one"]);
+        let remote = Remote { url: format!("file://{}", dir.path()), reference: None, folder: None, name: "t/t".into() };
+        let result = || Repository::fetch(&remote, &["file"], 1_500_000).err().unwrap_or_default();
+        // The server is on this machine and has the same limit, so it gets packs that it can send as they are.
+        git(&dir.0, &["-c", "core.bigFileThreshold=32m", "repack", "-adq"]);
+        assert_eq!(result(), "", "git reads each one in pieces");
+        // As the difference to another file, it can't.
+        git(&dir.0, &["repack", "-adfq"]);
+        assert!(result().contains("over limit"), "{}", result());
     }
 
     #[test]

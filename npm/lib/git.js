@@ -19,6 +19,7 @@ const SETTINGS = [
   "credential.interactive=false",
   "gc.auto=0",
   "maintenance.auto=false",
+  "core.bigFileThreshold=32m",
   "http.lowSpeedLimit=1000",
   "http.lowSpeedTime=60",
 ];
@@ -48,6 +49,8 @@ function newFolder() {
 function git(dir, args, { protocols = [], input = "", most = MAX_LIST } = {}) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !DROPPED.test(name)));
   Object.assign(env, { GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_NO_LAZY_FETCH: "1", LC_ALL: "C" });
+  // For one piece of memory. A server can send some hundred bytes that stand for gigabytes.
+  env.GIT_ALLOC_LIMIT = "128m";
   const settings = [...SETTINGS, ...protocols.map((p) => `protocol.${p}.allow=always`)].flatMap((s) => ["-c", s]);
   return new Promise((done, fail) => {
     const child = spawn("git", ["--git-dir", ".", ...settings, ...args], { cwd: dir, env, shell: false, windowsHide: true });

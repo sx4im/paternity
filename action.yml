@@ -46,16 +46,19 @@ runs:
         SPEC: ${{ inputs.spec }}
         REPORT: ${{ inputs.report }}
       run: |
-        args=("$ORIGINAL" "$REWRITE" --json --out "$REPORT" --out "$RUNNER_TEMP/paternity.md")
+        # Not npx, which starts a program that the checkout brings along and obeys its .npmrc.
+        tool=$(mktemp -d "$RUNNER_TEMP/paternity-XXXXXX")
+        (cd "$tool" && npm install --prefix . --ignore-scripts --no-audit --no-fund --silent paternity@0.1.0)
+        args=("$ORIGINAL" "$REWRITE" --json --out "$REPORT" --out "$tool/report.md")
         if [ -n "$FAIL_AT" ]; then args+=(--fail-at "$FAIL_AT"); fi
         if [ -n "$CONTROL" ]; then args+=(--control "$CONTROL"); fi
         if [ -n "$SPEC" ]; then args+=(--spec "$SPEC"); fi
         code=0
-        npx --yes paternity@0.1.0 "${args[@]}" > "$RUNNER_TEMP/paternity.json" || code=$?
+        node "$tool/node_modules/paternity/bin/paternity.js" "${args[@]}" > "$tool/report.json" || code=$?
         if [ "$code" -gt 1 ]; then exit "$code"; fi
         node -e '
           const { score, verdict } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
           console.log(`score=${score ?? ""}\nverdict=${verdict}`);
-        ' "$RUNNER_TEMP/paternity.json" >> "$GITHUB_OUTPUT"
-        cat "$RUNNER_TEMP/paternity.md" >> "$GITHUB_STEP_SUMMARY"
+        ' "$tool/report.json" >> "$GITHUB_OUTPUT"
+        cat "$tool/report.md" >> "$GITHUB_STEP_SUMMARY"
         exit "$code"

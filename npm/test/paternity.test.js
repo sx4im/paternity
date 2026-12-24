@@ -210,6 +210,26 @@ test("defuses a bomb: a few hundred bytes that unfold to ten billion paths", asy
   await assert.rejects(host.open({ text: "t/t", url: `file://${dir}`, reference: "main", name: "t/t", most: 1_500_000 }), /far too many files/);
 });
 
+test("does not unfold a large file in memory", async () => {
+  const dir = join(place, "unfold");
+  put("unfold/a.c", "int a;");
+  writeFileSync(join(dir, "1.bin"), Buffer.alloc(140 << 20));
+  writeFileSync(join(dir, "2.bin"), Buffer.concat([Buffer.alloc(140 << 20), Buffer.from("1")]));
+  git(dir, "init", "-q");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "one");
+  const { Host } = await import("../lib/host.js");
+  const host = new Host({ protocols: ["file"] });
+  const open = () => host.open({ text: "t/t", url: `file://${dir}`, reference: "", name: "t/t", most: 1_500_000 });
+  // The server is on this machine and has the same limit, so it gets packs that it can send as they are.
+  git(dir, "-c", "core.bigFileThreshold=32m", "repack", "-adq");
+  assert.equal((await open()).files.length, 3);
+  // As the difference to another file, git can't read it in pieces.
+  git(dir, "repack", "-adfq");
+  await assert.rejects(open(), /over limit/);
+  host.close();
+});
+
 test("deep nesting does not exhaust the small stack of WebAssembly", async () => {
   const opened = { js: "(function(){\n", ts: "[{a:(\n", py: "f([\n", c: "{(\n", rs: "{ if (\n", rb: "if x then [\n", go: "func(){\n", hs: "(let (\n", lua: "(function()\n", sh: "$( (\n", php: "<?php (function(){\n", swift: '"\\(\n', kt: '"${\n', cs: '$"{\n', html: "<div>\n", ex: "fn -> (\n" };
   for (const [ending, text] of Object.entries(opened)) put(`deep/a.${ending}`, RING + text.repeat(60_000));
