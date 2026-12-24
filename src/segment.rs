@@ -184,7 +184,7 @@ fn style(lang: &Lang) -> Style {
         "C#" => s(&[], true, true, Tail::CSharp),
         "Dart" => s(&[], true, true, Tail::Dart),
         "JavaScript" => s(&["function"], true, true, Tail::Direct),
-        "TypeScript" => s(&["function"], true, true, Tail::Script),
+        "Flow" | "TypeScript" => s(&["function"], true, true, Tail::Script),
         "ActionScript" | "Haxe" => s(&["function"], false, true, Tail::Typed),
         "PHP" => s(&["function"], false, true, Tail::Typed),
         "Go" => s(&["func"], false, false, Tail::Typed),
@@ -368,7 +368,7 @@ impl<'a> Scan<'a> {
         if style.words.contains(&word) {
             return self.by_word(k, style, ends);
         }
-        let script = matches!(self.lang.name, "JavaScript" | "TypeScript");
+        let script = self.lang.is_script();
         match word {
             "(" if style.calls => {
                 let close = self.close(k)?;
@@ -527,7 +527,7 @@ impl<'a> Scan<'a> {
         if self.text(j) == "async" {
             j = j.checked_sub(1)?;
         }
-        if self.text(j).starts_with('>') && self.lang.name == "TypeScript" {
+        if self.text(j).starts_with('>') && self.lang.is_typed_script() {
             j = self.angles_back(j)?.checked_sub(1)?;
             if self.text(j) == "async" {
                 j = j.checked_sub(1)?;
@@ -536,7 +536,7 @@ impl<'a> Scan<'a> {
         let before = j.checked_sub(1)?;
         match self.text(j) {
             "=" => {
-                if self.lang.name == "TypeScript"
+                if self.lang.is_typed_script()
                     && let Some(name) = self.annotated(before)
                 {
                     return Some(name);
@@ -619,7 +619,7 @@ impl<'a> Scan<'a> {
     /// Finds the body of a function whose parameters end just before `i`.
     fn body(&self, mut i: usize, style: &Style, ends: &[usize]) -> Option<(usize, usize)> {
         let lang = self.lang.name;
-        let script = matches!(lang, "JavaScript" | "TypeScript");
+        let script = self.lang.is_script();
         match (style.tail, self.text(i)) {
             (Tail::Direct, "{") => return Some((i, self.close(i)?)),
             (Tail::Direct, "=>") if script => return self.block_or_expression(i + 1, ends),
@@ -1223,6 +1223,12 @@ mod tests {
     fn a_stray_bracket_costs_one_function_not_the_file() {
         let src = "void a(void) { foo(; }\nvoid b(void) { x[1; }\nvoid c(void) { ) }\nvoid d(void) { }\n";
         assert_eq!(names("C", src), ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn flow_is_javascript_with_types() {
+        let src = "// @flow strict\nexport function a(x: Reason, y: ?number): string { return x; }\nconst b = (x: number): Array<string> => { };\nexport default function c<T: Node>(x: T): {| +d: T |} { }\ndeclare function e(x: mixed): boolean %checks(x instanceof F);\nfunction g(x: mixed): boolean %checks { return !!x; }\nclass H { i: number; j(x: string): void { } k = (x: number): void => { }; }\nopaque type L = string;\n";
+        assert_eq!(names("Flow", src), ["a", "b", "c", "g", "j", "k"]);
     }
 
     #[test]

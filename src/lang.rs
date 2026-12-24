@@ -79,6 +79,16 @@ pub struct Lang {
 }
 
 impl Lang {
+    /// JavaScript, or a language that adds types to it.
+    pub fn is_script(&self) -> bool {
+        matches!(self.name, "JavaScript" | "Flow" | "TypeScript")
+    }
+
+    /// JavaScript with types.
+    pub fn is_typed_script(&self) -> bool {
+        matches!(self.name, "Flow" | "TypeScript")
+    }
+
     pub fn has(&self, flag: u32) -> bool {
         self.flags & flag != 0
     }
@@ -100,7 +110,42 @@ pub fn detect(path: &str, src: &str) -> Option<&'static Lang> {
         let objc = ["#import", "#include", "@interface", "@implementation", "@import"];
         return by_name(if objc.iter().any(|w| head.contains(w)) { "Objective-C" } else { "MATLAB" });
     }
-    LANGS.iter().find(|l| l.exts.contains(&ext.as_str()))
+    let lang = LANGS.iter().find(|l| l.exts.contains(&ext.as_str()))?;
+    if lang.name == "JavaScript" && has_flow_types(src) { by_name("Flow") } else { Some(lang) }
+}
+
+/// Whether a JavaScript file has type annotations. Some files say so in one of their first comments.
+fn has_flow_types(src: &str) -> bool {
+    let end = src.char_indices().nth(4000).map_or(src.len(), |(i, _)| i);
+    let says_so = src[..end].match_indices("@flow").any(|(i, mark)| {
+        let line = src[..i].rfind('\n').map_or(0, |n| n + 1);
+        let comment = matches!(src[line..i].trim(), "//" | "/*" | "/**" | "*");
+        comment && !src[i + mark.len()..].starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '/'))
+    });
+    // None of these is JavaScript.
+    const ONLY_TYPES: [&str; 5] = ["import type ", "import typeof ", "export type ", "export opaque type ", "declare export "];
+    says_so
+        || src.lines().any(|l| ONLY_TYPES.iter().any(|t| l.starts_with(t)))
+        || src.match_indices("function").any(|(i, _)| returns_type(src, i))
+}
+
+/// Whether the function that is declared at `i` names the type of its result, as in `function f(a: A): B {`.
+fn returns_type(src: &str, i: usize) -> bool {
+    let line = src[..i].rfind('\n').map_or(0, |n| n + 1);
+    if !src[line..i].split_whitespace().all(|w| matches!(w, "export" | "default" | "async")) {
+        return false;
+    }
+    let mut depth = 0;
+    for (n, c) in src[i..].char_indices().take(1000) {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 1 => return src[i + n + 1..].trim_start().starts_with(':'),
+            ')' => depth -= 1,
+            '{' | ';' if depth == 0 => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 fn shebang(src: &str) -> Option<&'static Lang> {
@@ -156,6 +201,8 @@ pub static LANGS: &[Lang] = &[
     lang!("Java", &["java"], SLASH, C_BLOCK, false, Char, Braces, TRIPLE_DQ),
     lang!("C#", &["cs", "csx"], SLASH, C_BLOCK, false, Char, Braces, VERBATIM | TRIPLE_DQ),
     lang!("JavaScript", &["js", "mjs", "cjs", "jsx"], SLASH, C_BLOCK, false, Str, Braces, TEMPLATE | REGEX),
+    // JavaScript with type annotations. Found by its content.
+    lang!("Flow", &[], SLASH, C_BLOCK, false, Str, Braces, TEMPLATE | REGEX),
     lang!("TypeScript", &["ts", "mts", "cts", "tsx", "vue", "svelte"], SLASH, C_BLOCK, false, Str, Braces, TEMPLATE | REGEX),
     lang!("Go", &["go"], SLASH, C_BLOCK, false, Char, Braces, BACKTICK_RAW),
     lang!("Rust", &["rs"], SLASH, C_BLOCK, true, Char, Braces, RUST_RAW | MULTILINE),
@@ -239,6 +286,38 @@ mod tests {
         assert_eq!(name("a.m", "#import <Foundation/Foundation.h>\n"), Some("Objective-C"));
         assert_eq!(name("a.m", "@implementation Foo\n@end"), Some("Objective-C"));
         assert_eq!(name("a.m", "function y = f(x)\n% square\ny = x^2;\n"), Some("MATLAB"));
+    }
+
+    #[test]
+    fn tells_flow_from_javascript() {
+        for src in ["// @flow strict\n\nimport x", "/**\n * Copyright\n *\n * @flow\n */", "/* @flow */", "'use strict';\n// @flow"] {
+            assert_eq!(name("a.js", src), Some("Flow"), "{src}");
+            assert_eq!(name("a.jsx", src), Some("Flow"), "{src}");
+            assert_eq!(name("a.ts", src), Some("TypeScript"), "{src}");
+        }
+        // Flow can be on for a whole project. Then no file says so.
+        for src in [
+            "import type { A } from './a';\n",
+            "'use strict';\n\nexport type B = string;\n",
+            "export default function c(d: string): string {\n}\n",
+            "function e(\n  f: Array<(x: number) => void>,\n): void {\n}\n",
+            "  async function g(): Promise<void> { }\n",
+        ] {
+            assert_eq!(name("a.js", src), Some("Flow"), "{src}");
+        }
+        for src in [
+            "function a(b = c ? d : e) { }\n",
+            "x = y ? function (z) { } : function () { };\n",
+            "// function a(b): what it does\n",
+            "const schema = `\ntype Query {\n}`;\n",
+            "function a(\n",
+            "function a(b) // c\n{ }\n",
+        ] {
+            assert_eq!(name("a.js", src), Some("JavaScript"), "{src}");
+        }
+        for src in ["", "// @noflow", "// see @flowtype/parser", "// @flow-ignore", "import x from '@flow/x'", "@flows"] {
+            assert_eq!(name("a.js", src), Some("JavaScript"), "{src}");
+        }
     }
 
     #[test]

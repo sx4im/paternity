@@ -153,7 +153,7 @@ fn history(
             let count = match project {
                 Ok(original) => {
                     let comparison = compare(&Sample::new(&original, &table), &sample, &rules);
-                    let new = Seen::new(&Report::new(&original, &rewrite, &comparison, table.families()), &comparison, &original);
+                    let new = Seen::new(&Report::new(&original, &rewrite, &comparison, table.families()), &comparison, &original, true);
                     let count = new.marks.len();
                     seen.insert(i, new);
                     count
@@ -213,7 +213,7 @@ fn line_up(
     for source in candidates {
         let original = load(host, source)?;
         let comparison = compare(&Sample::new(&original, &table), &sample, &rules);
-        seen.push(Seen::new(&Report::new(&original, &rewrite, &comparison, table.families()), &comparison, &original));
+        seen.push(Seen::new(&Report::new(&original, &rewrite, &comparison, table.families()), &comparison, &original, false));
     }
     let lineup = Lineup::new(rewrite.name.clone(), rewrite.commit.clone(), seen);
     print(request, terminal, host, o, &|format, width| match format {
@@ -447,7 +447,12 @@ mod tests {
             if changed {
                 text = text.replace("best", "leading").replace("flag", "mark").replace("chain", "strand");
             }
-            host.projects.insert(format!("a/ring@{tag}"), vec![("ring.c".into(), text.into_bytes())]);
+            let mut files = vec![("ring.c".to_string(), text.into_bytes())];
+            if tag == "v1.0.0" {
+                // This version was the first with a manual. That makes it no worse than the others.
+                files.push(("README.md".into(), b"Set `depth_budget` and `pruned_total`, then call `prune_chain`.".to_vec()));
+            }
+            host.projects.insert(format!("a/ring@{tag}"), files);
         }
         host.projects.insert("a/ring@nightly".into(), vec![]);
         host.projects.insert("a/ring@v0.0.1".into(), vec![("README".into(), b"Soon.".to_vec())]);

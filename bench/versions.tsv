@@ -1,0 +1,26 @@
+# Ports that say which version of the original they follow, and where they say it.
+# Collected before `paternity when` was run on any of them, except the two marked with *.
+# rewrite	original	stated version	source
+joshuaskelly/earcut-python	mapbox/earcut	2.1.1	README.md *
+Kronuz/esprima-python@v4.0.0	jquery/esprima	4.0.0	same version numbers
+Kronuz/esprima-python@v4.0.1	jquery/esprima	4.0.1	same version numbers *
+executablebooks/markdown-it-py@v1.0.0	markdown-it/markdown-it	12.0.6	markdown_it/port.yaml
+executablebooks/markdown-it-py@v2.0.0	markdown-it/markdown-it	12.1.0	markdown_it/port.yaml
+executablebooks/markdown-it-py@v2.2.0	markdown-it/markdown-it	12.2.0	markdown_it/port.yaml
+executablebooks/markdown-it-py@v3.0.0	markdown-it/markdown-it	13.0.1	markdown_it/port.yaml
+executablebooks/markdown-it-py@v4.0.0	markdown-it/markdown-it	14.1.0	markdown_it/port.yaml
+graphql-python/graphql-core@v3.0.0	graphql/graphql-js	14.5.8	README.md
+graphql-python/graphql-core@v3.0.5	graphql/graphql-js	14.6.0	README.md
+graphql-python/graphql-core@v3.1.0	graphql/graphql-js	15.0.0	README.md
+graphql-python/graphql-core@v3.1.7	graphql/graphql-js	15.8.0	README.md
+graphql-python/graphql-core@v3.2.0	graphql/graphql-js	16.2.0	README.md
+graphql-python/graphql-core@v3.2.3	graphql/graphql-js	16.6.0	README.md
+graphql-python/graphql-core@v3.2.6	graphql/graphql-js	16.8.2	README.md
+graphql-python/graphql-core@v3.3.2	graphql/graphql-js	17.1.0	README.md
+mapbox/earcut.hpp@v2.2.3	mapbox/earcut	2.2.3	README.md
+mapbox/earcut.hpp@v2.2.4	mapbox/earcut	2.2.3	README.md
+mapbox/earcut.hpp@v3.2.3	mapbox/earcut	3.2.3	README.md
+mapbox/earcut.hpp@v3.2.5	mapbox/earcut	3.2.5	README.md
+scrivo/highlight.php@v9.12.0	highlightjs/highlight.js	9.12.0	README.md: same version numbers
+scrivo/highlight.php@v9.15.6.0	highlightjs/highlight.js	9.15.6	README.md: same version numbers
+scrivo/highlight.php@v9.18.1.0	highlightjs/highlight.js	9.18.1	README.md: same version numbers

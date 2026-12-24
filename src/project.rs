@@ -50,6 +50,8 @@ pub struct Project {
     pub public_words: String,
     /// Documentation as written, with its path.
     pub prose: Vec<(String, String)>,
+    /// Files like `x.d.ts`, until all code is there.
+    declarations: Vec<Declaration>,
     /// Package manifests and odd licence files, as written. They take no part in the comparison.
     pub manifests: Vec<(String, String)>,
 }
@@ -115,7 +117,9 @@ impl Project {
 
     fn take(&mut self, e: Examined) {
         self.manifests.extend(e.manifest);
-        self.public_names.extend(e.public_names);
+        if let Some(words) = e.overview {
+            self.publish(&words);
+        }
         match e.what {
             What::Nothing => {}
             What::Vendored => self.counts.vendored += 1,
@@ -123,13 +127,12 @@ impl Project {
             What::Minified => self.counts.minified += 1,
             What::TooLarge => self.counts.too_large += 1,
             What::Docs { path, prose, words } => {
-                self.counts.docs += 1;
-                if self.public_words.len() < MAX_WORDS {
-                    self.public_words.push_str(&words);
-                    // Phrases do not run from one document into the next.
-                    self.public_words.push_str(" |");
+                if is_declaration(&path) {
+                    // Whether they document anything is known when all code is there.
+                    self.declarations.push(Declaration { path, prose, words, names: e.public_names });
+                    return;
                 }
-                self.prose.push((path, prose));
+                self.document(path, prose, &words);
             }
             What::Code(file) => {
                 if file.test {
@@ -141,10 +144,46 @@ impl Project {
                 self.files.push(*file);
             }
         }
+        self.public_names.extend(e.public_names);
+    }
+
+    fn document(&mut self, path: String, prose: String, words: &str) {
+        self.counts.docs += 1;
+        self.publish(words);
+        self.prose.push((path, prose));
+    }
+
+    fn publish(&mut self, words: &str) {
+        if self.public_words.len() < MAX_WORDS {
+            self.public_words.push_str(words);
+            // Phrases do not run from one document into the next.
+            self.public_words.push_str(" |");
+        }
+    }
+
+    /// A file like `index.d.ts` describes the interface of a package, and so it is documentation. But some
+    /// projects have such a file next to every source file. Those only repeat the code with all that is internal.
+    fn sort_declarations(&mut self) {
+        let stem = |path: &str| path.rsplit('/').next().unwrap_or(path).split('.').next().unwrap_or("").to_string();
+        let code: HashSet<String> = self.files.iter().filter(|f| !f.test).map(|f| stem(&f.path)).collect();
+        let repeats = |d: &Declaration| stem(&d.path) != "index" && code.contains(&stem(&d.path));
+        let mut declarations = std::mem::take(&mut self.declarations);
+        declarations.sort_by(|a, b| a.path.cmp(&b.path));
+        let copies = declarations.iter().filter(|d| repeats(d)).count();
+        let all_over = copies >= 5 && copies * 2 >= declarations.len();
+        for d in declarations {
+            if all_over && repeats(&d) {
+                self.counts.generated += 1;
+            } else {
+                self.public_names.extend(d.names);
+                self.document(d.path, d.prose, &d.words);
+            }
+        }
     }
 
     /// Call this after the last file.
     pub fn finish(&mut self) {
+        self.sort_declarations();
         self.public_words.push(' ');
         self.files.sort_by(|a, b| (a.test, &a.path).cmp(&(b.test, &b.path)));
         self.prose.sort();
@@ -185,7 +224,22 @@ pub fn wants(path: &str, size: u64) -> Wanted {
 struct Examined {
     manifest: Option<(String, String)>,
     public_names: Vec<u64>,
+    /// Words of documentation inside of code.
+    overview: Option<String>,
     what: What,
+}
+
+/// A file that declares what another one defines.
+#[derive(Debug, Clone)]
+struct Declaration {
+    path: String,
+    prose: String,
+    words: String,
+    names: Vec<u64>,
+}
+
+fn is_declaration(path: &str) -> bool {
+    [".d.ts", ".d.mts", ".d.cts", ".pyi"].iter().any(|end| path.to_lowercase().ends_with(end))
 }
 
 #[derive(Debug, Default)]
@@ -227,7 +281,13 @@ fn examine(path: &str, bytes: &[u8]) -> Examined {
                 Some(lang) => match roles::by_content(text) {
                     Role::Generated => What::Generated,
                     Role::Minified => What::Minified,
-                    Role::Code => examine_code(path, lang, text, role == Role::Test, &mut e.public_names),
+                    Role::Code => {
+                        if let Some(overview) = overview(path, lang, text).filter(|_| role == Role::Code) {
+                            e.public_names.extend(published(overview));
+                            e.overview = Some(spoken(overview));
+                        }
+                        examine_code(path, lang, text, role == Role::Test, &mut e.public_names)
+                    }
                     // Not text at all.
                     _ => What::Nothing,
                 },
@@ -249,12 +309,47 @@ fn examine_code(path: &str, lang: &'static Lang, text: &str, test: bool, public:
 
 fn examine_docs(path: &str, text: &str, public: &mut Vec<u64>) -> What {
     public.extend(published(text));
-    let mut words = String::new();
-    for word in phrase::from_comment(text) {
-        words.push(' ');
-        words.push_str(&word);
+    What::Docs { path: path.replace('\\', "/"), prose: text.chars().take(MAX_PROSE).collect(), words: spoken(text) }
+}
+
+/// The words of a text, each after a space.
+fn spoken(text: &str) -> String {
+    phrase::from_comment(text).iter().flat_map(|word| [" ", word]).collect()
+}
+
+/// The part of a source file that is published as the first page of the documentation, as on pkg.go.dev and docs.rs.
+fn overview<'a>(path: &str, lang: &Lang, text: &'a str) -> Option<&'a str> {
+    let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    match lang.name {
+        "Go" => {
+            let package = if text.starts_with("package ") { 0 } else { text.find("\npackage ")? + 1 };
+            let before = &text[..package];
+            let start = match before.rfind("/*") {
+                // Nothing else is above it in this file.
+                _ if file == "doc.go" => 0,
+                Some(block) if before.ends_with("*/\n") => block,
+                // Directly above, without an empty line in between.
+                _ => before.rfind("\n\n").map_or(0, |i| i + 2),
+            };
+            Some(&before[start..])
+        }
+        "Rust" if file == "lib.rs" => {
+            let inner = |l: &str| l.trim().is_empty() || l.trim_start().starts_with("//!");
+            let end = text.split_inclusive('\n').take_while(|l| inner(l)).map(str::len).sum();
+            Some(&text[..end])
+        }
+        "Python" if file == "__init__.py" => {
+            let comment = |l: &&str| l.trim().is_empty() || l.starts_with('#');
+            let start: usize = text.split_inclusive('\n').take_while(comment).map(str::len).sum();
+            let rest = &text[start..];
+            let rest = rest.strip_prefix(['r', 'u', 'R', 'U']).unwrap_or(rest);
+            let quotes = ["\"\"\"", "\'\'\'"].into_iter().find(|q| rest.starts_with(q))?;
+            rest[3..].find(quotes).map(|end| &rest[3..3 + end])
+        }
+        "Java" if file == "package-info.java" => Some(text),
+        _ => None,
     }
-    What::Docs { path: path.replace('\\', "/"), prose: text.chars().take(MAX_PROSE).collect(), words }
+    .filter(|t| !t.trim().is_empty())
 }
 
 /// Text of a web page. A `<` that starts no tag stays.
@@ -340,6 +435,65 @@ mod tests {
             assert!(p.public_names.contains(&hash(Kind::Name, name)), "{name}");
         }
         assert!(!p.public_names.contains(&hash(Kind::Name, "hidden_helper")));
+    }
+
+    #[test]
+    fn declarations_next_to_every_source_file_are_not_documentation() {
+        let names = ["parser", "lexer", "printer", "visitor", "scanner", "emitter"];
+        let mut files: Vec<(String, String)> = Vec::new();
+        for name in names {
+            files.push((format!("src/{name}.js"), format!("export function {name}StepInside(a) {{ return a + 1 }}")));
+            files.push((format!("src/{name}.d.ts"), format!("export function {name}StepInside(a: number): number;")));
+        }
+        files.push(("src/index.d.ts".into(), "export function publicEntry(): void;".into()));
+        let public = |files: &[(String, String)], name: &str| {
+            let p = project(&files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect::<Vec<_>>());
+            (p.public_names.contains(&marks::hash(Kind::Name, name)), p.counts.docs, p.counts.generated)
+        };
+        // They repeat the code, with everything that is internal.
+        assert_eq!(public(&files, "parser_step_inside"), (false, 1, 6));
+        assert_eq!(public(&files, "public_entry"), (true, 1, 6));
+        // A few of them describe the interface of a small package.
+        assert_eq!(public(&files[..6], "parser_step_inside"), (true, 3, 0));
+        // So do those that stand alone.
+        let alone: Vec<_> = files.iter().filter(|f| f.0.ends_with(".d.ts")).cloned().collect();
+        assert_eq!(public(&alone, "parser_step_inside"), (true, 7, 0));
+    }
+
+    #[test]
+    fn the_overview_of_a_package_is_documentation() {
+        let known = |path: &str, text: &str, name: &str| {
+            let p = project(&[(path, text)]);
+            assert_eq!((p.counts.docs, p.files.len()), (0, 1), "{path}");
+            p.public_names.contains(&marks::hash(Kind::Name, name))
+        };
+        let go = "// Licence of paperHolder.\n\n// Package ring keeps chains.\n//\n//\tring.PruneChain(1)\npackage ring\n\n// keepSpare is inside.\nfunc keepSpare() {}\n";
+        assert!(known("ring/doc.go", go, "prune_chain") && known("ring/doc.go", go, "paper_holder"));
+        assert!(known("ring/ring.go", go, "prune_chain") && !known("ring/ring.go", go, "paper_holder"));
+        assert!(!known("ring/doc.go", go, "keep_spare"));
+        let block = "/*\nPackage ring has PruneChain.\n*/\npackage ring\n\nvar a = 1\n";
+        assert!(known("ring/ring.go", block, "prune_chain"));
+        let rust = "//! Call `prune_chain` first.\n\n// But keep_spare is inside.\nfn keep_spare() {}\n";
+        assert!(known("src/lib.rs", rust, "prune_chain") && !known("src/lib.rs", rust, "keep_spare"));
+        assert!(!known("src/inside.rs", rust, "prune_chain"));
+        let python = "#!/usr/bin/env python\n\"\"\"Call prune_chain first.\"\"\"\n\ndef keep_spare(): pass\n";
+        assert!(known("ring/__init__.py", python, "prune_chain") && !known("ring/__init__.py", python, "keep_spare"));
+        assert!(!known("ring/inside.py", python, "prune_chain"));
+    }
+
+    #[test]
+    fn the_wording_of_an_overview_is_public_too() {
+        let p = project(&[("doc.go", "// Package ring keeps one spare block around so that pushes are free.\npackage ring\n")]);
+        let said = |text: &str| {
+            let mut all = HashSet::new();
+            marks::phrases(Kind::Comment, &phrase::from_comment(text).iter().map(String::as_str).collect::<Vec<_>>(), |h| {
+                all.insert(h);
+            });
+            assert!(!all.is_empty());
+            p.mentions(&all).len() == all.len()
+        };
+        assert!(said("keeps one spare block around so that pushes are free"));
+        assert!(!said("keeps two spare blocks behind so that pops are cheap"));
     }
 
     #[test]

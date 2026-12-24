@@ -1,7 +1,7 @@
 //! Several candidates for the origin of one project, next to each other.
 
 use crate::DISCLAIMER;
-use crate::compare::Comparison;
+use crate::compare::{Comparison, Reason};
 use crate::excerpt::flat;
 use crate::json::{SCHEMA, Value, verdict_id};
 use crate::marks::Kind;
@@ -58,11 +58,14 @@ pub struct Seen {
 }
 
 impl Seen {
-    pub fn new(report: &Report, c: &Comparison, original: &Project) -> Seen {
+    /// Versions of one project differ in what they document too. When the question is only which of them it was,
+    /// a documented name says as much as any other, so `documented` lets those count.
+    pub fn new(report: &Report, c: &Comparison, original: &Project, documented: bool) -> Seen {
         let mut marks: Vec<Mark> = c
             .shared
             .iter()
-            .filter(|s| s.aside.is_none() && s.kind != Kind::Shape)
+            .filter(|s| s.aside.is_none() || (documented && s.aside == Some(Reason::Documented)))
+            .filter(|s| s.kind != Kind::Shape)
             .map(|s| {
                 let text = original.files[s.at[0].file as usize].text.get(s.at[0].start as usize..s.at[0].end as usize);
                 Mark { hash: s.hash, bits: s.bits, kind: s.kind, text: flat(text.unwrap_or_default(), 40) }
