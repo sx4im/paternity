@@ -110,6 +110,12 @@ footer { margin-top: 72px; padding-top: 18px; border-top: 1px solid var(--line);
   .wide { overflow-x: auto; }
   .wide svg { min-width: 760px; }
 }
+@media (max-width: 560px) {
+  /* The scores fit in as a whole, because this one is often at the far right. Only the words are larger. */
+  .wide .scores { min-width: 0; overflow: visible; margin: 14px 0 12px; }
+  .scores .this { font-size: 42px; }
+  .scores .small { font-size: 36px; transform: translateY(24px); }
+}
 @media print {
   main { max-width: none; padding: 0; }
   section, li, tr, figure { break-inside: avoid; }
