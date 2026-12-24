@@ -306,7 +306,7 @@ async fn open<H: Host>(host: &mut H, source: &Source, most: u64) -> Result<(Open
         if !opened.fetched {
             // Nobody may guess here. A project under test can bring a folder along that has the name of the original.
             let text = clean(&source.text);
-            return Err(format!("{text} is a folder here, and it could also mean {}. Write ./{text} or the whole link.", remote.url));
+            return Err(format!("There is a {text} here, and it could also mean {}. Write ./{text} or the whole link.", remote.url));
         }
         opened.name.clone_from(&remote.name);
         if let Some(folder) = &remote.folder {

@@ -31,6 +31,7 @@ export class Host {
 
   async open({ text, url, reference, name, most }) {
     this.most = most;
+    this.asked = { files: 0, bytes: 0 };
     const folder = this.folders.get(text);
     if (folder) {
       this.files = folder
@@ -89,8 +90,10 @@ export class Host {
 
   async read(indexes) {
     const wanted = indexes.map((i) => this.files[i]);
-    const size = wanted.reduce((sum, f) => sum + (f?.size ?? 0), 0);
-    if (wanted.length > MOST_FILES || size > MOST_BYTES) {
+    // The engine asks for a project in pieces.
+    this.asked.files += wanted.length;
+    this.asked.bytes += wanted.reduce((sum, f) => sum + (f?.size ?? 0), 0);
+    if (this.asked.files > MOST_FILES || this.asked.bytes > MOST_BYTES) {
       throw new Error(`${this.name} is too large for this page. Use the program on the command line.`);
     }
     const out = new Array(wanted.length).fill(null);

@@ -313,7 +313,7 @@ fn party(p: &Project, c: &Comparison, side: usize) -> Party {
     let mut languages: Vec<(&'static str, usize)> = lines.into_iter().collect();
     languages.sort_by_key(|(name, n)| (std::cmp::Reverse(*n), *name));
     Party {
-        name: clean(&p.name),
+        name: p.name.clone(),
         commit: p.commit.as_deref().map(clean),
         languages,
         counts: p.counts.clone(),

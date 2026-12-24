@@ -154,6 +154,77 @@ fn a_name_that_could_be_both_is_not_guessed() {
     assert!(code == 2 && err.contains("127.0.0.1:9"), "{code} {err}");
 }
 
+/// A repository with one release that git finds under the name `me/mine`, and the settings to do so.
+fn repository(folder: &Folder) -> String {
+    let ring = std::fs::read_to_string(format!("{ORIGINAL}/ring.c")).unwrap();
+    let dir = folder.put("origin/ring.c", &ring).replace("/ring.c", "");
+    let git = |args: &[&str]| {
+        let who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+        assert!(Command::new("git").args(who).args(args).current_dir(&dir).status().unwrap().success(), "{args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "one"]);
+    git(&["tag", "v1.0.0"]);
+    let link = format!("[url \"file://{dir}\"]\n\tinsteadOf = https://github.com/me/mine\n");
+    folder.put("gitconfig", &(link + "[protocol \"file\"]\n\tallow = always\n"))
+}
+
+#[test]
+fn git_takes_orders_from_the_user_alone() {
+    let folder = Folder::new("git");
+    let config = repository(&folder);
+    let trace = folder.file("trace");
+    let mut command = program(&["me/mine", REWRITE]);
+    command.env("GIT_CONFIG_GLOBAL", &config);
+    for name in
+        ["GIT_TRACE", "GIT_TRACE2_EVENT", "GIT_TRACE_SETUP", "GIT_DIR", "GIT_OBJECT_DIRECTORY", "GIT_SHALLOW_FILE", "GIT_REDIRECT_STDERR"]
+    {
+        command.env(name, &trace);
+    }
+    let Output { status, stdout, stderr } = command.output().unwrap();
+    assert_eq!(status.code(), Some(0), "{}", String::from_utf8_lossy(&stderr));
+    assert!(String::from_utf8(stdout).unwrap().contains("MATCH   score 99 of 99"));
+    assert!(!std::path::Path::new(&trace).exists());
+}
+
+/// People have `.` or `node_modules/.bin` in their PATH.
+#[test]
+#[cfg(unix)]
+fn no_program_of_the_project_is_started() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new("path");
+    let config = repository(&folder);
+    let planted = folder.put("project/git", "#!/bin/sh\ntouch started\nexit 1\n");
+    std::fs::set_permissions(&planted, PermissionsExt::from_mode(0o755)).unwrap();
+    let path = format!(".:{}", std::env::var("PATH").unwrap());
+    let run =
+        program(&["me/mine", REWRITE]).current_dir(folder.0.join("project")).env("PATH", path).env("GIT_CONFIG_GLOBAL", &config).output();
+    assert_eq!(run.unwrap().status.code(), Some(0));
+    assert!(!folder.0.join("project/started").exists());
+}
+
+#[test]
+#[cfg(unix)]
+fn a_folder_can_not_hide_its_name() {
+    let folder = Folder::new("names");
+    let config = repository(&folder);
+    let hole = std::fs::read_to_string(format!("{REWRITE}/hole.py")).unwrap();
+    let odd = folder.put("x\u{1b}[31mred\u{202e}/hole.py", &hole).replace("/hole.py", "");
+    for args in [&[ORIGINAL, "."][..], &["who", ".", ORIGINAL], &["who", REWRITE, "."], &["when", ".", "me/mine"]] {
+        for form in ["--color", "--md", "--json"] {
+            let Output { status, stdout, stderr } =
+                program(&[args, &[form]].concat()).current_dir(&odd).env("GIT_CONFIG_GLOBAL", &config).output().unwrap();
+            assert_eq!(status.code(), Some(0), "{args:?}: {}", String::from_utf8_lossy(&stderr));
+            let out = String::from_utf8(stdout).unwrap();
+            assert!(
+                out.contains("\u{FFFD}[31mred\u{FFFD}") && !out.contains("\u{1b}[31mred") && !out.contains('\u{202e}'),
+                "{args:?}: {out}"
+            );
+        }
+    }
+}
+
 #[test]
 fn passwords_are_not_repeated() {
     for link in ["ssh://alice:s3cr3t@host/o/r", "git+https://alice:s3cr3t@host/o/r", "https://alice:s3cr3t@host/o/r", "alice@s3cr3t:o/r"] {

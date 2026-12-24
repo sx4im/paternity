@@ -166,6 +166,20 @@ test("says what went wrong and what to do", async () => {
   assert.ok(!(await page.isVisible("#report")));
 });
 
+test("stops before a project fills the browser", async () => {
+  const { Host } = await import("../host.js");
+  // The engine asks for a project in pieces, so each of these alone is small enough.
+  const tree = Array.from({ length: 6 }, (_, i) => ({ path: `${i}.c`, type: "blob", mode: "100644", size: 20_000_000 }));
+  const fetch = async (url) => new Response(url.includes("/commits/") ? "a".repeat(40) : url.includes("/trees/") ? JSON.stringify({ tree }) : "int a;");
+  const host = new Host({ fetch });
+  const open = () => host.open({ url: "https://github.com/big/one", name: "big/one", most: 1_500_000 });
+  for (let round = 0; round < 2; round++) {
+    await open();
+    for (const half of [[0, 1], [2, 3]]) assert.equal((await host.read(half)).length, 2);
+    await assert.rejects(host.read([4, 5]), /big\/one is too large for this page/);
+  }
+});
+
 test("a link to a comparison starts it", async () => {
   await page.goto(address);
   await compare("holes/ring", "holes/hole");

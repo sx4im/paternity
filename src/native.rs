@@ -278,11 +278,15 @@ fn answer(from: &mut impl BufRead) -> Option<Vec<u8>> {
     (bytes.pop()? == b'\n' && bytes.len() as u64 == size).then_some(bytes)
 }
 
-/// Git with nothing of the surroundings that could change what it does, and nothing that runs
-/// code or asks questions.
+/// Variables of git that stay: the user's own configuration, certificates and ssh. The others can
+/// change what it reads, writes and trusts.
+const KEPT: [&str; 7] = ["GIT_CONFIG_", "GIT_EXEC_PATH", "GIT_PROXY_SSL_", "GIT_SSH", "GIT_SSL_CA", "GIT_SSL_CERT", "GIT_SSL_KEY"];
+
+/// Git that runs no code, asks no questions, and does its work in a folder of our own. What lies in
+/// the current folder can be the work of somebody else, even a program with the name `git`.
 fn command(dir: &Path, protocols: &[&str], args: &[&str]) -> Command {
     let mut c = Command::new("git");
-    c.arg("--git-dir").arg(dir);
+    c.current_dir(dir).args(["--git-dir", "."]);
     for setting in [
         "protocol.allow=never",
         "core.hooksPath=/dev/null",
@@ -299,19 +303,12 @@ fn command(dir: &Path, protocols: &[&str], args: &[&str]) -> Command {
     for p in protocols {
         c.arg("-c").arg(format!("protocol.{p}.allow=always"));
     }
-    for name in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_COMMON_DIR",
-        "GIT_NAMESPACE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_ALLOW_PROTOCOL",
-        "GIT_PROTOCOL_FROM_USER",
-        "GIT_TRACE",
-    ] {
-        c.env_remove(name);
+    for (name, _) in std::env::vars_os() {
+        // Windows doesn't mind lowercase.
+        let upper = name.to_string_lossy().to_uppercase();
+        if upper.starts_with("GIT_") && !KEPT.iter().any(|k| upper.starts_with(k)) {
+            c.env_remove(name);
+        }
     }
     c.envs([("GIT_TERMINAL_PROMPT", "0"), ("GIT_ASKPASS", ""), ("SSH_ASKPASS", ""), ("GIT_NO_LAZY_FETCH", "1"), ("LC_ALL", "C")]);
     c.args(args);

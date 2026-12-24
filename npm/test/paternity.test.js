@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { run } from "../lib/engine.js";
@@ -173,6 +173,26 @@ test("reads a repository without a checkout, and leaves nothing behind", async (
   await assert.rejects(strict.open({ text: "t/t", url: evil, reference: "", name: "t/t", most: 10 }));
   assert.ok(!existsSync("owned"));
   assert.deepEqual(leftovers(), before);
+});
+
+test("git takes orders from the user alone", () => {
+  put("origin/ring.c", RING);
+  const dir = join(place, "origin");
+  git(dir, "init", "-q");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "one");
+  const link = `[url "file://${dir.replaceAll("\\", "/")}"]\n\tinsteadOf = https://github.com/me/mine\n`;
+  const config = put("gitconfig", `${link}[protocol "file"]\n\tallow = always\n`);
+  // A program with the name `git` in the current folder, for people who have `.` in their PATH.
+  const planted = put("project/git", "#!/bin/sh\ntouch started\nexit 1\n");
+  chmodSync(planted, 0o755);
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: config, PATH: `.${delimiter}${process.env.PATH}` };
+  const trace = join(place, "trace");
+  for (const name of ["GIT_TRACE", "GIT_TRACE2_EVENT", "GIT_DIR", "GIT_OBJECT_DIRECTORY", "GIT_SHALLOW_FILE"]) env[name] = trace;
+  const { status, stderr } = spawnSync(process.execPath, [program, "me/mine", both[1]], { encoding: "utf8", cwd: join(place, "project"), env });
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.ok(!existsSync(trace));
+  assert.ok(!existsSync(join(place, "project/started")));
 });
 
 test("defuses a bomb: a few hundred bytes that unfold to ten billion paths", async () => {

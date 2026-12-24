@@ -1,5 +1,6 @@
 //! A project as the engine sees it: its own code, and what the public can read about it.
 
+use crate::excerpt::clean;
 use crate::lang::{self, Lang};
 use crate::marks::{self, Kind, Reading};
 use crate::phrase;
@@ -58,7 +59,7 @@ pub struct Project {
 
 impl Project {
     pub fn new(name: &str) -> Self {
-        Project { name: name.to_string(), ..Default::default() }
+        Project { name: clean(name), ..Default::default() }
     }
 
     /// Adds a file. The order in which files arrive does not matter.

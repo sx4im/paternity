@@ -1,6 +1,6 @@
-// Git, with nothing of the surroundings that could change what it does, and nothing that runs code
-// or asks questions. Nothing from a remote repository is written to disk as a file: git fetches into
-// a bare repository in a temporary folder, and the files are read from its object store.
+// Git that runs no code and asks no questions. Nothing from a remote repository is written to disk
+// as a file: git fetches into a bare repository in a temporary folder, and the files are read from
+// its object store.
 
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -27,18 +27,9 @@ const SETTINGS = [
 // stand for billions of files.
 const MAX_LIST = 150_000_000;
 
-const DROPPED = [
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_INDEX_FILE",
-  "GIT_COMMON_DIR",
-  "GIT_NAMESPACE",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_ALLOW_PROTOCOL",
-  "GIT_PROTOCOL_FROM_USER",
-  "GIT_TRACE",
-];
+// Variables of git that stay: the user's own configuration, certificates and ssh. The others can
+// change what it reads, writes and trusts. Windows doesn't mind lowercase.
+const DROPPED = /^GIT_(?!CONFIG_|EXEC_PATH|PROXY_SSL_|SSH|SSL_CA|SSL_CERT|SSL_KEY)/i;
 
 const temporary = new Set();
 const remove = (dir) => {
@@ -53,13 +44,13 @@ function newFolder() {
   return dir;
 }
 
+/** Works in a folder of our own. What lies in the current folder can be the work of somebody else, even a program with the name `git`. */
 function git(dir, args, { protocols = [], input = "", most = MAX_LIST } = {}) {
-  const env = { ...process.env };
-  DROPPED.forEach((name) => delete env[name]);
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !DROPPED.test(name)));
   Object.assign(env, { GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_NO_LAZY_FETCH: "1", LC_ALL: "C" });
   const settings = [...SETTINGS, ...protocols.map((p) => `protocol.${p}.allow=always`)].flatMap((s) => ["-c", s]);
   return new Promise((done, fail) => {
-    const child = spawn("git", ["--git-dir", dir, ...settings, ...args], { env, shell: false, windowsHide: true });
+    const child = spawn("git", ["--git-dir", ".", ...settings, ...args], { cwd: dir, env, shell: false, windowsHide: true });
     const out = [];
     const err = [];
     let size = 0;
