@@ -241,7 +241,7 @@ impl Report {
                 n => format!("Partial match: {n} files of {b} share code with {a}"),
             },
             Verdict::Inconclusive => format!("Inconclusive: {a} and {b} share traces, but too few to tell"),
-            Verdict::NoMatch => format!("No match: {a} and {b} show no trace of a common origin"),
+            Verdict::NoMatch => format!("No match: {a} and {b} share as little as independent projects do"),
             Verdict::TooSmall => format!("Too small: {a} and {b} hold too little distinctive code to tell"),
         }
     }
@@ -268,7 +268,7 @@ impl Report {
             }
             Verdict::Inconclusive => "There are traces of a common origin, but too few to tell.".into(),
             Verdict::NoMatch => {
-                "There is no trace of a common origin. That is no proof of independence: a port that was disguised on purpose looks the same."
+                "Independent projects score this low, but so does a port that was disguised on purpose. This is no proof of independence."
                     .into()
             }
             Verdict::TooSmall => "There is too little distinctive code to tell.".into(),
@@ -878,6 +878,16 @@ pub(crate) mod tests {
         let plain = "x = x + 1\n".repeat(400);
         let r = report(&project("a", &[("m.py", &plain), ("ring.c", ORIGINAL)]), &project("b", &[("m.py", &plain), ("hole.py", REWRITE)]));
         assert_eq!((r.score.verdict, r.strong), (Verdict::Partial, 1), "{:?} {:?}", r.score, r.files);
+    }
+
+    #[test]
+    fn a_low_score_does_not_deny_what_the_two_share() {
+        let both = "def reticulate_splines(ring):\n    return ring\n";
+        let [a, b] = ["alpha", "omega"].map(|name| project(name, &[("main.py", &(own(name, 60) + both))]));
+        let r = report(&a, &b);
+        assert!(r.score.verdict == Verdict::NoMatch && r.rows.iter().any(|row| row.count.shared > 0), "{:?}", r.score);
+        assert_eq!(r.title(), "No match: alpha and omega share as little as independent projects do");
+        assert!(!r.headline().contains("no trace"), "{}", r.headline());
     }
 
     #[test]
