@@ -145,6 +145,15 @@ test("does not follow links out of a folder", { skip: process.platform === "win3
   assert.equal(JSON.parse(out).original.files, 1);
 });
 
+test("says that it could not read a folder", { skip: (process.platform === "win32" || process.getuid() === 0) && "nothing is locked here" }, async () => {
+  const file = put("locked/private/a.py", HOLE);
+  put("locked/ring.c", RING);
+  chmodSync(dirname(file), 0);
+  const { out } = await paternity([join(place, "old"), join(place, "locked")]);
+  chmodSync(dirname(file), 0o700);
+  assert.match(out, /Not compared in locked: 1 unreadable file/);
+});
+
 test("reads a repository without a checkout, and leaves nothing behind", async () => {
   const dir = join(place, "repo");
   put("repo/src/ring.c", RING);
@@ -271,6 +280,8 @@ test("reads folders of git strictly", async () => {
   const root = "0".repeat(40);
   const files = (mode) => list(root, new Map([[root, Buffer.concat([Buffer.from(`${mode} a.c\0`), Buffer.alloc(20)])]])).map((f) => f.path);
   for (const mode of ["100644", "100755", "100600"]) assert.deepEqual(files(mode), ["a.c"], mode);
+  assert.deepEqual(files("160000"), ["a.c/"], "a submodule");
+  assert.deepEqual(files("120000"), [], "a link");
   for (const mode of ["644a", "+100644", "40000000000100644", ""]) assert.throws(() => files(mode), /a folder in it is broken/, mode);
 });
 

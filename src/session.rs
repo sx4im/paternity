@@ -333,7 +333,7 @@ fn inside(all: Vec<(String, u64)>, folder: &str) -> Vec<(String, u64, usize)> {
     let (mut mine, mut top) = (Vec::new(), Vec::new());
     for (place, (path, size)) in all.into_iter().enumerate() {
         match path.strip_prefix(folder).map(|rest| rest.strip_prefix('/')) {
-            Some(Some(rest)) => mine.push((rest.to_string(), size, place)),
+            Some(Some(rest)) if !rest.is_empty() => mine.push((rest.to_string(), size, place)),
             // The "folder" is a file.
             Some(None) if path == folder => mine.push((path.rsplit('/').next().unwrap_or(&path).to_string(), size, place)),
             _ if !path.contains('/') => top.push((path, size, place)),
@@ -458,7 +458,7 @@ mod tests {
         f.projects.insert("other".into(), files(&[("web.py", other)]));
         f.projects.insert("names.txt".into(), files(&[("names.txt", "best_so_far steiner_flag pruned_total")]));
         f.projects.insert("empty".into(), files(&[("notes.bin", "x")]));
-        f.projects.insert("locked".into(), files(&[("ring.c", ORIGINAL), ("locked.c", "x"), ("vendor/a.c", "x")]));
+        f.projects.insert("locked".into(), files(&[("ring.c", ORIGINAL), ("locked.c", "x"), ("vendor/a.c", "x"), ("core/", "")]));
         f.projects.insert("long".into(), files(&[(&("x/".repeat(2047) + "a.c"), "")]));
         f
     }
@@ -520,7 +520,7 @@ mod tests {
     #[test]
     fn counts_what_it_could_not_read() {
         let (o, _) = go("locked new");
-        assert!(o.out.contains("Not compared in locked: 1 bundled file (vendor), 1 unreadable file"), "{}", o.out);
+        assert!(o.out.contains("Not compared in locked: 1 bundled file (vendor), 1 submodule (core), 1 unreadable file"), "{}", o.out);
     }
 
     #[test]

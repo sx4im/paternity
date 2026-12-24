@@ -31,8 +31,8 @@ The third one is what paternity does.
 
 ## From two folders to a score
 
-1. **Choose the files** (`project.rs`). Tests, bundled libraries, generated and minified files, and files over 1.5 MB are counted but not
-   compared, and every report says how many there are. Files in a documentation format are kept as documentation.
+1. **Choose the files** (`project.rs`). Tests, bundled libraries, submodules, generated and minified files, and files over 1.5 MB are counted
+   but not compared, and every report says how many there are. Files in a documentation format are kept as documentation.
 2. **Split into tokens and functions** (`lex.rs`, `segment.rs`). One lexer with a table of rules for each language, no grammars. It never
    fails: code that it can't follow becomes one long function.
 3. **Collect markers** (`marks.rs`):

@@ -214,8 +214,9 @@ export function list(root, folders) {
       const hash = folder.toString("hex", zero + 1, end);
       const kind = Number.parseInt(mode, 8) & 0o170000;
       if (kind === 0o040000) open.push([`${path}/`, hash]);
-      // Links and submodules lead elsewhere.
       if (kind === 0o100000) files.push({ path, hash });
+      // A submodule. There is nothing to read here, but the reports name it. A link leads elsewhere.
+      if (kind === 0o160000) files.push({ path: `${path}/`, hash });
       at = end;
     }
   }

@@ -39,8 +39,9 @@ function folder(root) {
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
     } catch (error) {
-      // Only the folder that was asked for has to be readable.
       if (prefix === "") throw error;
+      // Listed like this, it counts as a file that can't be read.
+      files.push({ path: prefix.slice(0, -1), size: 0, place: dir });
       continue;
     }
     for (const entry of entries) {

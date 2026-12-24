@@ -193,6 +193,7 @@ fn party(p: &Party) -> Value {
                 ("tests", int(c.tests)),
                 ("documents", int(c.docs)),
                 ("vendored", int(c.vendored)),
+                ("submodules", int(c.submodules)),
                 ("generated", int(c.generated)),
                 ("minified", int(c.minified)),
                 ("too_large", int(c.too_large)),
@@ -200,6 +201,7 @@ fn party(p: &Party) -> Value {
             ]),
         ),
         ("vendored_in", list(&p.vendored_in, |folder| text(folder))),
+        ("submodules", list(&p.submodules, |folder| text(folder))),
     ])
 }
 

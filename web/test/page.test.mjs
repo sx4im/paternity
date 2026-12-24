@@ -110,7 +110,10 @@ test("compares two repositories, and says the same as the command line", async (
   const file = join(place, "r.html");
   await paternity([join(place, "holes/ring"), join(place, "holes/hole"), "-o", file]);
   const plain = (html) => html.replaceAll("holes/ring", "ring").replaceAll("holes/hole", "hole").replaceAll(` Commit ${COMMIT.slice(0, 12)}.`, "");
-  assert.equal(plain(await report()), plain(readFileSync(file, "utf8")));
+  // A folder has no submodules.
+  const [first, second] = [", 1 submodule (module)", " Not compared: 1 submodule (module)."];
+  assert.ok((await report()).includes(first) && (await report()).includes(second));
+  assert.equal(plain(await report()).replace(first, "").replace(second, ""), plain(readFileSync(file, "utf8")));
 });
 
 test("saves a picture to share, in a format that every site takes", async () => {

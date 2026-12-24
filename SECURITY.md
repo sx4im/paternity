@@ -37,8 +37,8 @@ FUZZ=100000 SEED=7 cargo test --release --test hostile random_damage
 - `npx` starts a program from the `node_modules` of the current folder if there is one with the right name, and it obeys the `.npmrc` there. That is
   the same for every package. So don't start `npx paternity` inside a project that you don't trust. Start it from another folder,
   or install it with `npm install --global paternity`. The action for GitHub installs it outside of your checkout.
-- Tests and folders for the code of others, such as `vendor` and `node_modules`, are not compared, so somebody can hide a copy there. Every
-  report says how many files were left out, and in which folders. Compare such a folder on its own if in doubt.
+- Tests, submodules and folders for the code of others, such as `vendor` and `node_modules`, are not compared, so somebody can hide a copy
+  there. Every report says how many files were left out, and in which folders. Compare such a folder on its own if in doubt.
 - Reports quote strangers. If you give a report to an AI agent, it should treat the quotes as data. The JSON says so in its `note`,
   but an agent can ignore that.
 - git talks to the server that you name. As with `git clone`, a hostile server can send more than you asked for until the disk is

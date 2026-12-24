@@ -29,6 +29,8 @@ pub struct Party {
     pub counts: Counts,
     /// Folders with the code of others that hold most files.
     pub vendored_in: Vec<String>,
+    /// Some of the folders that belong to another repository.
+    pub submodules: Vec<String>,
     pub functions: usize,
     pub licence: Option<String>,
     /// The part of the code that is in functions with a twin.
@@ -39,18 +41,18 @@ impl Party {
     /// The files that were not compared, in words. `show` prepares the names of folders.
     pub fn not_compared(&self, show: impl Fn(&str) -> String) -> String {
         let c = &self.counts;
-        let folders: Vec<String> = self.vendored_in.iter().map(|f| show(f)).collect();
-        let bundled = format!(" ({})", folders.join(", "));
+        let list = |folders: &[String]| format!(" ({})", folders.iter().map(|f| show(f)).collect::<Vec<_>>().join(", "));
         let kinds = [
-            (c.tests, "test ", ""),
-            (c.vendored, "bundled ", &bundled),
-            (c.generated, "generated ", ""),
-            (c.minified, "minified ", ""),
-            (c.too_large, "", " over 1.5 MB"),
-            (c.unreadable, "unreadable ", ""),
+            (c.tests, "test file", String::new()),
+            (c.vendored, "bundled file", list(&self.vendored_in)),
+            (c.submodules, "submodule", list(&self.submodules)),
+            (c.generated, "generated file", String::new()),
+            (c.minified, "minified file", String::new()),
+            (c.too_large, "file", " over 1.5 MB".into()),
+            (c.unreadable, "unreadable file", String::new()),
         ];
         let some = kinds.into_iter().filter(|k| k.0 > 0);
-        let words = some.map(|(n, kind, more)| format!("{} {kind}file{}{more}", term::number(n), if n == 1 { "" } else { "s" }));
+        let words = some.map(|(n, kind, more)| format!("{} {kind}{}{more}", term::number(n), if n == 1 { "" } else { "s" }));
         words.collect::<Vec<_>>().join(", ")
     }
 }
@@ -357,6 +359,7 @@ fn party(p: &Project, c: &Comparison, side: usize) -> Party {
         languages,
         counts: p.counts.clone(),
         vendored_in: folders.iter().take(5).map(|f| clean(f.0)).collect(),
+        submodules: p.submodules.iter().take(5).map(|f| clean(f)).collect(),
         functions,
         licence: origin::licence(p).map(|l| clean(&l)),
         in_twins: if total == 0 { 0.0 } else { twins as f32 / total as f32 },

@@ -33,6 +33,7 @@ pub struct Counts {
     pub tests: usize,
     pub docs: usize,
     pub vendored: usize,
+    pub submodules: usize,
     pub generated: usize,
     pub minified: usize,
     pub too_large: usize,
@@ -47,6 +48,8 @@ pub struct Project {
     pub counts: Counts,
     /// Folders with the code of others, and how many files each holds.
     pub vendored_in: BTreeMap<String, usize>,
+    /// Folders that belong to another repository.
+    pub submodules: Vec<String>,
     /// Names that the documentation, type declarations or public headers mention.
     pub public_names: HashSet<u64>,
     /// The documentation as lowercase words, to look phrases up in.
@@ -105,8 +108,12 @@ impl Project {
         self.take(e);
     }
 
-    /// Counts a file that was not read, because [`wants`] said so.
+    /// Counts a file that was not read, because [`wants`] said so. A path that ends with a slash is a submodule.
     pub fn skip(&mut self, path: &str, size: u64) {
+        if let Some(folder) = path.strip_suffix('/') {
+            self.counts.submodules += 1;
+            return self.submodules.push(folder.into());
+        }
         let what = match roles::by_path(path) {
             Role::Vendored => vendored(path),
             Role::Generated => What::Generated,
@@ -434,7 +441,8 @@ mod tests {
         ]);
         let paths: Vec<_> = p.files.iter().map(|f| (f.path.as_str(), f.test)).collect();
         assert_eq!(paths, [("src/a.js", false), ("src/b.js", false), ("test/a.js", true)]);
-        let want = Counts { code: 2, tests: 1, docs: 1, vendored: 1, generated: 1, minified: 1, too_large: 0, unreadable: 0 };
+        let want =
+            Counts { code: 2, tests: 1, docs: 1, vendored: 1, submodules: 0, generated: 1, minified: 1, too_large: 0, unreadable: 0 };
         assert_eq!(p.counts, want);
     }
 

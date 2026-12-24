@@ -54,10 +54,12 @@ export class Host {
     if (!/^[0-9a-f]{40,64}$/.test(commit)) throw new Error(`GitHub gave no commit for ${name}.`);
     const { tree, truncated } = JSON.parse(await this.#ask(`repos/${repo}/git/trees/${commit}?recursive=1`, name));
     if (truncated) throw new Error(`${name} is too large for this page. Use the program on the command line.`);
-    // Plain files. Links and submodules lead elsewhere.
-    this.files = tree
-      .filter((f) => f.type === "blob" && ["100644", "100755", "100664"].includes(f.mode))
+    const plain = tree.filter((f) => f.type === "blob" && ["100644", "100755", "100664"].includes(f.mode));
+    // There is nothing to read in them, but the reports name them. Links lead elsewhere.
+    const submodules = tree.filter((f) => f.type === "commit").map((f) => ({ path: `${f.path}/` }));
+    this.files = plain
       .map((f) => ({ path: f.path, size: f.size, url: `https://raw.githubusercontent.com/${repo}/${commit}/${f.path.split("/").map(encodeURIComponent).join("/")}` }))
+      .concat(submodules)
       .sort(byPath);
     return { fetched: true, name, commit, files: this.files.map((f) => [f.path, f.size]) };
   }

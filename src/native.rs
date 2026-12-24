@@ -125,9 +125,12 @@ fn folder(root: &Path) -> std::io::Result<(Opened, Vec<PathBuf>)> {
     while let Some((dir, prefix)) = open.pop() {
         let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
-            // Only the folder that was asked for has to be readable.
             Err(e) if prefix.is_empty() => return Err(e),
-            Err(_) => continue,
+            // Listed like this, it counts as a file that can't be read.
+            Err(_) => {
+                found.push((prefix.trim_end_matches('/').into(), 0, dir));
+                continue;
+            }
         };
         for entry in entries.flatten() {
             let Ok(kind) = entry.file_type() else { continue };
@@ -308,7 +311,9 @@ fn list(root: &str, folders: &HashMap<&str, Vec<u8>>) -> Result<Vec<(String, Str
             match mode & 0o170000 {
                 0o040000 => open.push((path + "/", hash)),
                 0o100000 => files.push((path, hash)),
-                // Links and submodules lead elsewhere.
+                // A submodule. There is nothing to read here, but the reports name it.
+                0o160000 => files.push((path + "/", hash)),
+                // A link leads elsewhere.
                 _ => {}
             }
         }
@@ -560,6 +565,22 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_locked_folder_counts_as_an_unreadable_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Scratch::new("locked");
+        dir.put("a.py", "fine").put("private/b.py", "secret");
+        let lock = |mode| fs::set_permissions(dir.0.join("private"), fs::Permissions::from_mode(mode)).unwrap();
+        lock(0o000);
+        // Nothing is locked for the administrator.
+        let locked = fs::read_dir(dir.0.join("private")).is_err();
+        let files = open(&mut Native::default(), dir.path()).unwrap();
+        lock(0o700);
+        let private = if locked { ("private", "unreadable") } else { ("private/b.py", "secret") };
+        assert_eq!(files, [("a.py", "fine"), private].map(|(a, b)| (a.to_string(), b.to_string())));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn pipes_and_unreadable_files_do_not_stop_it() {
         let dir = Scratch::new("pipe");
         dir.put("a.py", "fine");
@@ -684,7 +705,8 @@ mod tests {
             [entry("100644", "a b.c", 700), entry("40000", "src", 1), entry("120000", "link", 8), entry("160000", "sub", 9)].concat();
         // Some programs write a zero in front, or other rights.
         let src = [entry("040000", "x", 2), entry("100600", "b.c", 5)].concat();
-        let expected = [("a b.c".to_string(), hash(700)), ("src/b.c".into(), hash(5)), ("src/x/c.sh".into(), hash(6))];
+        let expected =
+            [("a b.c".to_string(), hash(700)), ("sub/".into(), hash(9)), ("src/b.c".into(), hash(5)), ("src/x/c.sh".into(), hash(6))];
         assert_eq!(list(&[root.clone(), src, entry("100755", "c.sh", 6)]).unwrap(), expected);
 
         assert_eq!(list(&[root]).unwrap_err(), "a folder in it is missing");
