@@ -226,8 +226,10 @@ fn no_piece_of_code_gets_expensive_when_it_repeats() {
             let took = time(SIZE);
             let more = peak().saturating_sub(before);
             // Most are done in no time. The others have to prove that four times the text takes four times as long.
+            // The best of three counts, because this machine has other things to do as well.
             let best = |size: usize| (0..3).map(|_| time(size)).fold(f64::MAX, f64::min);
-            if more > 300 || took > 0.15 && best(SIZE) > 9.0 * best(SIZE / 4) {
+            let slow = || Some(best(SIZE)).is_some_and(|t| t > 0.15 && t > 9.0 * best(SIZE / 4));
+            if more > 300 || took > 0.15 && slow() {
                 costly.lock().unwrap().push(format!("{piece:?} in .{ending}: {took:.2} s, {more} MB"));
             }
         }
