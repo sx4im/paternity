@@ -1,0 +1,155 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { run } from "../lib/engine.js";
+import { paternity } from "../lib/index.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const program = join(here, "../bin/paternity.js");
+const engine = new WebAssembly.Module(readFileSync(join(here, "../paternity.wasm")));
+
+const fixture = (path) => readFileSync(join(here, "../../tests/fixtures", path), "utf8");
+const RING = fixture("original/ring.c");
+const HOLE = fixture("rewrite/hole.py");
+
+const place = mkdtempSync(join(tmpdir(), "paternity-test-"));
+after(() => rmSync(place, { recursive: true, force: true }));
+const put = (path, text) => {
+  mkdirSync(dirname(join(place, path)), { recursive: true });
+  writeFileSync(join(place, path), text);
+  return join(place, path);
+};
+put("old/ring.c", RING);
+put("old/LICENSE", "MIT License\n\nCopyright (c) 2020 Ringers\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software");
+put("old/node_modules/x/index.js", "function never_read() { return 1; }");
+put("new/hole.py", HOLE);
+const both = [join(place, "old"), join(place, "new")];
+const git = (dir, ...args) =>
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], {
+    cwd: dir,
+    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" },
+    encoding: "utf8",
+  }).trim();
+
+test("the engine can't reach anything", () => {
+  assert.deepEqual(WebAssembly.Module.imports(engine), []);
+});
+
+test("refuses an engine that wants more", async () => {
+  // A module that imports a function `a.b`.
+  const bytes = [0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 2, 7, 1, 1, 97, 1, 98, 0, 0];
+  const other = new WebAssembly.Module(new Uint8Array(bytes));
+  await assert.rejects(run(other, [], {}), /wants access to the outside/);
+});
+
+test("compares two folders", async () => {
+  const { code, out, err } = await paternity([...both, "--json"]);
+  assert.equal(err, "");
+  assert.equal(code, 0);
+  const report = JSON.parse(out);
+  assert.equal(report.verdict, "match");
+  assert.equal(report.original.licence, "MIT");
+  assert.ok(report.names.examples.some((e) => e.original === "prune_chain" && /^ring\.c:\d+$/.test(e.original_at)));
+  assert.ok(!out.includes("never_read"));
+});
+
+test("tells the script how it went", async () => {
+  assert.equal((await paternity([...both, "--fail-at", "80"])).code, 1);
+  const { code, out, err } = await paternity(["no/such/folder/here", both[1]]);
+  assert.deepEqual([code, out], [2, ""]);
+  assert.equal(err, "There is no folder no/such/folder/here.\n");
+});
+
+test("writes reports, but over nothing else", async () => {
+  const file = join(place, "r.html");
+  assert.equal((await paternity([...both, "-o", file])).err, `Wrote ${file}\n`);
+  assert.match(readFileSync(file, "utf8"), /Made with paternity/);
+  assert.equal((await paternity([...both, "-o", file])).code, 0);
+  const mine = put("README.md", "My own notes");
+  const { code, err } = await paternity([...both, "-o", mine]);
+  assert.equal(code, 2);
+  assert.match(err, /exists and is not a report/);
+  assert.equal(readFileSync(mine, "utf8"), "My own notes");
+});
+
+test("does not follow links out of a folder", { skip: process.platform === "win32" }, async () => {
+  put("secret/key.py", "def the_secret_function(): pass");
+  put("links/a.py", HOLE);
+  symlinkSync(join(place, "secret"), join(place, "links/dir"));
+  symlinkSync(join(place, "secret/key.py"), join(place, "links/key.py"));
+  const { out } = await paternity([join(place, "links"), both[1], "--json"]);
+  assert.equal(JSON.parse(out).original.files, 1);
+});
+
+test("reads a repository without a checkout, and leaves nothing behind", async () => {
+  const dir = join(place, "repo");
+  put("repo/src/ring.c", RING);
+  put("repo/big.bin", "x".repeat(2_000_000));
+  git(dir, "init", "-q");
+  git(dir, "config", "uploadpack.allowFilter", "true");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "one");
+  const url = `file://${dir}`;
+  const leftovers = () => readdirSync(tmpdir()).filter((f) => f.startsWith("paternity-") && !f.startsWith("paternity-test-"));
+  const before = leftovers();
+  const { Host } = await import("../lib/host.js");
+  const host = new Host({ protocols: ["file"] });
+  const opened = await host.open({ text: "t/t", url, reference: "", name: "t/t", most: 1_500_000 });
+  assert.deepEqual(opened.files, [["big.bin", 1_500_001], ["src/ring.c", RING.length]]);
+  assert.equal(opened.commit, git(dir, "rev-parse", "HEAD"));
+  const [big, ring, none] = await host.read([0, 1, 7]);
+  assert.deepEqual([big, ring.toString(), none], [null, RING, null]);
+  assert.notDeepEqual(leftovers(), before);
+  host.close();
+  assert.deepEqual(leftovers(), before);
+
+  git(dir, "tag", "v1.0.0");
+  assert.deepEqual(await host.tags({ url }), ["v1.0.0"]);
+  // Only https is fetched, whatever the address says.
+  const strict = new Host();
+  await assert.rejects(strict.open({ text: "t/t", url, reference: "", name: "t/t", most: 10 }), /not allowed/);
+  const evil = "ext::sh -c touch% owned";
+  await assert.rejects(strict.open({ text: "t/t", url: evil, reference: "", name: "t/t", most: 10 }));
+  assert.ok(!existsSync("owned"));
+  assert.deepEqual(leftovers(), before);
+});
+
+test("works as a program", () => {
+  const go = (...args) => spawnSync(process.execPath, [program, ...args], { encoding: "utf8", cwd: place });
+  const { status, stdout, stderr } = go("old", "new");
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.match(stdout, /MATCH/);
+  assert.ok(!stdout.includes("\u001b"), "no colors in a pipe");
+  assert.match(go("--version").stdout, /^paternity \d+\.\d+\.\d+\n$/);
+  assert.match(go().stdout, /paternity <original> <rewrite>/);
+  assert.equal(go("old").status, 2);
+});
+
+test("says the same as the native program", { skip: !process.env.PATERNITY && "set PATERNITY to compare" }, async () => {
+  const native = (args) => spawnSync(process.env.PATERNITY, args, { encoding: "utf8", cwd: place, env: { ...process.env, COLUMNS: "100" } });
+  const cwd = process.cwd();
+  process.chdir(place);
+  try {
+    for (const args of [
+      ["old", "new"],
+      ["old", "new", "--json", "--full"],
+      ["./old/", "../" + place.split("/").at(-1) + "/new", "--md"],
+      ["who", "new", "old", "links"],
+      [place, "old/ring.c", "--color"],
+      ["nope", "old"],
+      ["old", "new", "--bogus"],
+      ["old/LICENSE", "new"],
+      ["--help"],
+    ]) {
+      const n = native(args);
+      const j = await paternity(args);
+      assert.deepEqual([j.code, j.out, j.err], [n.status, n.stdout, n.stderr], args.join(" "));
+    }
+  } finally {
+    process.chdir(cwd);
+  }
+});

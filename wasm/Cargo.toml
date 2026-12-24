@@ -1,0 +1,22 @@
+[package]
+name = "paternity-wasm"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "The engine of paternity as a WebAssembly module that imports nothing."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+paternity = { path = ".." }
+
+[lints.rust]
+# Only the names of the exports need an exception.
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

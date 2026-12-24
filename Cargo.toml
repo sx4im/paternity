@@ -8,7 +8,10 @@ license = "Apache-2.0"
 keywords = ["plagiarism", "license", "provenance", "clean-room", "forensics"]
 categories = ["command-line-utilities", "development-tools"]
 readme = "README.md"
-exclude = ["bench/*", "web/*", "npm/*", ".github/*", "docs/img/*"]
+exclude = ["bench/*", "web/*", "npm/*", "wasm/*", ".github/*", "docs/img/*"]
+
+[workspace]
+members = ["wasm"]
 
 [lib]
 name = "paternity"

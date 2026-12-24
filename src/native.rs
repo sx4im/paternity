@@ -35,7 +35,7 @@ enum Last {
 }
 
 impl Host for Native {
-    fn open(&mut self, source: &Source, most: u64) -> Result<Opened, String> {
+    async fn open(&mut self, source: &Source, most: u64) -> Result<Opened, String> {
         let path = Path::new(&source.text);
         if path.exists() {
             let (opened, files) = folder(path).map_err(|e| format!("{} can't be read: {e}.", clean(&source.text)))?;
@@ -54,7 +54,7 @@ impl Host for Native {
         Ok(opened)
     }
 
-    fn read(&mut self, files: &[usize]) -> Result<Vec<Option<Vec<u8>>>, String> {
+    async fn read(&mut self, files: &[usize]) -> Result<Vec<Option<Vec<u8>>>, String> {
         match &mut self.last {
             Last::None => Err("No project is open.".into()),
             Last::Folder(paths, most) => Ok(files.iter().map(|i| read_file(paths.get(*i)?, *most)).collect()),
@@ -62,11 +62,11 @@ impl Host for Native {
         }
     }
 
-    fn tags(&mut self, source: &Source) -> Result<Vec<String>, String> {
+    async fn tags(&mut self, source: &Source) -> Result<Vec<String>, String> {
         source.remote.as_ref().map_or_else(|| Err("Only a repository on the web has tags.".into()), |remote| tags(remote, PROTOCOLS))
     }
 
-    fn write(&mut self, file: &str, bytes: &[u8]) -> Result<(), String> {
+    async fn write(&mut self, file: &str, bytes: &[u8]) -> Result<(), String> {
         // Better than to replace somebody's README.md.
         if fs::metadata(file).is_ok_and(|m| m.is_file()) && !is_report(file) {
             return Err(format!("{} exists and is not a report of paternity. Choose another name.", clean(file)));
@@ -94,7 +94,7 @@ fn folder(root: &Path) -> std::io::Result<(Opened, Vec<PathBuf>)> {
     let metadata = fs::metadata(root)?;
     if !metadata.is_dir() {
         let file = root.file_name().unwrap_or(OsStr::new("file")).to_string_lossy().into_owned();
-        return Ok((Opened { name, commit: None, files: vec![(file, metadata.len())] }, vec![root.to_path_buf()]));
+        return Ok((Opened { fetched: false, name, commit: None, files: vec![(file, metadata.len())] }, vec![root.to_path_buf()]));
     }
     let mut found: Vec<(String, u64, PathBuf)> = Vec::new();
     let mut open: Vec<(PathBuf, String, usize)> = vec![(root.to_path_buf(), String::new(), 0)];
@@ -126,7 +126,7 @@ fn folder(root: &Path) -> std::io::Result<(Opened, Vec<PathBuf>)> {
     }
     found.sort();
     let files = found.iter().map(|f| (f.0.clone(), f.1)).collect();
-    Ok((Opened { name, commit: None, files }, found.into_iter().map(|f| f.2).collect()))
+    Ok((Opened { fetched: false, name, commit: None, files }, found.into_iter().map(|f| f.2).collect()))
 }
 
 /// What to call a folder in the report. Of an absolute path only the end, because the rest says
@@ -146,7 +146,7 @@ fn name_of(root: &Path) -> std::io::Result<String> {
 fn tags(remote: &Remote, protocols: &[&str]) -> Result<Vec<String>, String> {
     let dir = Temporary::new().map_err(|e| format!("There is no place for a temporary folder: {e}."))?;
     git(&dir.0, protocols, &["init", "--quiet", "--bare", "--template="])?;
-    let list = git(&dir.0, protocols, &["ls-remote", "--quiet", "--tags", "--refs", "--", &remote.url]).map_err(|e| explain(remote, &e))?;
+    let list = git(&dir.0, protocols, &["ls-remote", "--quiet", "--tags", "--refs", "--", &remote.url]).map_err(|e| remote.explain(&e))?;
     let list = String::from_utf8_lossy(&list).into_owned();
     Ok(list.lines().filter_map(|l| l.split_once("\trefs/tags/")).map(|(_, tag)| tag.to_string()).collect())
 }
@@ -194,7 +194,7 @@ impl Repository {
         let filter = format!("--filter=blob:limit={}", most.saturating_add(1));
         let reference = remote.reference.as_deref().unwrap_or("HEAD");
         let options = ["fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", &filter, "--"];
-        git(&[&options[..], &[&remote.url, reference]].concat()).map_err(|e| explain(remote, &e))?;
+        git(&[&options[..], &[&remote.url, reference]].concat()).map_err(|e| remote.explain(&e))?;
         let commit = text(git(&["rev-parse", "--verify", "FETCH_HEAD^{commit}"])?);
 
         // Asking for a file that stayed on the server is an error, so this lists what is here.
@@ -215,16 +215,10 @@ impl Repository {
                 all.push((path.to_string(), hash.to_string()));
             }
         }
-        if let Some(folder) = &remote.folder {
-            all = inside(all, folder);
-            if all.iter().all(|(path, _)| path.starts_with("../")) {
-                return Err(format!("There is no folder {folder} in {}.", remote.url));
-            }
-        }
         all.sort();
         let size = |hash: &String| sizes.get(hash.as_str()).copied().unwrap_or(u64::MAX);
         let files = all.iter().map(|(path, hash)| (path.clone(), size(hash))).collect();
-        let opened = Opened { name: remote.name.clone(), commit: Some(commit), files };
+        let opened = Opened { fetched: true, name: remote.name.clone(), commit: Some(commit), files };
         Ok(Repository { dir, opened, hashes: all.into_iter().map(|f| f.1).collect() })
     }
 
@@ -262,26 +256,6 @@ fn answer(from: &mut impl BufRead) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     from.take(size + 1).read_to_end(&mut bytes).ok()?;
     (bytes.pop()? == b'\n' && bytes.len() as u64 == size).then_some(bytes)
-}
-
-/// The files of one folder, and what the repository says about itself at the top.
-fn inside(all: Vec<(String, String)>, folder: &str) -> Vec<(String, String)> {
-    let (mut mine, mut top) = (Vec::new(), Vec::new());
-    for (path, hash) in all {
-        match path.strip_prefix(folder).map(|rest| rest.strip_prefix('/')) {
-            Some(Some(rest)) => mine.push((rest.to_string(), hash)),
-            // The "folder" is a file.
-            Some(None) if path == folder => mine.push((path.rsplit('/').next().unwrap_or(&path).to_string(), hash)),
-            _ if !path.contains('/') => top.push((path, hash)),
-            _ => {}
-        }
-    }
-    let starts = |path: &str, with: &[&str]| with.iter().any(|w| path.to_lowercase().starts_with(w));
-    const LICENCES: [&str; 5] = ["license", "licence", "copying", "copyright", "notice"];
-    let licensed = mine.iter().any(|f| starts(&f.0, &LICENCES));
-    top.retain(|f| starts(&f.0, &["readme"]) || (!licensed && starts(&f.0, &LICENCES)));
-    mine.extend(top.into_iter().map(|(path, hash)| (format!("../{path}"), hash)));
-    mine
 }
 
 /// Git with nothing of the surroundings that could change what it does, and nothing that runs
@@ -343,22 +317,6 @@ fn missing(e: &std::io::Error) -> String {
     format!("Git can't be started: {e}.")
 }
 
-/// Git's messages say what failed inside git. This says what to do about it.
-fn explain(remote: &Remote, message: &str) -> String {
-    let says = |s: &str| message.to_lowercase().contains(s);
-    let url = &remote.url;
-    if says("remote ref") || says("not our ref") || says("unadvertised object") {
-        let reference = remote.reference.as_deref().unwrap_or("HEAD");
-        format!("{url} has no branch, tag or full commit hash {reference}.")
-    } else if says("username") || says("authentication") || says("not found") || says("prompts disabled") {
-        format!("{url} does not exist, or it is private. Clone a private repository and give the folder instead.")
-    } else if says("git is needed") || says("can't be started") {
-        message.to_string()
-    } else {
-        format!("{url} can't be fetched. Git says: {message}")
-    }
-}
-
 fn text(bytes: Vec<u8>) -> String {
     String::from_utf8_lossy(&bytes).trim().to_string()
 }
@@ -366,6 +324,7 @@ fn text(bytes: Vec<u8>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paternity::session::now;
     use std::fs;
 
     /// A folder that goes away with the test.
@@ -396,9 +355,9 @@ mod tests {
     }
 
     fn open(host: &mut Native, path: &str) -> Result<Vec<(String, String)>, String> {
-        let opened = host.open(&Source::parse(path).unwrap(), 1_500_000)?;
+        let opened = now(host.open(&Source::parse(path).unwrap(), 1_500_000))?;
         let all: Vec<usize> = (0..opened.files.len()).collect();
-        let bytes = host.read(&all)?;
+        let bytes = now(host.read(&all))?;
         let text = |b: Option<Vec<u8>>| b.map_or("unreadable".into(), |b| String::from_utf8_lossy(&b).into_owned());
         Ok(opened.files.into_iter().map(|f| f.0).zip(bytes.into_iter().map(text)).collect())
     }
@@ -472,15 +431,15 @@ mod tests {
     fn writes_and_explains() {
         let dir = Scratch::new("write");
         let file = dir.0.join("r.txt");
-        Native::default().write(file.to_str().unwrap(), b"x").unwrap();
+        now(Native::default().write(file.to_str().unwrap(), b"x")).unwrap();
         assert_eq!(fs::read(&file).unwrap(), b"x");
-        let e = Native::default().write(dir.0.join("no/r.txt").to_str().unwrap(), b"x").unwrap_err();
+        let e = now(Native::default().write(dir.0.join("no/r.txt").to_str().unwrap(), b"x")).unwrap_err();
         assert!(e.contains("r.txt"), "{e}");
         // Somebody's own file stays. A report may be replaced.
         dir.put("README.md", "# My project\n").put("old.json", "{\n  \"paternity\": \"0.1.0\",");
-        assert!(Native::default().write(dir.0.join("README.md").to_str().unwrap(), b"x").unwrap_err().contains("not a report"));
+        assert!(now(Native::default().write(dir.0.join("README.md").to_str().unwrap(), b"x")).unwrap_err().contains("not a report"));
         assert_eq!(fs::read(dir.0.join("README.md")).unwrap(), b"# My project\n");
-        Native::default().write(dir.0.join("old.json").to_str().unwrap(), b"new").unwrap();
+        now(Native::default().write(dir.0.join("old.json").to_str().unwrap(), b"new")).unwrap();
         assert_eq!(fs::read(dir.0.join("old.json")).unwrap(), b"new");
     }
 
@@ -499,8 +458,7 @@ mod tests {
 
     /// A repository on this disk, which only tests may fetch.
     fn repository(dir: &Scratch) -> Remote {
-        dir.put("src/a.c", "int a;").put("README.md", "about").put("big.bin", &"x".repeat(2_000_000)).put("pkg/core/k.c", "int k;");
-        dir.put("pkg/core/LICENSE.txt", "inner");
+        dir.put("src/a.c", "int a;").put("README.md", "about").put("big.bin", &"x".repeat(2_000_000));
         #[cfg(unix)]
         std::os::unix::fs::symlink("/etc/passwd", dir.0.join("src/passwd.c")).unwrap();
         git(&dir.0, &["init", "-q"]);
@@ -524,15 +482,15 @@ mod tests {
         let (opened, texts) = fetched(&remote).unwrap();
         let paths: Vec<&str> = opened.files.iter().map(|f| f.0.as_str()).collect();
         // The link is not in the list.
-        assert_eq!(paths, ["README.md", "big.bin", "pkg/core/LICENSE.txt", "pkg/core/k.c", "src/a.c"]);
-        assert_eq!(texts, ["about", "stayed on the server", "inner", "int k;", "int a;"]);
+        assert_eq!(paths, ["README.md", "big.bin", "src/a.c"]);
+        assert_eq!(texts, ["about", "stayed on the server", "int a;"]);
         assert_eq!((opened.files[0].1, opened.files[1].1), (5, u64::MAX));
         assert_eq!(opened.commit.unwrap(), git(&dir.0, &["rev-parse", "HEAD"]));
         assert_eq!(opened.name, "t/t");
     }
 
     #[test]
-    fn reads_a_branch_a_tag_a_commit_and_a_folder() {
+    fn reads_a_branch_a_tag_and_a_commit() {
         let dir = Scratch::new("refs");
         let mut remote = repository(&dir);
         let first = git(&dir.0, &["rev-parse", "HEAD"]);
@@ -548,13 +506,6 @@ mod tests {
         }
         remote.reference = Some("nope".into());
         assert!(fetched(&remote).unwrap_err().contains("nope"));
-        remote.reference = None;
-        remote.folder = Some("pkg/core".into());
-        let paths: Vec<String> = fetched(&remote).unwrap().0.files.into_iter().map(|f| f.0).collect();
-        // The readme of the whole repository still says something about the folder. Its own licence comes first.
-        assert_eq!(paths, ["../README.md", "LICENSE.txt", "k.c"]);
-        remote.folder = Some("pkg/nope".into());
-        assert!(fetched(&remote).unwrap_err().contains("pkg/nope"));
     }
 
     #[test]

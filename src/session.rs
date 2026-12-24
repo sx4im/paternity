@@ -18,25 +18,29 @@ use crate::source::Source;
 use crate::term::{self, Style};
 use crate::versions;
 use std::collections::BTreeMap;
+use std::task::{Context, Poll, Waker};
 
 /// A project that the host has found.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Opened {
+    /// Whether it is a repository from the web.
+    pub fetched: bool,
     pub name: String,
     pub commit: Option<String>,
     /// Paths inside the project with their size, in a stable order.
     pub files: Vec<(String, u64)>,
 }
 
-/// The world outside.
+/// The world outside. In a browser its answers take a while, so a session can wait for them.
+#[allow(async_fn_in_trait, reason = "a session never leaves its thread")]
 pub trait Host {
     /// Finds a project and lists its files. Those larger than `most` will not be read.
-    fn open(&mut self, source: &Source, most: u64) -> Result<Opened, String>;
+    async fn open(&mut self, source: &Source, most: u64) -> Result<Opened, String>;
     /// Reads some files of the project that was opened last. Nothing for a file that can't be read.
-    fn read(&mut self, files: &[usize]) -> Result<Vec<Option<Vec<u8>>>, String>;
-    fn write(&mut self, file: &str, bytes: &[u8]) -> Result<(), String>;
+    async fn read(&mut self, files: &[usize]) -> Result<Vec<Option<Vec<u8>>>, String>;
+    async fn write(&mut self, file: &str, bytes: &[u8]) -> Result<(), String>;
     /// The names of all tags of a project on the web.
-    fn tags(&mut self, source: &Source) -> Result<Vec<String>, String>;
+    async fn tags(&mut self, source: &Source) -> Result<Vec<String>, String>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -63,31 +67,54 @@ const BATCH: u64 = 32_000_000;
 /// A specification can be one large page.
 const MAX_SPEC: u64 = 30_000_000;
 
-pub fn run(args: &[String], terminal: Terminal, host: &mut dyn Host) -> Outcome {
+pub async fn run<H: Host>(args: &[String], terminal: Terminal, host: &mut H) -> Outcome {
     let mut o = Outcome::default();
-    if let Err(message) = args::parse(args).and_then(|request| act(&request, terminal, host, &mut o)) {
-        return Outcome { out: String::new(), err: format!("{message}\n"), code: 2 };
+    let done = match args::parse(args) {
+        Ok(request) => act(&request, terminal, host, &mut o).await,
+        Err(message) => Err(message),
+    };
+    match done {
+        Ok(()) => o,
+        Err(message) => Outcome { out: String::new(), err: format!("{message}\n"), code: 2 },
     }
-    o
 }
 
-fn act(request: &Request, terminal: Terminal, host: &mut dyn Host, o: &mut Outcome) -> Result<(), String> {
+/// Runs a session with a host that answers at once.
+pub fn run_now<H: Host>(args: &[String], terminal: Terminal, host: &mut H) -> Outcome {
+    now(run(args, terminal, host))
+}
+
+/// The result of something that never has to wait.
+pub fn now<T>(work: impl Future<Output = T>) -> T {
+    match std::pin::pin!(work).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(result) => result,
+        Poll::Pending => unreachable!("this host does not wait"),
+    }
+}
+
+async fn act<H: Host>(request: &Request, terminal: Terminal, host: &mut H, o: &mut Outcome) -> Result<(), String> {
     match &request.command {
         Command::Help => o.out = args::HELP.to_string(),
         Command::Version => o.out = format!("paternity {}\n", env!("CARGO_PKG_VERSION")),
-        Command::Compare { original, rewrite } => compare_two(request, [original, rewrite], terminal, host, o)?,
-        Command::When { rewrite, original } => history(request, rewrite, original, terminal, host, o)?,
-        Command::Who { rewrite, candidates } => line_up(request, rewrite, candidates, terminal, host, o)?,
+        Command::Compare { original, rewrite } => compare_two(request, [original, rewrite], terminal, host, o).await?,
+        Command::When { rewrite, original } => history(request, rewrite, original, terminal, host, o).await?,
+        Command::Who { rewrite, candidates } => line_up(request, rewrite, candidates, terminal, host, o).await?,
     }
     Ok(())
 }
 
-fn compare_two(request: &Request, sources: [&Source; 2], terminal: Terminal, host: &mut dyn Host, o: &mut Outcome) -> Result<(), String> {
+async fn compare_two<H: Host>(
+    request: &Request,
+    sources: [&Source; 2],
+    terminal: Terminal,
+    host: &mut H,
+    o: &mut Outcome,
+) -> Result<(), String> {
     let table = table()?;
-    let original = load(host, sources[0])?;
-    let rewrite = load(host, sources[1])?;
-    let controls = request.controls.iter().map(|s| load(host, s)).collect::<Result<Vec<_>, _>>()?;
-    let specs = request.specs.iter().map(|s| load_spec(host, s)).collect::<Result<Vec<_>, _>>()?;
+    let original = load(host, sources[0]).await?;
+    let rewrite = load(host, sources[1]).await?;
+    let controls = load_all(host, &request.controls).await?;
+    let specs = load_specs(host, &request.specs).await?;
     let rules = Rules { controls: &controls, specs: &specs };
     let comparison = compare(&Sample::new(&original, &table), &Sample::new(&rewrite, &table), &rules);
     let report = Report::new(&original, &rewrite, &comparison, table.families());
@@ -96,7 +123,7 @@ fn compare_two(request: &Request, sources: [&Source; 2], terminal: Terminal, hos
         Style { color: request.color.unwrap_or(terminal.color), width: request.width.unwrap_or(terminal.width), full: request.full };
     o.out = render(&report, request.print, style);
     for (format, file) in &request.files {
-        host.write(file, render(&report, *format, Style { color: false, width: 100, full: true }).as_bytes())?;
+        host.write(file, render(&report, *format, Style { color: false, width: 100, full: true }).as_bytes()).await?;
         o.err.push_str(&format!("Wrote {}\n", clean(file)));
     }
     let related = |least: u8| report.score.verdict != Verdict::TooSmall && report.score.value >= least;
@@ -115,12 +142,12 @@ fn only_text(request: &Request) -> Result<(), String> {
 }
 
 /// Tries the releases of the original.
-fn history(
+async fn history<H: Host>(
     request: &Request,
     rewrite: &Source,
     original: &Source,
     terminal: Terminal,
-    host: &mut dyn Host,
+    host: &mut H,
     o: &mut Outcome,
 ) -> Result<(), String> {
     only_text(request)?;
@@ -128,15 +155,15 @@ fn history(
     let Some(remote) = &original.remote else {
         return Err(format!("Give {what} as owner/repo or as a link. This command fetches its releases."));
     };
-    let mut releases = versions::releases(&host.tags(original)?);
+    let mut releases = versions::releases(&host.tags(original).await?);
     releases.retain(|tag| remote.at(tag).is_some());
     if releases.is_empty() {
         return Err(format!("{what} has no tags that look like versions."));
     }
     let table = table()?;
-    let rewrite = load(host, rewrite)?;
-    let controls = request.controls.iter().map(|s| load(host, s)).collect::<Result<Vec<_>, _>>()?;
-    let specs = request.specs.iter().map(|s| load_spec(host, s)).collect::<Result<Vec<_>, _>>()?;
+    let rewrite = load(host, rewrite).await?;
+    let controls = load_all(host, &request.controls).await?;
+    let specs = load_specs(host, &request.specs).await?;
     let rules = Rules { controls: &controls, specs: &specs };
     let sample = Sample::new(&rewrite, &table);
     let mut seen: BTreeMap<usize, Seen> = BTreeMap::new();
@@ -149,7 +176,10 @@ fn history(
         }
         for i in now {
             // Old versions can lack the folder, or hold no code yet.
-            let project = remote.at(&releases[i]).ok_or_else(String::new).and_then(|source| load(host, &source));
+            let project = match remote.at(&releases[i]) {
+                Some(source) => load(host, &source).await,
+                None => continue,
+            };
             let count = match project {
                 Ok(original) => {
                     let comparison = compare(&Sample::new(&original, &table), &sample, &rules);
@@ -176,42 +206,43 @@ fn history(
         Format::Markdown => history.markdown(),
         _ => history.text(width),
     })
+    .await
 }
 
 /// Prints and writes something that comes as text, Markdown or JSON.
-fn print(
+async fn print<H: Host>(
     request: &Request,
     terminal: Terminal,
-    host: &mut dyn Host,
+    host: &mut H,
     o: &mut Outcome,
     render: &dyn Fn(Format, usize) -> String,
 ) -> Result<(), String> {
     o.out = render(request.print, request.width.unwrap_or(terminal.width));
     for (format, file) in &request.files {
-        host.write(file, render(*format, 100).as_bytes())?;
+        host.write(file, render(*format, 100).as_bytes()).await?;
         o.err.push_str(&format!("Wrote {}\n", clean(file)));
     }
     Ok(())
 }
 
-fn line_up(
+async fn line_up<H: Host>(
     request: &Request,
     rewrite: &Source,
     candidates: &[Source],
     terminal: Terminal,
-    host: &mut dyn Host,
+    host: &mut H,
     o: &mut Outcome,
 ) -> Result<(), String> {
     only_text(request)?;
     let table = table()?;
-    let rewrite = load(host, rewrite)?;
-    let controls = request.controls.iter().map(|s| load(host, s)).collect::<Result<Vec<_>, _>>()?;
-    let specs = request.specs.iter().map(|s| load_spec(host, s)).collect::<Result<Vec<_>, _>>()?;
+    let rewrite = load(host, rewrite).await?;
+    let controls = load_all(host, &request.controls).await?;
+    let specs = load_specs(host, &request.specs).await?;
     let rules = Rules { controls: &controls, specs: &specs };
     let sample = Sample::new(&rewrite, &table);
     let mut seen = Vec::new();
     for source in candidates {
-        let original = load(host, source)?;
+        let original = load(host, source).await?;
         let comparison = compare(&Sample::new(&original, &table), &sample, &rules);
         seen.push(Seen::new(&Report::new(&original, &rewrite, &comparison, table.families()), &comparison, &original, false));
     }
@@ -220,7 +251,8 @@ fn line_up(
         Format::Json => lineup.json(),
         Format::Markdown => lineup.markdown(),
         _ => lineup.text(width),
-    })?;
+    })
+    .await?;
     let related = |c: &Candidate, least: u8| c.verdict == Verdict::Partial || (c.verdict != Verdict::TooSmall && c.score >= least);
     if request.fail_at.is_some_and(|least| lineup.candidates.iter().any(|c| related(c, least))) {
         o.code = 1;
@@ -242,9 +274,64 @@ fn render(report: &Report, format: Format, style: Style) -> String {
     }
 }
 
+async fn load_all<H: Host>(host: &mut H, sources: &[Source]) -> Result<Vec<Project>, String> {
+    let mut all = Vec::new();
+    for source in sources {
+        all.push(load(host, source).await?);
+    }
+    Ok(all)
+}
+
+async fn load_specs<H: Host>(host: &mut H, sources: &[Source]) -> Result<Vec<Project>, String> {
+    let mut all = Vec::new();
+    for source in sources {
+        all.push(load_spec(host, source).await?);
+    }
+    Ok(all)
+}
+
+/// Opens a project. Also says which number the host gave to each file.
+async fn open<H: Host>(host: &mut H, source: &Source, most: u64) -> Result<(Opened, Vec<usize>), String> {
+    let mut opened = host.open(source, most).await?;
+    let mut places: Vec<usize> = (0..opened.files.len()).collect();
+    if let Some(remote) = source.remote.as_ref().filter(|_| opened.fetched) {
+        opened.name.clone_from(&remote.name);
+        if let Some(folder) = &remote.folder {
+            let mut files = inside(std::mem::take(&mut opened.files), folder);
+            if files.iter().all(|f| f.0.starts_with("../")) {
+                return Err(format!("There is no folder {folder} in {}.", remote.url));
+            }
+            files.sort();
+            places = files.iter().map(|f| f.2).collect();
+            opened.files = files.into_iter().map(|f| (f.0, f.1)).collect();
+        }
+    }
+    Ok((opened, places))
+}
+
+/// The files of one folder, and what the repository says about itself at the top.
+fn inside(all: Vec<(String, u64)>, folder: &str) -> Vec<(String, u64, usize)> {
+    let (mut mine, mut top) = (Vec::new(), Vec::new());
+    for (place, (path, size)) in all.into_iter().enumerate() {
+        match path.strip_prefix(folder).map(|rest| rest.strip_prefix('/')) {
+            Some(Some(rest)) => mine.push((rest.to_string(), size, place)),
+            // The "folder" is a file.
+            Some(None) if path == folder => mine.push((path.rsplit('/').next().unwrap_or(&path).to_string(), size, place)),
+            _ if !path.contains('/') => top.push((path, size, place)),
+            _ => {}
+        }
+    }
+    let starts = |path: &str, with: &[&str]| with.iter().any(|w| path.to_lowercase().starts_with(w));
+    const LICENCES: [&str; 5] = ["license", "licence", "copying", "copyright", "notice"];
+    let licensed = mine.iter().any(|f| starts(&f.0, &LICENCES));
+    top.retain(|f| starts(&f.0, &["readme"]) || (!licensed && starts(&f.0, &LICENCES)));
+    mine.extend(top.into_iter().map(|(path, size, place)| (format!("../{path}"), size, place)));
+    mine
+}
+
 /// Reads a project through the host.
-pub fn load(host: &mut dyn Host, source: &Source) -> Result<Project, String> {
-    let opened = host.open(source, MAX_FILE as u64)?;
+pub async fn load<H: Host>(host: &mut H, source: &Source) -> Result<Project, String> {
+    let (opened, places) = open(host, source, MAX_FILE as u64).await?;
     let mut project = Project::new(&opened.name);
     project.commit = opened.commit.clone();
     let (wanted, rest): (Vec<usize>, Vec<usize>) =
@@ -252,7 +339,7 @@ pub fn load(host: &mut dyn Host, source: &Source) -> Result<Project, String> {
     for i in rest {
         project.skip(&opened.files[i].0, opened.files[i].1);
     }
-    in_batches(host, &opened, &wanted, |files| project.add_all(files))?;
+    in_batches(host, &opened, &places, &wanted, |files| project.add_all(files)).await?;
     if project.files.is_empty() {
         return Err(format!("There is no source code in {} that paternity can read.", clean(&source.text)));
     }
@@ -260,11 +347,11 @@ pub fn load(host: &mut dyn Host, source: &Source) -> Result<Project, String> {
     Ok(project)
 }
 
-fn load_spec(host: &mut dyn Host, source: &Source) -> Result<Project, String> {
-    let opened = host.open(source, MAX_SPEC)?;
+async fn load_spec<H: Host>(host: &mut H, source: &Source) -> Result<Project, String> {
+    let (opened, places) = open(host, source, MAX_SPEC).await?;
     let mut project = Project::new(&opened.name);
     let wanted: Vec<usize> = (0..opened.files.len()).filter(|i| opened.files[*i].1 <= MAX_SPEC).collect();
-    in_batches(host, &opened, &wanted, |files| files.iter().for_each(|(path, bytes)| project.add_spec(path, bytes)))?;
+    in_batches(host, &opened, &places, &wanted, |files| files.iter().for_each(|(path, bytes)| project.add_spec(path, bytes))).await?;
     if project.counts.docs == 0 {
         return Err(format!("There is no text in {} that could be a specification.", clean(&source.text)));
     }
@@ -272,7 +359,13 @@ fn load_spec(host: &mut dyn Host, source: &Source) -> Result<Project, String> {
     Ok(project)
 }
 
-fn in_batches(host: &mut dyn Host, opened: &Opened, wanted: &[usize], mut take: impl FnMut(Vec<(String, Vec<u8>)>)) -> Result<(), String> {
+async fn in_batches<H: Host>(
+    host: &mut H,
+    opened: &Opened,
+    places: &[usize],
+    wanted: &[usize],
+    mut take: impl FnMut(Vec<(String, Vec<u8>)>),
+) -> Result<(), String> {
     let mut rest = wanted;
     while !rest.is_empty() {
         let mut size = 0;
@@ -282,7 +375,8 @@ fn in_batches(host: &mut dyn Host, opened: &Opened, wanted: &[usize], mut take: 
         };
         let count = rest.iter().take_while(fits).count().max(1);
         let (now, later) = rest.split_at(count);
-        let bytes = host.read(now)?;
+        let there: Vec<usize> = now.iter().map(|i| places[*i]).collect();
+        let bytes = host.read(&there).await?;
         let files = now.iter().zip(bytes).filter_map(|(i, b)| Some((opened.files[*i].0.clone(), b?)));
         take(files.collect());
         rest = later;
@@ -306,23 +400,24 @@ mod tests {
     }
 
     impl Host for Fake {
-        fn open(&mut self, source: &Source, _: u64) -> Result<Opened, String> {
+        async fn open(&mut self, source: &Source, _: u64) -> Result<Opened, String> {
             self.last = self.projects.get(&source.text).cloned().ok_or(format!("There is no folder {}.", source.text))?;
             let files = self.last.iter().map(|(p, b)| (p.clone(), b.len() as u64)).collect();
-            Ok(Opened { name: source.text.clone(), commit: Some("0123456789abcdef0123456789abcdef01234567".into()), files })
+            let commit = Some("0123456789abcdef0123456789abcdef01234567".into());
+            Ok(Opened { fetched: source.remote.is_some(), name: source.text.clone(), commit, files })
         }
-        fn read(&mut self, files: &[usize]) -> Result<Vec<Option<Vec<u8>>>, String> {
+        async fn read(&mut self, files: &[usize]) -> Result<Vec<Option<Vec<u8>>>, String> {
             self.reads.extend(files.iter().map(|i| self.last[*i].0.clone()));
             Ok(files.iter().map(|i| Some(self.last[*i].1.clone())).collect())
         }
-        fn write(&mut self, file: &str, bytes: &[u8]) -> Result<(), String> {
+        async fn write(&mut self, file: &str, bytes: &[u8]) -> Result<(), String> {
             if file.starts_with("/no/") {
                 return Err(format!("{file} can't be written: no such folder."));
             }
             self.written.insert(file.into(), String::from_utf8(bytes.to_vec()).unwrap());
             Ok(())
         }
-        fn tags(&mut self, source: &Source) -> Result<Vec<String>, String> {
+        async fn tags(&mut self, source: &Source) -> Result<Vec<String>, String> {
             let start = format!("{}@", source.text);
             Ok(self.projects.keys().filter_map(|k| k.strip_prefix(&start)).map(String::from).collect())
         }
@@ -343,7 +438,7 @@ mod tests {
     fn go(line: &str) -> (Outcome, Fake) {
         let mut host = fake();
         let args: Vec<String> = line.split_whitespace().map(String::from).collect();
-        let outcome = run(&args, Terminal { color: false, width: 100 }, &mut host);
+        let outcome = run_now(&args, Terminal { color: false, width: 100 }, &mut host);
         (outcome, host)
     }
 
@@ -458,7 +553,7 @@ mod tests {
         host.projects.insert("a/ring@v0.0.1".into(), vec![("README".into(), b"Soon.".to_vec())]);
         let args = |line: &str| line.split_whitespace().map(String::from).collect::<Vec<_>>();
         let terminal = Terminal { color: false, width: 100 };
-        let o = run(&args("when new a/ring -o when.md -o when.json"), terminal, &mut host);
+        let o = run_now(&args("when new a/ring -o when.md -o when.json"), terminal, &mut host);
         assert_eq!((o.code, o.err.as_str()), (0, "Wrote when.md\nWrote when.json\n"), "{}", o.out);
         assert!(o.out.contains("v1.0.0 fits best. Check what was fixed after v1.0.0"), "{}", o.out);
         assert!(o.out.contains("Not newer:") && o.out.contains("no longer in v2.0.0"), "{}", o.out);
@@ -469,8 +564,43 @@ mod tests {
             ("when new b/none", "b/none has no tags that look like versions"),
             ("when new a/ring -o when.html", "compare two projects"),
         ] {
-            let o = run(&args(line), terminal, &mut host);
+            let o = run_now(&args(line), terminal, &mut host);
             assert!(o.code == 2 && o.err.contains(reason), "{line}: {}", o.err);
         }
+    }
+
+    #[test]
+    fn compares_a_part_of_a_repository() {
+        let file = |p: &str, t: &str| (p.to_string(), t.as_bytes().to_vec());
+        let mut host = fake();
+        host.projects.insert(
+            "a/mono:packages/ring".into(),
+            vec![
+                file("LICENSE", "The licence of the whole repository"),
+                file("README.md", "Call `prune_chain`."),
+                file("packages/other/x.c", "int not_this_one(void) { return 1; }"),
+                file("packages/ring/ring.c", ORIGINAL),
+                file("packages/ringing/y.c", "int nor_this_one(void) { return 1; }"),
+            ],
+        );
+        let args = |line: &str| line.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let terminal = Terminal { color: false, width: 100 };
+        let o = run_now(&args("a/mono:packages/ring new --json"), terminal, &mut host);
+        assert_eq!(o.code, 0, "{}", o.err);
+        assert!(o.out.contains("\"original_at\": \"ring.c:"), "{}", o.out);
+        // The readme of the whole repository still says something about the folder.
+        assert_eq!(host.reads[..3], ["LICENSE", "README.md", "packages/ring/ring.c"]);
+        // The folder has a licence of its own.
+        host.projects.get_mut("a/mono:packages/ring").unwrap().push(file("packages/ring/COPYING", "MIT License"));
+        host.reads.clear();
+        run_now(&args("a/mono:packages/ring new --json"), terminal, &mut host);
+        assert_eq!(host.reads[..3], ["README.md", "packages/ring/COPYING", "packages/ring/ring.c"]);
+        // One file is a part too.
+        let same = host.projects["a/mono:packages/ring"].clone();
+        host.projects.insert("a/mono:packages/ring/ring.c".into(), same.clone());
+        assert_eq!(run_now(&args("a/mono:packages/ring/ring.c new"), terminal, &mut host).code, 0);
+        host.projects.insert("a/mono:packages/rin".into(), same);
+        let o = run_now(&args("a/mono:packages/rin new"), terminal, &mut host);
+        assert_eq!((o.code, o.err.as_str()), (2, "There is no folder packages/rin in https://github.com/a/mono.\n"));
     }
 }

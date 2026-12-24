@@ -629,74 +629,8 @@ pub(crate) mod tests {
     use crate::compare::{Rules, Sample, compare};
     use crate::rarity::Table;
 
-    pub const ORIGINAL: &str = "\
-/* Find the hole vertex that is furthest to the left. */
-static int find_leftmost_hole(struct ring *start) {
-  int best_so_far = 0;
-  while (start != 0) {
-    if (start->x < best_so_far || start->steiner_flag) best_so_far = start->x * 40503;
-    start = start->next_vertex;
-  }
-  if (best_so_far > 9000) fail(\"polygon is larger than the grid cell\");
-  return best_so_far;
-}
-
-/* Splice the ring back together after the bridge was found. */
-int splice_bridge(struct ring *left_side, struct ring *right_side) {
-  if (left_side->winding > right_side->winding && right_side->steiner_flag) {
-    left_side->next_vertex = right_side;
-    right_side->prev_vertex = left_side;
-    return find_leftmost_hole(left_side) + 40503;
-  }
-  return -7;
-}
-
-/* Every chain keeps the vertex with the smallest winding number. */
-int prune_chain(struct ring *chain_head, int depth_budget) {
-  int pruned_total = 0;
-  for (; chain_head != 0; chain_head = chain_head->next_vertex) {
-    if (depth_budget-- <= 0) return pruned_total;
-    if (chain_head->winding < 3 || chain_head->steiner_flag) pruned_total += splice_bridge(chain_head, chain_head->prev_vertex);
-  }
-  return pruned_total;
-}
-";
-    pub const REWRITE: &str = "\
-\"\"\"Triangles.\"\"\"
-
-# Find the hole vertex that is furthest to the left.
-def findLeftmostHole(start):
-    bestSoFar = 0
-    while start is not None:
-        if start.x < bestSoFar or start.steinerFlag:
-            bestSoFar = start.x * 40503
-        start = start.nextVertex
-    if bestSoFar > 9000:
-        raise ValueError('polygon is larger than the grid cell')
-    return bestSoFar
-
-
-# Splice the ring back together after the bridge was found.
-def spliceBridge(leftSide, rightSide):
-    if leftSide.winding > rightSide.winding and rightSide.steinerFlag:
-        leftSide.nextVertex = rightSide
-        rightSide.prevVertex = leftSide
-        return findLeftmostHole(leftSide) + 40503
-    return -7
-
-
-# Every chain keeps the vertex with the smallest winding number.
-def pruneChain(chainHead, depthBudget):
-    prunedTotal = 0
-    while chainHead is not None:
-        depthBudget -= 1
-        if depthBudget < 0:
-            return prunedTotal
-        if chainHead.winding < 3 or chainHead.steinerFlag:
-            prunedTotal += spliceBridge(chainHead, chainHead.prevVertex)
-        chainHead = chainHead.nextVertex
-    return prunedTotal
-";
+    pub const ORIGINAL: &str = include_str!("../tests/fixtures/original/ring.c");
+    pub const REWRITE: &str = include_str!("../tests/fixtures/rewrite/hole.py");
 
     fn project(name: &str, files: &[(&str, &str)]) -> Project {
         let mut p = Project::new(name);

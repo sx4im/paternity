@@ -44,6 +44,22 @@ impl Source {
 }
 
 impl Remote {
+    /// What to do about an error of git. Its own messages say what failed inside git.
+    pub fn explain(&self, message: &str) -> String {
+        let says = |s: &str| message.to_lowercase().contains(s);
+        let url = &self.url;
+        if says("remote ref") || says("not our ref") || says("unadvertised object") {
+            let reference = self.reference.as_deref().unwrap_or("HEAD");
+            format!("{url} has no branch, tag or full commit hash {reference}.")
+        } else if says("username") || says("authentication") || says("not found") || says("prompts disabled") {
+            format!("{url} does not exist, or it is private. Clone a private repository and give the folder instead.")
+        } else if says("git is needed") || says("can't be started") {
+            message.to_string()
+        } else {
+            format!("{url} can't be fetched. Git says: {message}")
+        }
+    }
+
     /// The same project at a tag that its server told us about.
     pub fn at(&self, tag: &str) -> Option<Source> {
         let repo = &self.name[..self.name.find(['@', ':']).unwrap_or(self.name.len())];

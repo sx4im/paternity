@@ -1,0 +1,17 @@
+{
+  "name": "paternity",
+  "version": "0.1.0",
+  "description": "A paternity test for code. Finds out whether a rewrite was derived from an original, even in another language.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": { "paternity": "bin/paternity.js" },
+  "exports": {
+    ".": "./lib/index.js",
+    "./engine": "./lib/engine.js",
+    "./paternity.wasm": "./paternity.wasm"
+  },
+  "files": ["bin", "lib", "paternity.wasm", "LICENSE", "README.md"],
+  "engines": { "node": ">=18" },
+  "scripts": { "test": "node --test" },
+  "keywords": ["plagiarism", "license", "provenance", "clean-room", "port", "rewrite", "similarity", "forensics"]
+}
