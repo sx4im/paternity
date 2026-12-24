@@ -136,13 +136,13 @@ impl History {
             return Vec::new();
         }
         let (first, last) = (&self.versions[self.best.0].tag, &self.versions[self.best.1].tag);
-        let older = self.not_older.iter().filter(|n| n.count > 0).map(|n| {
+        let older = self.not_older.iter().map(|n| {
             (
                 format!("Not older: {} of {} are in the rewrite and not yet in {}", some(n.count, "marker"), name(first), name(&n.tag)),
                 &n.examples[..],
             )
         });
-        let newer = self.not_newer.iter().filter(|n| n.count > 0).map(|n| {
+        let newer = self.not_newer.iter().map(|n| {
             let text =
                 format!("Not newer: {} of {} are in the rewrite and no longer in {}", some(n.count, "marker"), name(last), name(&n.tag));
             (text, &n.examples[..])

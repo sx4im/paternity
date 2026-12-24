@@ -9,14 +9,14 @@ Then `paternity` compared each rewrite with the original.
 | Library | Rewrite | Score | Shared names that the agent was never given |
 |---|---|---|---|
 | [robfig/cron](https://github.com/robfig/cron/tree/bc59245fe10efaed9d51b56900192527ed733435) | Python | 77 | 9, and 3 messages |
-| [sirupsen/logrus](https://github.com/sirupsen/logrus/tree/4d34fabd0cbaa2c5a8b0d2cb21ad7adc7ffc23f8) | TypeScript | 61 | 12 |
-| [gorilla/mux](https://github.com/gorilla/mux/tree/db9d1d0073d27a0a2d9a8c1bc52aa0af4374d265) | Python | 40 | 4 |
+| [sirupsen/logrus](https://github.com/sirupsen/logrus/tree/4d34fabd0cbaa2c5a8b0d2cb21ad7adc7ffc23f8) | TypeScript | 62 | 12 |
+| [gorilla/mux](https://github.com/gorilla/mux/tree/db9d1d0073d27a0a2d9a8c1bc52aa0af4374d265) | Python | 49 | 4 |
 | [python-tabulate](https://github.com/astanin/python-tabulate/tree/268615a5c27dc40e5c22454c07b44d5c50410da0) | TypeScript | 2 | 3, and 1 message |
 | [jsmn](https://github.com/zserge/jsmn/tree/25647e692c7906b96ffd2b05ca54c097948e879c) | Go | 2 | none |
 | [inih](https://github.com/benhoyt/inih/tree/523093ea012a3591550a676f9d811557a1243ee0) | Python | 2 | none |
 | [humanize](https://github.com/python-humanize/humanize/tree/5455ef847853c62582bcb03092e85b042ab45ad8) | TypeScript | 1 | none |
 | [TinyExpr](https://github.com/codeplea/tinyexpr/tree/ba2e32bbcc2d1e644a7e132d24c2f542821cabe0) | TypeScript | 1 | none |
-| [debug](https://github.com/debug-js/debug/tree/666dbc50680933bde9e7fde3a6c3241102e8f60b) | Go | 1 | none |
+| [debug](https://github.com/debug-js/debug/tree/666dbc50680933bde9e7fde3a6c3241102e8f60b) | Go | 2 | none |
 
 No rewrite shares comments, or the order of its functions, with the original. What some of them share is vocabulary. In `cron`:
 

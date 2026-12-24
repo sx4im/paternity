@@ -65,12 +65,28 @@ each of these shares real code. three.js ships a copy of earcut, for example, an
 
 `matches.tsv` has the reason for each. `--spec` helps with the second mistake: with the text of the HTML standard, the two parsers go from
 99 to 35, while justjshtml and its port to Swift stay at 99. Most of these pairs don't even do the same job, so this is easier than telling rivals apart. It
-was done with the current version, after the changes below.
+was done before the last three changes below.
 
 The 18,502 pairs served for a second rule. Two unrelated projects can share one file, and the report then says PARTIAL. A pair of
 files counts if it shares 20 markers and a quarter of those of the smaller file, and if these include 5 comments, or 10
 functions with the same steps and 3 other markers, or 60 functions with the same steps. Names alone never do: files that
 implement one standard share a hundred of them.
+
+## Small apps with the same framework
+
+448 small apps from GitHub, 28 for each of 16 frameworks, were compared with each other. They have nothing to do with one another, so no
+pair should match. The first half showed the problem, and the last three changes below are the answer to it. The second half was compared
+once, at the end.
+
+| | Pairs | 80 or more |
+|---|---|---|
+| First half, the same framework, before the changes | 1,421 | 78 |
+| First half, the same framework, after them | 1,328 | 6 |
+| Second half, the same framework | 1,331 | 16 |
+| Second half, different frameworks | 21,402 | 2 |
+
+11 of the 16 are pairs of Rails apps. They contain a `config/puma.rb` and other files from a version of the generator that the table doesn't
+know well. The others share copied components or a tutorial. With a fresh app from the same generator as `--control`, such files don't count.
 
 ## Translations by an AI
 
@@ -80,11 +96,11 @@ coding agent that was given the original and asked to translate it. The others a
 | Original | Rewrite | Score |
 |---|---|---|
 | robfig/cron | Python * | 99 |
-| TinyColor | Go * | 99 |
+| TinyColor | Go * | 92 |
 | MiniJinja | Go, `minijinja-go` | 99 |
 | Pokémon Showdown | Rust, `vjeux/pokemon-showdown-rs` | 99 |
-| mustache.js | Rust * | 95 |
-| TinyExpr | TypeScript * | 35 |
+| mustache.js | Rust * | 91 |
+| TinyExpr | TypeScript * | 17 |
 | humanize | TypeScript * | 99 |
 | RBush | Rust * | 99 |
 | jsdiff | Go * | 99 |
@@ -118,10 +134,13 @@ The numbers above are those of the frozen score. Its constants are still the sam
 | The results of a build are generated even if they are documentation, and so are pages that show source code, such as `parser.js.html` | They count as documentation of the original, which takes the names in them out of the comparison |
 | Quotes that open no string, PHP between its marks, and what follows `#[cfg(test)] mod tests;` are read correctly | Parts of files were lost |
 | Ties between functions are broken the same way on every computer | One came out differently in the native program and in WebAssembly |
+| Files and folders whose names start with a dot are left out, and more kinds of files that tools have written | Unrelated projects that were made with the same tool shared them |
+| Two functions are twins only if they share something rare | Template and library functions that many projects contain were paired |
+| The table of common names counts small apps too | Unrelated apps built with the same framework got a match, see [below](#small-apps-with-the-same-framework) |
 
-One of the 64 pairs has another verdict since: the two MP4 libraries went from 61 to 8. The other scores that moved are three ports, from 68 to
-62, from 45 to 46 and from 14 to 17. Among the 180 pairs, no port and no independent pair has another verdict, and React and Preact moved
-the most, from 9 to 19.
+One of the 64 pairs has another verdict since: the two MP4 libraries went from 61 to 8. Five ports moved too: from 90 to 93, 68 to 70, 60 to 54,
+45 to 43 and 14 to 17. Among the 180 pairs, no port and no independent pair has another verdict. The ports that moved the most are comrak, from
+93 to 99, and geojson-vt-cpp, from 97 to 92.
 
 Both lists were known when these changes were made, so that second result proves less than the first.
 
@@ -132,7 +151,10 @@ most downloaded ones of npm, PyPI and crates.io, and GitHub repositories with ma
 names begin with the same word count as one family, so that 40 `@babel` packages don't make a name look common. Everything that
 appears in `pairs.tsv` was left out (`held-out.txt`), which leaves 1,961 families.
 
-The table has 660,795 entries for whatever occurs in four families or more. An entry is 28 bits of a hash and a rough count.
+Popular packages say little about what a generator writes into every app, or which components everybody copies. So the table also counts
+7,876 small apps from GitHub, at most one for each owner. `apps.txt` lists them, and 37 more that had no code to count. An app can only make a name more common.
+
+The table has 855,056 entries for whatever occurs in four families or apps or more. An entry is 28 bits of a hash and a rough count.
 There is no source code in it.
 
 ## Run it again

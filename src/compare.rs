@@ -1370,6 +1370,18 @@ def flushTail(pendingBuffer, drainLimit):
         assert_eq!(c.twins.len(), 1);
     }
 
+    #[test]
+    fn what_one_function_shares_does_not_count_for_the_next() {
+        let function = |call: &str, names: &str| format!("int {call}(int x) {{\n  return {names};\n}}\n");
+        let other = project("b", &[("b.c", &function("lower_keel", "quorum_ledger + shard_epoch + lease_drift"))]);
+        let twins = |first: &str, second: &str| {
+            let code = function("raise_mast", first) + &function("furl_sail", second);
+            run(&project("a", &[("a.c", &code)]), &other).twins.len()
+        };
+        assert_eq!(twins("quorum_ledger", "shard_epoch + lease_drift"), 0);
+        assert_eq!(twins("x", "quorum_ledger + shard_epoch + lease_drift"), 1);
+    }
+
     /// The files of a popular library or template are in many projects, so its functions prove nothing about two of them.
     #[test]
     fn functions_need_something_rare_in_common() {

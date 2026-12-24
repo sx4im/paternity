@@ -5,17 +5,13 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' blob:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>paternity: a paternity test for code</title>
-<meta name="description" content="Was this project written from scratch, or derived from another one? paternity compares them, even across programming languages, and shows the evidence.">
-<meta property="og:title" content="A paternity test for code">
-<meta property="og:description" content="Was this project written from scratch, or derived from another one? Compare the two, even across programming languages.">
-<meta property="og:image" content="https://OWNER.github.io/paternity/card.png">
-<meta name="twitter:card" content="summary_large_image">
+<!-- head -->
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 <script type="module" src="app.js"></script>
 </head>
 <body>
+<!-- bar -->
 <main>
 <header>
   <h1>A paternity test for code</h1>
@@ -38,12 +34,12 @@
   </div>
   <div class="actions">
     <button type="submit" id="go">Compare</button>
-    <p id="status" role="status">Blue lines are in both projects, grey ones in one. Point at a line to see what it is.</p>
+    <p id="status" role="status"><b><!-- verdict --></b> Blue lines are in both projects, grey ones in one. Point at a line to see what it is.</p>
   </div>
   <p class="note">Works with public repositories on GitHub and with folders on your computer. The test runs in this page, and your files stay on your computer.</p>
 </form>
 
-<nav aria-label="Examples">
+<nav class="examples" aria-label="Examples">
   <p>Examples:</p>
   <ul>
     <li><button type="button" class="link" data-example="port">earcut and its port to C++</button></li>
@@ -106,11 +102,11 @@
 npx paternity ./original ./rewrite -o report.html
 npx paternity who ./rewrite candidate/one candidate/two
 npx paternity when executablebooks/markdown-it-py markdown-it/markdown-it</code></pre>
-  <p><code>who</code> finds the project that a rewrite comes from, and <code>when</code> finds the version of it that a port was made from.</p>
+  <p><code>who</code> finds the project that a rewrite comes from, and <code>when</code> finds the version of it that a port was made from. The <a href="guide.html">guide</a> has the rest.</p>
 </section>
 </div>
 
-<footer><p>This measures similarity. It can't tell who read what, and it isn't legal advice. paternity is free software under the Apache licence 2.0.</p></footer>
+<footer><p>This measures similarity. It can't tell who read what, and it isn't legal advice. paternity is free software under the Apache licence 2.0, and its <a href="https://github.com/OWNER/paternity">source code</a> is on GitHub.</p></footer>
 </main>
 </body>
 </html>

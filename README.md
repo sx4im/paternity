@@ -1,7 +1,7 @@
 # paternity
 
-A paternity test for code. It finds out whether a project was derived from another one, even if it was rewritten in a different
-programming language, and shows what gives it away.
+A paternity test for code. It finds out whether a project was derived from another one, even if a person or an AI rewrote it in a different
+programming language, and shows the evidence.
 
 ```
 npx paternity mapbox/earcut mapbox/earcut.hpp
@@ -22,7 +22,7 @@ it uploads nothing.
 
 ### Somebody published "your library, rewritten in Rust"
 
-They say it is clean-room work. An agent can translate a project in a weekend, and checkers for plagiarism mostly compare files in the
+They say it is a clean-room rewrite. An agent can translate a project in a weekend, and plagiarism checkers mostly compare files in the
 same language. paternity compares any two of about 50 languages, and every claim it makes has a file and a line on both sides:
 
 <picture>
@@ -68,7 +68,8 @@ paternity who ./rewrite one/lib two/lib           find the project that a rewrit
 paternity when b/rewrite a/original               find the version that it was made from
 ```
 
-With `--json`, other programs can use the result. [docs/JSON.md](docs/JSON.md) describes the fields.
+With `--json`, other programs can use the result. The [guide](docs/USAGE.md) explains every option, and [docs/JSON.md](docs/JSON.md)
+describes the fields.
 
 Two options make a comparison stricter. What they contain no longer counts as evidence:
 
@@ -115,6 +116,8 @@ or both hold the same code, one is unexplained, and two are mistakes.
 - It can't judge a tiny library. With fewer than 30 rare names, comments and functions it says that there is too little to compare.
 - Two projects that follow the same standard share its words, which can be enough for a match. With the text of the standard as `--spec`,
   two unrelated HTML parsers went from 99 to 35, and a real port stayed at 99.
+- Two apps made with the same generator, or with the same copied components, can match. Of 1,331 pairs of unrelated small apps with the same
+  framework, 16 did, most of them Rails apps. Give a fresh app from the generator as `--control`.
 - It can't say whether a licence was broken. Most ports are welcome, and many are better than the original.
 
 If a report goes against you, look at "For the defence" at its end. It lists what was left out and why, what the projects say about
@@ -142,12 +145,13 @@ asks how likely a match is by chance. This does the same:
 
 1. Read both projects. Tests, bundled libraries, generated files and files that both have copied are left out.
 2. Collect names, messages, comments and the steps inside functions. `parseLinkLabel` and `parse_link_label` are the same name.
-3. Drop what is common. A table made from 2,965 popular packages says how many of them have a name. What the original's own documentation
+3. Drop what is common. A table made from 2,965 popular packages and 7,876 small apps says how many of them have a name. What the original's own documentation
    contains is dropped too, because anybody could have it from there.
 4. Pair up the functions that share rare things, and look whether they come in the same order.
 5. Ask how likely the counts are for a port and for an independent project. The ratio becomes the score.
 
-[docs/DESIGN.md](docs/DESIGN.md) has the details.
+[docs/DESIGN.md](docs/DESIGN.md) has the details, and the [questions and answers](docs/FAQ.md) say how it differs from plagiarism
+checkers and licence scanners.
 
 ## Is it safe to run on code I don't trust?
 

@@ -1,0 +1,41 @@
+name: Wrong result
+description: A port that it missed, or a match between two projects that have nothing to do with each other
+labels: [wrong result]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports like this help most. Please don't use one to accuse somebody. Write to them first.
+  - type: input
+    id: original
+    attributes:
+      label: The original
+      placeholder: owner/repo@commit
+    validations:
+      required: true
+  - type: input
+    id: rewrite
+    attributes:
+      label: The other project
+      placeholder: owner/repo@commit
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What paternity says
+      description: The output of `paternity ORIGINAL REWRITE --md`, or the score and the evidence that is wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: truth
+    attributes:
+      label: What is true, and how you know
+      description: For a port, quote the place where it says so, with a link. For two independent projects, say why they are.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `paternity --version`, or "web page".

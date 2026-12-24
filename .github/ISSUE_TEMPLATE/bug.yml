@@ -1,0 +1,24 @@
+name: Bug
+description: An error message that makes no sense, a report that looks broken, a comparison that never ends
+labels: [bug]
+body:
+  - type: textarea
+    id: command
+    attributes:
+      label: The command, and what it printed
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      description: The output of `paternity --version`, whether you use npx, cargo, the action or the web page, and your system or browser.
+    validations:
+      required: true

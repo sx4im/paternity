@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, extname, join } from "node:path";
@@ -86,6 +86,7 @@ test("opens with an example on the film", async () => {
   await page.goto(address);
   await page.waitForSelector(".film .band.both");
   assert.ok((await page.locator(".film .band").count()) > 30);
+  assert.match(await page.textContent("#status"), /^Score 9\d of 99 Blue lines are in both/);
   assert.deepEqual([trouble, asked], [[], []]);
 });
 
@@ -143,11 +144,65 @@ test("the engine reaches GitHub and nobody else", async () => {
   assert.ok(!asked.includes("https://elsewhere.example/"));
 });
 
-test("every file that the page names is there, for its icon and its preview too", () => {
-  const html = readFileSync(join(dist, "index.html"), "utf8").replace(/https:\/\/[\w-]+\.github\.io\/paternity\//g, "");
-  const files = [...html.matchAll(/<(?:link|script|meta)[^>]* (?:href|src|content)="([\w-]+\.\w+)"/g)].map((m) => m[1]);
-  assert.deepEqual(files.sort(), ["app.js", "card.png", "icon.svg", "style.css"]);
-  for (const file of files) assert.ok(existsSync(join(dist, file)), file);
+test("every link of the site leads somewhere, and every page can be found", () => {
+  const home = "https://OWNER.github.io/paternity/";
+  const pages = readdirSync(dist).filter((f) => f.endsWith(".html"));
+  assert.deepEqual(pages.sort(), ["clean-room.html", "guide.html", "index.html", "questions.html"]);
+  const html = Object.fromEntries(pages.map((f) => [f, readFileSync(join(dist, f), "utf8")]));
+  const one = (text, pattern) => {
+    const found = [...text.matchAll(pattern)];
+    assert.equal(found.length, 1, `${pattern}`);
+    return found[0][1];
+  };
+  const [titles, descriptions, addresses] = [new Set(), new Set(), []];
+  for (const [file, text] of Object.entries(html)) {
+    for (const [, target] of text.matchAll(/<(?:a|link|script|meta)[^>]* (?:href|src|content)="((?:https:|[\w./#-])[^" ]*)"/g)) {
+      const repository = /^https:\/\/github\.com\/OWNER\/paternity(?:\/blob\/main\/([^#]+))?/.exec(target);
+      if (repository) assert.ok(existsSync(join(here, "../..", repository[1] ?? "")), `${file}: ${target}`);
+      if (!target.startsWith(home) && /^https:/.test(target)) continue;
+      const [path, part] = target.replace(home, "").split("#");
+      const name = path.replace("./", "") || (target.startsWith("#") ? file : "index.html");
+      if (!/\.\w+$/.test(name)) continue;
+      assert.ok(existsSync(join(dist, name)), `${file}: ${target}`);
+      if (part) assert.ok(html[name].includes(`id="${part}"`), `${file}: ${target}`);
+    }
+    one(text, /<h1[^>]*>(.+?)<\/h1>/gs);
+    const [title, description] = [one(text, /<title>(.+?)<\/title>/g), one(text, /<meta name="description" content="(.+?)">/g)];
+    assert.ok(title.length <= 60, title);
+    assert.ok(description.length >= 70 && description.length <= 160, `${description.length}: ${description}`);
+    titles.add(title);
+    descriptions.add(description);
+    addresses.push(one(text, /<link rel="canonical" href="(.+?)">/g));
+    assert.ok(text.includes('<a href="https://github.com/OWNER/paternity"'), `${file} has no link to the repository`);
+  }
+  assert.deepEqual([titles.size, descriptions.size], [pages.length, pages.length]);
+  assert.deepEqual(addresses, pages.map((f) => home + (f === "index.html" ? "" : f)));
+  const facts = JSON.parse(one(html["index.html"], /<script type="application\/ld\+json">(.+?)<\/script>/gs));
+  assert.deepEqual([facts.url, facts.codeRepository], [home, "https://github.com/OWNER/paternity"]);
+  const listed = [...readFileSync(join(dist, "sitemap.xml"), "utf8").matchAll(/<loc>(.+?)<\/loc>/g)].map((m) => m[1]);
+  assert.deepEqual(listed.sort(), addresses.sort());
+});
+
+test("the other pages say what the documents say, on any screen", async () => {
+  for (const [name, document] of [["guide", "docs/USAGE.md"], ["questions", "docs/FAQ.md"], ["clean-room", "bench/cleanroom/README.md"]]) {
+    const text = readFileSync(join(here, "../..", document), "utf8");
+    for (const [width, colorScheme] of [[1240, "light"], [390, "dark"]]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.emulateMedia({ colorScheme });
+      await page.goto(`${address}${name}.html`);
+      const shown = await page.evaluate(() => {
+        const texts = (what) => [...document.querySelectorAll(what)].map((e) => e.textContent);
+        return { headings: texts("main h1, main h2"), rows: texts("main tr").length, blocks: texts("main pre"), wide: document.documentElement.scrollWidth > innerWidth };
+      });
+      assert.ok(!shown.wide, `${name} at ${width}`);
+      const outside = text.replace(/^```.*?^```$/gms, "");
+      assert.deepEqual(shown.headings, [...outside.matchAll(/^##? (.+)$/gm)].map((m) => m[1]));
+      const rows = [...outside.matchAll(/^\|.*$/gm)].map((m) => m[0]);
+      assert.equal(shown.rows, rows.filter((row) => !/^[|\s-]+$/.test(row)).length);
+      assert.deepEqual(shown.blocks, [...text.matchAll(/^```\w*\n(.*?)^```$/gms)].map((m) => m[1]));
+    }
+  }
+  assert.deepEqual([trouble, asked], [[], []]);
 });
 
 test("compares folders without a word to anybody", async (t) => {
