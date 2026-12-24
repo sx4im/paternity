@@ -28,14 +28,15 @@ let server, browser, page, address, asked, trouble, limit;
 before(async () => {
   assert.ok(existsSync(join(dist, "index.html")), "Build the page first: node web/build.mjs");
   server = createServer((request, response) => {
-    const path = decodeURIComponent(new URL(request.url, "http://x").pathname);
-    const file = join(dist, path.endsWith("/") ? `${path}index.html` : path);
-    const found = existsSync(file);
+    // In a folder, as on GitHub.
+    const [, path] = /^\/paternity\/(.*)$/.exec(decodeURIComponent(new URL(request.url, "http://x").pathname)) ?? [];
+    const file = join(dist, path || "index.html");
+    const found = path !== undefined && existsSync(file);
     response.writeHead(found ? 200 : 404, { "content-type": TYPES[extname(file)] ?? "text/plain" });
     response.end(found ? readFileSync(file) : "");
   });
   await new Promise((go) => server.listen(0, "127.0.0.1", go));
-  address = `http://127.0.0.1:${server.address().port}/`;
+  address = `http://127.0.0.1:${server.address().port}/paternity/`;
   browser = await chromium.launch();
 });
 after(async () => {
