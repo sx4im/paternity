@@ -1,0 +1,120 @@
+# How the score was made and checked
+
+| File | What it holds |
+|---|---|
+| `pairs.tsv` | 180 pairs of projects with a label: port, independent, and a few that can't be told |
+| `results.tsv` | the score of each pair, by a fit that has seen neither of its projects |
+| `validation.tsv` | 64 more pairs, scored once, after the score was frozen |
+| `commits.tsv` | the commit of every project in these lists |
+| `versions.tsv` | 23 statements of ports about the version that they follow |
+| `unexpected.tsv` | pairs that share code although neither is a port of the other |
+| `cleanroom/` | nine libraries that an AI wrote again from their documentation only |
+
+## Labels
+
+A pair counts as a port only if a file of the rewrite says so. The file and its words are in the last column of
+`pairs.tsv`, and `check_quotes.py` looks each of them up. Independent pairs do the same job, name no common source, and are
+mostly well-known rivals: ripgrep and The Silver Searcher, Raft in two companies. Ten more pairs share an API on purpose, such
+as React and Preact. Pairs without a clear history are marked `unsure` or `sibling` and are not used.
+
+## The score
+
+Seven kinds of evidence are counted: names, function names, messages, comments, control flow, functions with a counterpart, and
+their order. For each kind, `calibrate.py` fits two distributions (beta-binomial), one for ports and one for independent
+projects, and asks how much more likely the count is under the first. Geneticists call that ratio the paternity index. The
+logarithms are added, and one slope turns the sum into a number from 1 to 99. The slope is there because the seven are not
+independent of each other.
+
+Every pair is judged by a fit that has seen neither of its two projects:
+
+- 54 of 56 ports score 80 or more. The two others get 3 (Pygments and Chroma, where mostly tables of keywords were ported) and
+  12 (jieba and its Java version).
+- None of the 103 independent pairs reaches 50. The highest is 34.
+
+## The check
+
+64 pairs with 128 other projects were kept aside while the score was made. The score was frozen in commit `1eb0f00` and then
+used on them once.
+
+| | 80 or more | 50 to 79 | 20 to 49 | below 20 |
+|---|---|---|---|---|
+| 32 ports | 27 | 2 | 1 | 2 |
+| 32 independent pairs | 0 | 1 | 0 | 31 |
+
+The two misses are `vercel-labs/just-bash` with its Elixir port (14) and `boltdb/bolt` with `jammdb` (2), which "started life
+as a Rust port" and has moved far away since. The independent pair with 61 is two Go libraries for MP4 files that both quote the
+ISO standard in their comments. `--spec` exists for that.
+
+## Projects that have nothing to do with each other
+
+Comparing every project of `pairs.tsv` with every other gives 18,502 pairs without a label. 24 of them score 80 or more, and
+each of these shares real code. three.js ships a copy of earcut, jansson and jq both contain David Gay's number parser from
+1991, and highlight.php carries a file of lodash. `unexpected.tsv` lists them with the place.
+
+The same pairs served for a second rule. Two unrelated projects can share one file, and the report then says PARTIAL. A pair of
+files counts if it shares 20 markers and a quarter of those of the smaller file, and if these include 5 comments, or 10
+functions with the same steps and 3 other markers, or 60 functions with the same steps. Names alone never do: files that
+implement one standard share a hundred of them.
+
+## Translations by an AI
+
+The first group was used while the score was made, the second one was not. Those marked with * were written for this test by an AI
+coding agent that was given the original and asked to translate it. The others are public.
+
+| Original | Rewrite | Score |
+|---|---|---|
+| robfig/cron | Python * | 99 |
+| TinyColor | Go * | 99 |
+| MiniJinja | Go, `minijinja-go` | 99 |
+| Pokémon Showdown | Rust, `vjeux/pokemon-showdown-rs` | 99 |
+| mustache.js | Rust * | 95 |
+| TinyExpr | TypeScript * | 35 |
+| humanize | TypeScript * | 99 |
+| RBush | Rust * | 99 |
+| jsdiff | Go * | 99 |
+| tiny-regex-c | Python * | 2 |
+
+TinyExpr and tiny-regex-c have few rare names to begin with, 11 and 2. The agents wrote new comments for both.
+
+One more agent was told to hide where its Rust version of mustache.js came from. It got a 1. **A port that was disguised on
+purpose looks like independent work**, and no threshold changes that.
+
+## Which version a port was made from
+
+`versions.py` runs `paternity when` on the 23 statements of `versions.tsv`. In 20 cases the stated version is in the range that
+it finds. The other three are one to four releases off, all in ports that say one version and contain changes of a later one or
+lack some of an earlier one.
+
+## What was changed after the check
+
+The numbers above are those of the frozen score. Later changes touch how files are read, never the constants:
+
+1. Type declarations (`.d.ts`, `.pyi`) that repeat a source file next to them count as generated, not as documentation.
+2. A package overview counts as documentation: the package comment in Go, `//!` in `lib.rs`, the docstring of `__init__.py`.
+3. JavaScript with Flow types is read with its types.
+4. Ties between functions are broken the same way on every platform.
+
+The first three came from `paternity when`, which found the stated version in 18 of 23 cases before them. They change no score
+of the 64 pairs. Of the 180 pairs they change one by more than a point: React and Preact go from 9 to 20.
+
+## How common a name is
+
+A name counts as rare if few popular projects have it. `data/rarity.bin` says how many do. It was made from 2,965 packages: the
+most downloaded ones of npm, PyPI and crates.io, and GitHub repositories with many stars in 18 other languages. Packages whose
+names begin with the same word count as one family, so that 40 `@babel` packages don't make a name look common. Everything that
+appears in `pairs.tsv` was left out (`held-out.txt`), which leaves 1,961 families.
+
+The table has 660,795 entries for whatever occurs in four families or more. An entry is 28 bits of a hash and a rough count.
+There is no source code in it.
+
+## Run it again
+
+```
+python3 -I bench/check_quotes.py bench/pairs.tsv REPOS
+cargo run --release --example bench -- counts bench/pairs.tsv REPOS counts.tsv
+python3 bench/calibrate.py counts.tsv
+python3 bench/versions.py
+```
+
+`REPOS` is a folder with one checkout for each project, named `owner_repo`, at the commit in `commits.tsv`. `calibrate.py` needs
+numpy and scipy.

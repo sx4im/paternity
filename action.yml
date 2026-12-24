@@ -1,0 +1,61 @@
+name: paternity
+description: Finds out whether this repository contains or derives from another project, even in another language.
+author: OWNER
+branding:
+  icon: git-merge
+  color: blue
+
+inputs:
+  original:
+    description: The project to compare with. owner/repo, a link to a git repository, or a folder.
+    required: true
+  rewrite:
+    description: The project to test.
+    default: .
+  fail-at:
+    description: Fail if the score is this number or more, from 1 to 99. Without it the action only reports.
+  control:
+    description: An independent project that does the same job. What it has too does not count.
+  spec:
+    description: A specification that both follow. What it has too does not count.
+  report:
+    description: Where to write the HTML report.
+    default: paternity.html
+
+outputs:
+  score:
+    description: A number from 1 to 99, or nothing if there is too little to compare.
+    value: ${{ steps.test.outputs.score }}
+  verdict:
+    description: match, partial, inconclusive, no_match or too_small.
+    value: ${{ steps.test.outputs.verdict }}
+  report:
+    description: Where the HTML report is.
+    value: ${{ inputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - id: test
+      shell: bash
+      env:
+        ORIGINAL: ${{ inputs.original }}
+        REWRITE: ${{ inputs.rewrite }}
+        FAIL_AT: ${{ inputs.fail-at }}
+        CONTROL: ${{ inputs.control }}
+        SPEC: ${{ inputs.spec }}
+        REPORT: ${{ inputs.report }}
+      run: |
+        args=("$ORIGINAL" "$REWRITE" --json --out "$REPORT" --out "$RUNNER_TEMP/paternity.md")
+        if [ -n "$FAIL_AT" ]; then args+=(--fail-at "$FAIL_AT"); fi
+        if [ -n "$CONTROL" ]; then args+=(--control "$CONTROL"); fi
+        if [ -n "$SPEC" ]; then args+=(--spec "$SPEC"); fi
+        code=0
+        npx --yes paternity@0.1.0 "${args[@]}" > "$RUNNER_TEMP/paternity.json" || code=$?
+        if [ "$code" -gt 1 ]; then exit "$code"; fi
+        node -e '
+          const { score, verdict } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+          console.log(`score=${score ?? ""}\nverdict=${verdict}`);
+        ' "$RUNNER_TEMP/paternity.json" >> "$GITHUB_OUTPUT"
+        cat "$RUNNER_TEMP/paternity.md" >> "$GITHUB_STEP_SUMMARY"
+        exit "$code"

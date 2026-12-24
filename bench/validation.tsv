@@ -1,0 +1,68 @@
+# 64 pairs that were kept aside while the score was made, and scored once after it was frozen.
+# port: a file of the rewrite says it is a port of the original. The file and the words are in the last column
+# independent: same job. READMEs, licences and the sources were searched for the name of the other project and for "port of", "based on" and "derived from"
+# kind	score	original	rewrite	why
+port	99	9fans/plan9port:src/cmd/acme	rjkroege/edwood	LICENSE: "Edwood was manually rewritten from the original Acme code in Plan9Port"
+port	99	AdamAtomic/flixel	HaxeFlixel/flixel:flixel	README.md: "initially as a straightforward Haxe port of the AS3 codebase"
+port	99	baidu/braft:src	sofastack/sofa-jraft:jraft-core	README.md: "SOFAJRaft was ported from Baidu's [braft](https://github.com/brpc/braft)"
+port	99	bcgit/bc-java:core	bcgit/pc-dart	README.md: "most of the classes are ports of Bouncy Castle from Java"
+port	99	bitcoin-core/secp256k1	MetacoSA/NBitcoin:NBitcoin/Secp256k1	NBitcoin.Secp256k1/NBitcoin.Secp256k1.csproj: "A port of the Secp256k1 project written in C#"
+port	99	chriswailes/RLTK	ziprandom/cltk	README.md: "This is a port of the [Ruby Language Toolkit](https://github.com/chriswailes/RLTK) to the [Crystal Programming Language]"
+port	99	diasks2/pragmatic_segmenter	nipunsadvilkar/pySBD:pysbd	README.md: "This project is a direct port of ruby gem - [Pragmatic Segmenter](https://github.com/diasks2/pragmatic_segmenter)"
+port	99	elalish/manifold:src	larsbrubaker/manifold-rust:src	README.md: "**A pure-Rust port of [Manifold](https://github.com/elalish/manifold)**"
+port	99	EmilStenstrom/justhtml:src	simonw/justjshtml:src	README.md: "built as a port of the Python project [JustHTML](https://github.com/EmilStenstrom/justhtml)"
+port	99	erincatto/box3d:src	larsbrubaker/box3d-rust:src	README.md: "A pure Rust port of [Box3D](https://github.com/erincatto/box3d)"
+port	99	fastfloat/fast_float	kolemannix/ffc.h:src	readme.md: "A direct and faithful c99 single-header port of Daniel Lemire's fast_float library."
+port	99	google/zopfli:src/zopfli	foobaz/go-zopfli	README.md: "Go port of Zopfli, a zlib-compatible compression library."
+port	99	janestreet/incremental:src	WoofWare/WoofWare.Incremental:WoofWare.Incremental	README.md: "The library is ported, and most of the tests are ported and running."
+port	99	Klipper3d/klipper:klippy/extras	ANYCUBIC-3D/Klipper-go:project	README.md: "Klipper-go is a Golang porting of klippy (python code of Klipper firmware)"
+port	99	locationtech/jts:modules/core	libgeos/geos	README.md: "It is primarily a port of the [JTS Topology"
+port	99	lsalzman/enet	BeRo1985/pasenet	README.md: "Pascal port of ENet with IPv6 support"
+port	99	microsoft/vscode-textmate:src	ivan-magda/kotlin-textmate:core	README.md: "A Kotlin/JVM port of [vscode-textmate](https://github.com/microsoft/vscode-textmate)"
+port	99	mjmlio/mjml:packages	shyim/mjml-php:src	README.md: "Native PHP port of [MJML](https://mjml.io/)"
+port	99	pcapriotti/optparse-applicative	bmjames/scala-optparse-applicative	README.md: "A port of the [optparse-applicative][1] library to the Scala programming language."
+port	99	ProseMirror/prosemirror-model	fellowapp/prosemirror-py:prosemirror/model	README.md: "Since this library is a direct port, the best place to learn how to use it is"
+port	99	react/yoga:yoga	AppliedEnergistics/yoga:src	README.md: "This repository is a port of [Facebook Yoga](https://github.com/facebook/yoga) to pure Java."
+port	99	tailwindlabs/tailwindcss:packages/tailwindcss/src	inline0/tailwindphp:src	README.md: "TailwindPHP is a 1:1 port of TailwindCSS 4.x to PHP."
+port	99	tdebatty/java-string-similarity	feature23/StringSimilarity.NET	README.md: "A .NET port of java-string-similarity:"
+port	99	ThreeTen/threetenbp	js-joda/js-joda:packages/core	README.md: "js-joda is a **port of the threeten** backport"
+port	99	tidyverse/ggplot2:R	Bio-Babel/ggplot2-python	README.md: "ggplot2-python implements the grammar of graphics in Python, faithfully porting R's ggplot2"
+port	91	alexdobin/STAR:source	scverse/rustar-aligner:src	README.md: "rustar-aligner aims to be a faithful port of STAR"
+port	90	cmatsuoka/figlet	pwaller/pyfiglet:pyfiglet	README.md: "of the code is directly translated from the C source."
+port	68	GravityLabs/goose	advancedlogic/GoOse	README.md: "Go port written by Antonio Linari."
+port	60	hessu/perl-aprs-fap	hessu/go-aprs-fap	README.md: "This is a Go port of the [Ham::APRS::FAP]"
+port	45	fortran-lang/minpack:src	rust-cv/levenberg-marquardt	README.md: "The implementation is a port of the classic MINPACK implementation of the"
+port	14	vercel-labs/just-bash:packages/just-bash/src	elixir-ai-tools/just_bash:lib	README.md: "This is an Elixir port of [just-bash](https://github.com/vercel-labs/just-bash) by Vercel."
+port	2	boltdb/bolt	pjtatlow/jammdb	README.md: "It started life as a Rust port of"
+independent	61	abema/go-mp4	Eyevinn/mp4ff	both: MP4/ISO-BMFF box readers and writers (Go). neither names the other anywhere; no shared code blocks
+independent	9	image-rs/image-png	pngjs/pngjs	both: PNG codecs (Rust and JavaScript). neither names the other anywhere
+independent	5	go-ldap/ldap:v3	cannatag/ldap3	both: LDAP v3 clients (Go and Python). neither names the other anywhere
+independent	3	J-F-Liu/lopdf	py-pdf/pypdf	both: PDF object readers/writers (Rust and Python). neither names the other anywhere
+independent	2	qiao/PathFinding.js:src	prettymuchbryce/easystarjs:src	both: A* grid path finding (JavaScript). neither names the other anywhere; no shared code blocks
+independent	1	bootandy/dust	Byron/dua-cli	both: disk usage viewers (Rust). each README links the other as an alternative, nothing more; no shared code blocks
+independent	1	BurntSushi/ripgrep	ggreer/the_silver_searcher	both: recursive code search (Rust and C). docs of each mention the other as a comparable tool; no code credited
+independent	1	chronotope/chrono	BurntSushi/jiff	both: date/time libraries (Rust). jiff compares itself with chrono in docs, benchmarks and conversions, chrono recommends jiff; no code credited; no shared code blocks
+independent	1	facelessuser/soupsieve	andybalholm/cascadia	both: CSS selector engines (Python and Go). neither names the other anywhere
+independent	1	firebase/php-jwt	lcobucci/jwt	both: JSON Web Token libraries (PHP). neither names the other anywhere; no shared code blocks
+independent	1	hashicorp/raft	etcd-io/raft	both: the Raft consensus algorithm (Go). a design note in hashicorp/raft mentions etcd as another implementation; no code credited; no shared code blocks
+independent	1	Humpheh/goboy	mvdnes/rboy	both: Game Boy emulators (Go and Rust). neither names the other anywhere
+independent	1	intel/tinycbor:src	PJK/libcbor:src	both: CBOR encoders/decoders (C). a TODO heading in tinycbor says libcbor, otherwise neither names the other; no code credited; no shared code blocks
+independent	1	jbeder/yaml-cpp	biojppm/rapidyaml:src	both: YAML parsers/emitters (C++). rapidyaml names yaml-cpp only in benchmarks and docs; no shared code blocks
+independent	1	JoshClose/CsvHelper:src	kevin-montrose/Cesil:Cesil	both: CSV readers/writers (C#). Cesil names CsvHelper only in its benchmark project; no shared code blocks
+independent	1	kewisch/ical.js:lib	PyCalendar/icalendar	both: iCalendar parsers (JavaScript and Python). only an e-mail address of the other author in a test of icalendar
+independent	1	krzyzanowskim/CryptoSwift:Sources/CryptoSwift	brix/crypto-js:src	both: hashes, ciphers and MACs (Swift and JavaScript). neither names the other anywhere
+independent	1	marzer/tomlplusplus:include	ToruNiina/toml11:include	both: TOML parsers/serialisers (C++). toml++ names toml11 only in an error text and a benchmark; no shared code blocks
+independent	1	mborgerding/kissfft	marton78/pffft:src	both: fast Fourier transforms (C). pffft names kissfft only as a benchmark competitor, outside src; no shared code blocks
+independent	1	MessagePack-CSharp/MessagePack-CSharp:src	msgpack/msgpack-java	both: MessagePack serialisers (C# and Java). neither names the other anywhere
+independent	1	mholt/PapaParse	adaltas/node-csv:packages/csv-parse/lib	both: CSV parsers (JavaScript). node-csv's README links PapaParse as an alternative, nothing more; no shared code blocks
+independent	1	mixmark-io/turndown	matthewwithanm/python-markdownify	both: HTML to Markdown converters (JavaScript and Python). neither names the other anywhere
+independent	1	muesli/duf	Canop/dysk	both: disk free listings (Go and Rust). neither names the other anywhere
+independent	1	niklasf/python-chess	bhlangonijr/chesslib	both: chess move generation, FEN and PGN (Python and Java). neither names the other anywhere
+independent	1	nodejs/http-parser	h2o/picohttpparser	both: HTTP/1.x message parsers (C). neither names the other anywhere, only the MIT licence text is the same; no shared code blocks
+independent	1	paramiko/paramiko	mscdex/ssh2:lib	both: SSH2 clients/servers (Python and JavaScript). neither names the other anywhere
+independent	1	pyasn1/pyasn1:pyasn1	wbond/asn1crypto:asn1crypto	both: ASN.1 BER/DER codecs (Python). asn1crypto's README explains why it was written instead of using pyasn1; no code credited; no shared code blocks
+independent	1	PyMySQL/PyMySQL	go-sql-driver/mysql	both: MySQL wire-protocol clients (Python and Go). neither names the other anywhere
+independent	1	rubyzip/rubyzip	srikanth-lingala/zip4j	both: ZIP archive readers/writers (Ruby and Java). neither names the other anywhere
+independent	1	Stuk/jszip:lib	gildas-lormeau/zip.js:lib	both: ZIP archive readers/writers (JavaScript). zip.js names jszip only in benchmarks; no shared code blocks
+independent	1	tealdeer-rs/tealdeer	tldr-pages/tlrc	both: tldr-pages command line clients (Rust). neither names the other anywhere; no shared code blocks
+independent	1	wazero/wazero	wasmi-labs/wasmi	both: WebAssembly runtimes (Go and Rust). neither names the other anywhere

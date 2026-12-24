@@ -72,14 +72,14 @@ sibling	jakubroztocil/rrule	teambition/rrule-go	both port dateutil
 sibling	soldair/node-qrcode	lincolnloop/python-qrcode	both based on QRCode for JavaScript by Kazuhiko Arase
 sibling	github/cmark-gfm	commonmark/commonmark.js	one author wrote both
 sibling	yaml/pyyaml	yaml/libyaml	one author wrote both
-unsure	yaml/pyyaml	nodeca/js-yaml	early versions ported PyYAML, the current one is rewritten
-unsure	facebook/zstd	klauspost/compress	parts are ported, says the source
-unsure	handlebars-lang/handlebars.js	aymerick/raymond	same features, no statement about the source
-unsure	markedjs/marked	lepture/mistune	the first version took its patterns from marked
-unsure	commonmark/commonmark.js	markdown-it/markdown-it	may share early parsing code
-unsure	pygments/pygments	rouge-ruby/rouge	some lexers are ported
-unsure	redis/redis	dragonflydb/dragonfly	contains files from Redis
-unsure	lua/lua	yuin/gopher-lua	parts of the standard library are ported
+unsure	yaml/pyyaml	nodeca/js-yaml	CHANGELOG.md: "Ported some of the PyYAML tests", nothing about the code
+unsure	facebook/zstd	klauspost/compress	fse/bitwriter.go: "Based on work Copyright (c) 2013, Yann Collet", other files don't say
+unsure	handlebars-lang/handlebars.js	aymerick/raymond	README.md: "with the same features as", nothing about the source
+unsure	markedjs/marked	lepture/mistune	no file in the repository says anything about marked
+unsure	commonmark/commonmark.js	markdown-it/markdown-it	both follow the same specification, nothing about the source
+unsure	pygments/pygments	rouge-ruby/rouge	some lexers are ported, for example lib/rouge/lexers/elixir.rb: "Direct port of pygments Lexer"
+unsure	redis/redis	dragonflydb/dragonfly	contains files from Redis in src/redis, with their licence
+unsure	lua/lua	yuin/gopher-lua	compatible, nothing about the source
 independent	google/diff-match-patch:javascript	kpdecker/jsdiff	text differences
 independent	nayuki/QR-Code-generator:typescript-javascript	soldair/node-qrcode	QR codes
 independent	nayuki/QR-Code-generator:python	lincolnloop/python-qrcode	QR codes
@@ -131,7 +131,7 @@ independent	date-fns/date-fns	moment/luxon	dates
 independent	date-fns/date-fns	iamkun/dayjs	dates
 independent	moment/luxon	iamkun/dayjs	dates
 independent	sodiray/radash	toss/es-toolkit	utilities
-sibling	expressjs/express	koajs/koa	same authors; doc comments of request.js are shared
+sibling	expressjs/express	koajs/koa	TJ Holowaychuk is an author of both; doc comments of request.js are shared
 independent	expressjs/express	fastify/fastify	web servers
 independent	koajs/koa	fastify/fastify	web servers
 independent	pallets/flask	bottlepy/bottle	web servers
@@ -177,7 +177,7 @@ independent	google/leveldb	tantivy-search/tantivy	storage
 api	madler/zlib	richgel999/miniz	drop-in zlib subset
 api	seatgeek/fuzzywuzzy	rapidfuzz/RapidFuzz	compatible with fuzzywuzzy
 api	facebook/react	preactjs/preact	compatible with React
-unsure	moment/moment	iamkun/dayjs	compatible API; the locale files share their text
+unsure	moment/moment	iamkun/dayjs	compatible API; the locale files share their text; src/utils.js: "function from moment.js in order to keep the same result"
 api	moment/moment	moment/luxon	same team, new library
 api	psf/requests	encode/httpx	broadly compatible with requests
 api	redis/redis	microsoft/garnet	speaks the Redis protocol

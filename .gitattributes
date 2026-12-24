@@ -1,0 +1,8 @@
+# The tests count lines and bytes.
+* -text
+# Not our code: what an agent wrote and what it was given.
+bench/cleanroom/** linguist-vendored
+data/rarity.bin binary
+*.tsv linguist-generated
+*.png binary
+*.woff2 binary

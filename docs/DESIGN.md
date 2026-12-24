@@ -2,84 +2,88 @@
 
 ## The problem
 
-An AI agent can rewrite a project in another language over a weekend. The author
-calls it "clean-room", changes the licence, and publishes. The people who wrote the
-original believe it is their work. Neither side can show anything, because the usual
-plagiarism checkers compare files written in the same language, and here not one line
-of text is the same.
-
-`paternity` compares two codebases in any two languages and shows its evidence.
-
-## Who it is for
-
-1. A maintainer who suspects a rewrite is a port of their project.
-2. An author of a rewrite who wants to check it before calling it independent, or to
-   show others that it is.
-3. A team that wants to know whether an agent carried someone else's code into their repo.
+An agent can translate a project into another language in a weekend. The author calls it "clean-room", changes the licence and
+publishes. The people who wrote the original believe that it is their work, and neither side can show anything. Checkers for plagiarism
+mostly compare files in the same language, and here no line of text is the same.
 
 ## Goals
 
-- Works across languages. A C library against its Rust port is the normal case.
-- Every claim comes with a file and a line on both sides. No score without exhibits.
-- Argues the other side too. Shared vocabulary that any implementation would have is
-  set aside, and the report says what was set aside and why.
-- Measured, not asserted. The score is calibrated on projects whose history is public,
-  and anyone can re-run the calibration.
-- Costs nothing: no API key, no account, no model, no upload.
-- Safe to point at hostile code. It never runs what it reads.
+- Compare any two languages. A C library and its Rust port are the normal case.
+- Give a file and a line on both sides for every claim.
+- Argue the other side too: say what was left out and why, and what speaks for an independent origin.
+- Be measured on projects whose history is public, so that anybody can check the numbers.
+- Cost nothing: no key, no account, no model, no upload.
+- Be safe to point at hostile code.
 
-## Not goals
+It doesn't decide whether something is legal, it doesn't prove a clean room, and it doesn't detect whether an AI wrote something.
 
-- Deciding whether something is legal. Similarity is evidence, not a verdict.
-- Proving a clean room. Someone who read the original did not work in a clean room,
-  whatever the score.
-- Detecting AI authorship.
+Calling independent work a copy is the worst mistake it can make, so the limits lean towards "inconclusive".
 
-## What would make it a failure
+## Why not something else
 
-- Calling an independent implementation a copy. This is worse than missing a port,
-  so thresholds lean towards "inconclusive".
-- A number nobody can check.
-
-## Approaches considered
-
-| Approach | Why not |
+| | |
 |---|---|
-| Token or AST matching (JPlag, MOSS, Dolos) | Needs both sides in the same language. |
-| Embeddings or an LLM as judge | Needs a model or a key, can't show why, and scores "same purpose" as "same code". |
-| **Rare markers, matched function by function (chosen)** | Explainable, language-neutral, fast, runs offline. Weaker when everything is renamed, which the shape and order markers cover in part. |
+| Comparing tokens or syntax trees | needs the same language on both sides |
+| Embeddings, or a language model as the judge | needs a model or a key, can't say why, and takes "does the same" for "is the same" |
+| Rare markers, function by function | explains itself, works across languages, fast and offline, but finds little when everything was renamed |
 
-## How it works
+The third one is what paternity does.
 
-The idea is borrowed from genetics, and so are the words. A paternity test does not
-compare whole genomes. It looks at markers that vary a lot between people, checks how
-common each value is in the population, and asks how likely a match would be by chance.
+## From two folders to a score
 
-1. **Read.** Walk both trees. Skip vendored, generated and minified files.
-2. **Lex.** One lexer with a table of comment, string and number rules per language.
-3. **Segment.** Split files into functions.
-4. **Collect markers.** Names split into words (`parseLinkLabel` and `parse_link_label`
-   are the same marker), message text, unusual constants, number tables, comment
-   phrases, and the shape of each function's control flow.
-5. **Filter.** Drop what is common in a reference population of open source projects,
-   what a specification dictates (`--spec`), and what other independent implementations
-   also have (`--control`). This follows the filtration step of the
-   abstraction-filtration-comparison test used by US courts.
-6. **Match.** Pair functions by the rare markers they share, then check whether the
-   pairs come in the same order. Geneticists call conserved order *synteny*. Two people
-   solving the same problem do not put forty functions in the same order.
-7. **Score.** Combine the evidence with weights fitted on known ports and known
-   independent implementations.
-8. **Report.** Exhibits for the match, then the case for the defence.
+1. **Choose the files** (`project.rs`). Tests, bundled libraries, generated and minified files, and files over 1.5 MB are counted but not
+   compared. Files in a documentation format are kept as documentation.
+2. **Split into tokens and functions** (`lex.rs`, `segment.rs`). One lexer with a table of rules for each language, no grammars. It never
+   fails: code that it can't follow becomes one long function.
+3. **Collect markers** (`marks.rs`):
+   - names, as a list of words, so that `parseLinkLabel` and `parse_link_label` are the same
+   - messages, regular expressions and other texts. Long ones are cut into runs of six words
+   - comments, in runs of six words
+   - unusual numbers, and tables of numbers
+   - the steps of a function, six in a row: its loops, branches, comparisons and calls, without any names
+4. **Leave out what proves nothing** (`compare.rs`). A marker is worth more bits the fewer popular projects have it (`rarity.rs`). Below 8
+   bits it doesn't count, which means that one family in 250 has it. The same goes for names that the original's documentation mentions, names that both only call but don't define,
+   numbered series after the first, long lists of data, and whatever a `--spec` or `--control` contains. Shared but uncounted
+   markers are listed in the report under "For the defence".
+5. **Pair the functions** (`compare.rs`). Two functions can be twins if the markers that they share add up to 30 bits and to a quarter of what
+   both contain. The best pairs choose first, and each function gets one twin at most. Then it counts how many neighbours among the twins come
+   in the same order in both projects. In genetics that is called synteny. Two people who solve the same problem don't put forty functions
+   in the same order.
+6. **Score** (`score.rs`). For each of the seven kinds of evidence there are two distributions, one of known ports and one of independent
+   projects. The logarithms of the ratios are added up. [bench/README.md](../bench/README.md) says how they were fitted and checked.
 
-## Security model
+If one file is the best match by far and small compared to the project, the score is made without it. Otherwise a bundled helper would make two
+unrelated projects match. The report then says PARTIAL and names the file.
 
-Input is untrusted. See SECURITY.md.
+80 or more is a match, below 20 is no match. Fewer than 30 markers in one of the projects are too few to say anything.
 
-- No unsafe code and no third-party crates in the engine.
-- The engine does no I/O. It is handed bytes and returns a report.
-- Nothing from either project is executed, imported or evaluated.
-- The npm package runs the engine as WebAssembly with no file system, network, clock or
-  environment access.
-- The network is used only when the user passes a repository address, and then only to
-  run `git clone` with hooks, submodules, LFS and symlinks turned off.
+## `who` and `when`
+
+`who` compares the rewrite with each candidate and sorts them. If a candidate is much closer than the others it says so.
+
+`when` lists the release tags of the original and compares the rewrite with eight of them, spread over the whole history. Then it halves the
+gaps next to the best one until nothing is left between, or until it has tried 24. Often several versions fit equally well, so the
+answer is a range. Names from the documentation count here, because all versions have about
+the same.
+
+## One engine, three programs
+
+The library never opens a file or a connection. `session::run` is an async function that asks a `Host` for what it needs: open a project, read
+these files, write this report, list the tags. There are three of them:
+
+- `native.rs` for the command line,
+- `npm/lib/host.js` for the npm package,
+- `web/host.js` for the browser, which reads from the GitHub API or from folders that the user picks.
+
+The WebAssembly module has no imports at all. It can't call its host. Instead `resume()` returns when it needs something, the host reads
+the request from the memory of the module, puts the answer there and calls `resume()` again. So the module can't reach anything, whatever
+the code it reads does to it.
+
+## Hostile input
+
+See [SECURITY.md](../SECURITY.md). What it means for the code:
+
+- No recursion that depends on the input. Nesting is counted.
+- No work that grows with the square of the input. `tests/hostile.rs` has a trap for each case that was found.
+- Repositories are never checked out. git fetches into a bare repository, and the files are read with `git cat-file --batch`.
+- Reports escape everything that comes from a project, in every format.
