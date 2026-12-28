@@ -65,7 +65,7 @@ const LEANS: &[(&str, &[&str])] = &[
     ("mirrors", &["the"]),
     ("follows", &[]),
 ];
-/// Names of formats and standards. A project with such a name has to be named with its owner.
+/// Names of formats and standards.
 const FORMATS: &[&str] = &[
     "yaml",
     "toml",
@@ -119,7 +119,7 @@ pub fn credits(project: &Project, name: &str) -> (Vec<Credit>, Option<(String, u
     let plain = name_words(name);
     let full = match plain.as_slice() {
         [] => return (Vec::new(), None),
-        [only] if FORMATS.contains(&only.as_str()) => owner(name).map_or(Vec::new(), |o| [o, plain.clone()].concat()),
+        words if means_anything(words) => owner(name).map_or(Vec::new(), |o| [o, plain.clone()].concat()),
         _ => plain.clone(),
     };
     let short = match full.split_last() {
@@ -170,7 +170,7 @@ pub fn imports(rewrite: &Project, original: &Project) -> Option<(String, u32)> {
     if name.len() > 1 && name.last().is_some_and(|n| SUFFIXES.contains(&n.as_str())) {
         name.pop();
     }
-    if name.is_empty() || matches!(name.as_slice(), [only] if FORMATS.contains(&only.as_str())) {
+    if name.is_empty() || means_anything(&name) {
         return None;
     }
     let is_name = |parts: &[&str]| {
@@ -185,7 +185,7 @@ pub fn imports(rewrite: &Project, original: &Project) -> Option<(String, u32)> {
         let parts: Vec<&str> = path.split(['/', '.']).collect();
         (0..parts.len()).any(|i| is_name(&parts[i..]))
     };
-    if rewrite.files.iter().any(|f| has_name(&f.path)) {
+    if name_words(&rewrite.name) == name || rewrite.files.iter().any(|f| has_name(&f.path)) {
         return None;
     }
     let owner = owner(&original.name);
@@ -273,6 +273,11 @@ fn says(words: &[Word], pattern: &[&str]) -> bool {
         ["*", rest @ ..] => (0..=4.min(words.len())).any(|skip| says(&words[skip..], rest)),
         [first, rest @ ..] => words.first().is_some_and(|w| w.text == *first) && says(&words[1..], rest),
     }
+}
+
+/// A project with such a name has to be named with its owner.
+fn means_anything(name: &[String]) -> bool {
+    matches!(name, [only] if only.chars().count() < 2 || FORMATS.contains(&only.as_str()))
 }
 
 /// The owner in `owner/repo`, or in the address of a repository.
@@ -784,6 +789,14 @@ mod tests {
     }
 
     #[test]
+    fn a_letter_is_no_name() {
+        let text = "Any form that comes from a translation of a source form.";
+        assert!(!credited(text, "a"));
+        assert!(!credited(text, "./a"));
+        assert!(credited("A port of x/a to Python.", "x/a"));
+    }
+
+    #[test]
     fn a_rewrite_can_be_told_without_a_from() {
         assert!(credited("We rewrote earcut in JavaScript.", "mapbox/earcut"));
         assert!(credited("I have ported the great earcut library to Go.", "mapbox/earcut"));
@@ -840,6 +853,9 @@ mod tests {
         assert_eq!(imports(&project(&[using, ("lib/earcut.js", "var y = 1;\n")]), &original), None);
         assert_eq!(imports(&project(&[using, ("earcut/lib.js", "var y = 1;\n")]), &original), None);
         assert_eq!(imports(&project(&[("a.py", "import earcut\n")]), &original), None);
+        let mut original = Project::new("old/rewrite");
+        original.add("a.py", b"x = 1\n");
+        assert_eq!(imports(&project(&[("b.py", "from rewrite import y\n")]), &original), None);
     }
 
     #[test]

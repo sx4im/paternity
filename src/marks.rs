@@ -248,14 +248,15 @@ impl Reader<'_> {
     }
 
     fn names_and_texts(&mut self) {
-        // `from "x"`, `import ("x" "y")` and `require("x")` name packages of others, unless it is a path.
+        // `from "x"`, `import y "x"`, `import ("x" "y")` and `require("x")` name packages of others, unless it is a path.
         let mut listed = false;
-        let mut before = "";
+        let mut before = ["", ""];
         for i in 0..self.toks.len() {
             let text = self.toks[i].text(self.src);
-            listed = matches!((before, text), ("import" | "require", "(")) || (listed && text != ")");
-            let package = (listed || matches!(before, "from" | "import" | "require")) && !text.starts_with(['.', '/']);
-            before = text;
+            listed = matches!((before[1], text), ("import" | "require", "(")) || (listed && text != ")");
+            let package = listed || matches!(before, [_, "from" | "import" | "require"] | ["import", _]);
+            let package = package && !text.starts_with(['.', '/']);
+            before = [before[1], text];
             match self.toks[i].kind {
                 lex::Kind::Ident => self.name(text, i),
                 lex::Kind::Str if text.len() <= MAX_TEXT && !package => self.string(text, i),
@@ -531,6 +532,7 @@ mod tests {
             set("Go", "import (\n\t\"odd/path/one\"\n\tx \"odd/path/two\"\n)\nvar y = f(\"odd words of a message\")\n", Kind::Text).len(),
             1
         );
+        assert_eq!(set("Go", "import _ \"odd/path/one\"\nimport x \"odd/path/two\"\n", Kind::Text).len(), 0);
     }
 
     #[test]
