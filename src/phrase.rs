@@ -246,6 +246,46 @@ mod tests {
         assert_eq!(phrases("a \\\\n b"), ["a n b"]);
     }
 
+    /// What follows a placeholder or an escape directly is still text.
+    #[test]
+    fn placeholders_and_escapes_end_where_they_end() {
+        for (raw, want) in [
+            ("a\\x41bed", "a bed"),
+            ("a\\u0042bed", "a bed"),
+            ("a\\U0001F600bed", "a bed"),
+            ("a\\u{1F600}bed", "a bed"),
+            ("a\\u{bed", "a bed"),
+            ("a\\nbed", "a bed"),
+            ("a\\x4", "a"),
+            ("a\\", "a"),
+            ("a\\(f(x))b", "a|b"),
+            ("a\\(f(x)", "a f x"),
+            ("a${f({})}b", "a|b"),
+            ("a#{f({})}b", "a|b"),
+            ("a${f", "a f"),
+            ("a$f_1.b", "a|b"),
+            ("a$_f b", "a|b"),
+            ("a$f", "a"),
+            ("costs $5 more", "costs 5 more"),
+            ("a # b", "a b"),
+            ("a{}b", "a|b"),
+            ("a{{x}}b", "a|b"),
+            ("{\"a\": 1}", "a 1"),
+            ("{it's}", "it's"),
+            ("{a b}", "a b"),
+            ("a%db", "a|b"),
+            ("a%(n)sb", "a|b"),
+            ("a%(n", "a n"),
+            ("a%5", "a 5"),
+            ("a%%b", "a b"),
+        ] {
+            assert_eq!(phrases(raw).join("|"), want, "{raw}");
+        }
+        // A bracket that closes far away belongs to something else.
+        let far = |n: usize| format!("a ${{{}}} b", "x".repeat(n));
+        assert_eq!((phrases(&far(58)).len(), phrases(&far(59)).len()), (2, 1));
+    }
+
     #[test]
     fn comments_lose_their_decoration() {
         assert_eq!(from_comment("*\n * Chop the trailing\n * hashtags.\n ").join(" "), "chop the trailing hashtags");
