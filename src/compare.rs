@@ -1084,6 +1084,7 @@ def flushTail(pendingBuffer, drainLimit):
         assert_eq!(first("GLFW_PRESS"), ["glfw"]);
         assert_eq!(first("GLFWwindow"), ["glfw", "glf"]);
         assert_eq!(first("XMLParser"), ["xmlp", "xml"]);
+        assert_eq!(first("GLinit"), ["gl"]);
         assert_eq!(first("glfw3"), ["glfw"]);
         assert_eq!(first("PyObject"), ["py"]);
         assert_eq!(first("_private"), Vec::<String>::new());

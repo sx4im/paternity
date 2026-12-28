@@ -115,7 +115,7 @@ or both hold the same code, one is unexplained, and two are mistakes.
   every comment, and the score was 1.
 - It can't judge a tiny library. With fewer than 30 rare names, comments and functions it says that there is too little to compare.
 - Two projects that follow the same standard share its words, which can be enough for a match. With the text of the standard as `--spec`,
-  two unrelated HTML parsers went from 99 to 32, and a real port stayed at 99.
+  two unrelated HTML parsers went from 99 to 33, and a real port stayed at 99.
 - Two apps made with the same generator, or with the same library copied into them, can match. Of 1,053 pairs of unrelated small projects
   of the same kind, 15 did. A fresh app from the same version of the generator helps as `--control`.
 - A plugin or a client shares names with the program that it is made for, which can be enough for a match. The report says so if the code

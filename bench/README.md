@@ -65,7 +65,7 @@ each of these shares real code. three.js ships a copy of earcut, for example, an
 | 2 | Mistakes. Two NES emulators explain the processor's instructions in the words of the same reference (84), and two HTML parsers have the names and the order of the HTML standard (99). |
 
 `matches.tsv` has the reason for each. `--spec` helps with the second mistake: with the text of the HTML standard, the two parsers go from
-99 to 32, while justjshtml and its port to Swift stay at 99. Most of these pairs don't even do the same job, so this is easier than telling
+99 to 33, while justjshtml and its port to Swift stay at 99. Most of these pairs don't even do the same job, so this is easier than telling
 rivals apart. After all the changes below, the comparison was repeated. 89 of the 90 pairs matched again, and no other one did.
 
 The 18,502 pairs served for a second rule. Two unrelated projects can share one file, and the report then says PARTIAL. A pair of
