@@ -82,8 +82,7 @@ const HOSTS: [&str; 5] = ["github.com", "www.github.com", "gitlab.com", "codeber
 
 /// Whether a text can only be a path.
 fn is_path(text: &str) -> bool {
-    let drive = text.as_bytes().get(1) == Some(&b':') && text.as_bytes()[0].is_ascii_alphabetic() && !text.contains('/');
-    text.starts_with(['.', '/', '~', '-']) || text.contains('\\') || drive
+    text.starts_with(['.', '/', '~', '-']) || text.contains('\\')
 }
 
 /// `owner/repo`, `owner/repo@ref`, `owner/repo:folder` or `owner/repo@ref:folder`.
@@ -222,11 +221,39 @@ mod tests {
         );
         assert_eq!(remote("https://codeberg.org/a/b.git@v1"), parts("https://codeberg.org/a/b.git", "v1", "", "a/b@v1"));
         assert_eq!(remote("http://github.com/a/b").0, "https://github.com/a/b");
+        let codeberg = "https://codeberg.org/a/b";
+        for kind in ["branch", "tag", "commit"] {
+            assert_eq!(remote(&format!("{codeberg}/src/{kind}/v1/x/y")), parts(codeberg, "v1", "x/y", "a/b@v1:x/y"));
+        }
+        assert_eq!(remote("https://codeberg.org/a/b/src/v1/x"), parts(codeberg, "", "", "a/b"));
+        assert_eq!(remote("https://bitbucket.org/a/b/src/v1/x"), parts("https://bitbucket.org/a/b", "v1", "x", "a/b@v1:x"));
+        assert_eq!(remote("https://git.example.org:8443/a/b").0, "https://git.example.org:8443/a/b");
     }
 
     #[test]
     fn paths_are_paths() {
-        for text in [".", "..", "./a/b", "../x", "/srv/code", "~/x", "folder", "a/b/c", "C:\\code\\x", "a\\b", "--odd-folder", "spec.txt"] {
+        for text in [
+            ".",
+            "..",
+            "./a/b",
+            "../x",
+            "/srv/code",
+            "~/x",
+            "folder",
+            "a/b/c",
+            "C:\\code\\x",
+            "C:/code/x",
+            "C:x",
+            "a\\b",
+            "a/..",
+            "a/.",
+            "a/-x",
+            "a b/c",
+            "a/b c",
+            "a/",
+            "--odd-folder",
+            "spec.txt",
+        ] {
             let s = Source::parse(text).unwrap();
             assert_eq!((s.text.as_str(), s.remote), (text, None));
         }
@@ -256,6 +283,13 @@ mod tests {
             "https://ex\u{1b}ample.com/a/b",
             "https://github.com/a/b\nc",
             "https://-oProxyCommand=x/a/b",
+            "https://ex ample.org/a/b",
+            "https://example.org:/a/b",
+            "https://example.org:80x/a/b",
+            "https://../a/b",
+            "https://github.com/a/-b",
+            "https://github.com/../b",
+            "https://github.com/a/b%20c",
         ] {
             let error = Source::parse(text).expect_err(text);
             assert!(!error.is_empty() && !error.contains('\u{1b}'), "{text:?}: {error}");
@@ -269,6 +303,38 @@ mod tests {
         for message in ["remote error: \u{9b}2J\u{202e}x\u{1b}[31m", "Git can't be started: \u{9b}2J\u{202e}"] {
             let said = remote.explain(message);
             assert!(!said.contains(|c: char| c.is_control() || c == '\u{202e}'), "{said:?}");
+        }
+    }
+
+    #[test]
+    fn every_error_of_git_has_an_explanation() {
+        let mut remote = Source::parse("a/b@v9").unwrap().remote.unwrap();
+        for (said, want) in [
+            ("fatal: couldn't find remote ref v9", "has no branch, tag or full commit hash v9."),
+            ("fatal: remote error: upload-pack: not our ref 123", "has no branch, tag or full commit hash v9."),
+            ("error: Server does not allow request for unadvertised object 123", "has no branch, tag or full commit hash v9."),
+            ("fatal: could not read Username for 'https://github.com'", "does not exist, or it is private."),
+            ("fatal: Authentication failed for 'https://github.com/a/b/'", "does not exist, or it is private."),
+            ("remote: Repository not found.", "does not exist, or it is private."),
+            ("fatal: terminal prompts disabled", "does not exist, or it is private."),
+            ("The repository lists far too many files", "lists far too many files."),
+            ("It takes far too long", "takes far too long."),
+            ("fatal: unable to access: Could not resolve host", "can't be fetched. Git says: fatal: unable to access"),
+        ] {
+            let text = remote.explain(said);
+            assert!(text.starts_with(&format!("https://github.com/a/b {want}")), "{said}: {text}");
+        }
+        for ours in ["Git is needed to fetch a project.", "Git can't be started.", "Git stopped without a message."] {
+            assert_eq!(remote.explain(ours), ours);
+        }
+        remote.reference = None;
+        assert!(remote.explain("remote ref").ends_with("hash HEAD."));
+    }
+
+    #[test]
+    fn only_a_link_is_never_a_folder() {
+        for (text, folder) in [("a/b", true), ("./a", true), ("github.com/a/b", true), ("https://github.com/a/b", false)] {
+            assert_eq!(Source::parse(text).unwrap().folder, folder, "{text}");
         }
     }
 

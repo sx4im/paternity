@@ -244,6 +244,101 @@ mod tests {
         assert_eq!(ops("TypeScript", "{ const m: Map<string, number> = x; }"), ops("TypeScript", "{ const m = x; }"));
     }
 
+    /// Operations as words. Numbers stand for themselves.
+    fn spelled(lang: &str, src: &str) -> String {
+        let word = |op: &u32| match *op {
+            LOOP => "loop".to_string(),
+            BRANCH => "branch".into(),
+            SWITCH => "switch".into(),
+            RETURN => "return".into(),
+            CONTINUE => "continue".into(),
+            THROW => "throw".into(),
+            ASSIGN => "=".into(),
+            AND => "and".into(),
+            OR => "or".into(),
+            EQUAL => "==".into(),
+            DIFFERENT => "!=".into(),
+            LESS => "less".into(),
+            AT_MOST => "<=".into(),
+            PLUS => "+".into(),
+            MINUS => "-".into(),
+            op if op < VALUE => char::from_u32(op - 256).unwrap().into(),
+            op => (0..128).map(|n| n.to_string()).find(|n| value(n) == op).unwrap(),
+        };
+        ops(lang, src).iter().map(word).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn what_each_construct_becomes() {
+        for (lang, src, want) in [
+            ("C", "while (a) { }", "loop"),
+            ("Ruby", "until a\nend", "loop"),
+            ("Lua", "repeat until a", "loop loop"),
+            ("Ruby", "x unless a", "branch"),
+            ("Python", "elif a:", "branch"),
+            ("C", "switch (a) { }", "switch"),
+            ("Rust", "match a { }", "switch"),
+            ("Kotlin", "when (a) { }", "switch"),
+            ("C", "continue; f();", "continue"),
+            ("Ruby", "next\nf", "continue"),
+            ("Java", "throw x;", "throw"),
+            ("Python", "raise x", "throw"),
+            ("Python", "a and b or c", "and or"),
+            ("C", "a && b || c", "and or"),
+            ("Java", "x = true; y = false;", "= 1 = 0"),
+            ("Python", "x = True\ny = False", "= 1 = 0"),
+            ("Objective-C", "x = YES; y = NO;", "= 1 = 0"),
+            ("R", "x = TRUE; y = FALSE", "= 1 = 0"),
+            // A character is its number, and a text is nothing.
+            ("C", "f('a', '\\n', '\\t', '\\r', '\\0', '\\'', \"ab\", \"\\nab\", \"\");", "97 10 9 13 0 39"),
+            // The last return can be left out.
+            ("C", "if (a) { return 1; } return 2 + b;", "branch return 1 2 +"),
+            ("C", "return a; x = 1;", "return = 1"),
+            ("C", "return a; while (b) { }", "return loop"),
+            // What stands in the header of a loop is told in another way in each language.
+            ("C", "for (int i = 0; i < 5; i += 2) x = 3;", "loop = 3"),
+            ("JavaScript", "for (const a of b[1]) { x = 3 }", "loop = 3"),
+            ("Python", "for a in f(b[1:2]):\n  x = 3", "loop = 3"),
+            ("Python", "for (a, b) in c:\n  x = 3", "loop = 3"),
+            ("Ruby", "for a in 1..2 do\n  x = 3\nend", "loop = 3"),
+            ("Lua", "for a = 1, 2 do x = 3 end", "loop = 3"),
+            ("Rust", "for a in f({ 1 }) { x = 3; }", "loop = 3"),
+            ("Go", "for a := range b { x = 3 }", "loop = 3"),
+            ("Go", "for a := 1; a < 2; a++ { x = 3 }", "loop = 3"),
+            ("Go", "for { x = 3 }", "loop = 3"),
+            ("Go", "for f(a[1]) < 2 { x = 3 }", "loop 1 less 2 = 3"),
+            ("C", "a--; --a; a -= 2;", "= - 1 = - 1 = - 2"),
+            ("C", "a *= 2; a /= 2; a %= 2; a &= 2; a |= 2; a ^= 2;", "= * 2 = / 2 = % 2 = & 2 = | 2 = ^ 2"),
+            ("Java", "a <<= 2; a >>= 2; a >>>= 2;", "= < 2 = > 2 = > 2"),
+            ("JavaScript", "a == b; a === b; a != b; a !== b", "== == != !="),
+            ("Lua", "a ~= b", "!="),
+            ("Pascal", "a <> b", "!="),
+            ("C", "a <= b; a >= b; a < b; a > b", "<= <= less less"),
+            // Without spaces it can be a type.
+            ("C", "a<b", "less"),
+            ("Rust", "a<b", ""),
+            ("Rust", "a<3; 3<a; a<<3; 3>>a;", "less 3 3 less < 3 3 >"),
+            ("Rust", "a << b; a >> b", "< >"),
+            ("JavaScript", "a >>> b; a>>b", "> >"),
+            ("C", "a ? b : c", "branch"),
+            ("Rust", "f()? ; g()?.h", ""),
+            ("C", "a + b; a+b; f(a) - b; a[i]-b; 3 - a; 'a' + b", "+ + - - 3 - 97 +"),
+            ("C", "f(+a, -b); return -c; a = -b; a +b;", "return ="),
+            ("C", "a * b; a % b; a & b; a | b; a ^ b; a / b", "* % & | ^ /"),
+            ("C", "char *p; f(&a, *b); *q", ""),
+            ("Python", "a // b; a//b; a / b", "/ / /"),
+            ("C", "~a", "~"),
+            // An argument with a name is no assignment.
+            ("Python", "x = f(a=1)\ny = [b]\nz = 2", "= 1 = = 2"),
+            ("Python", "f((a := 1))", "= 1"),
+            ("C", "if ((a = b)) { }", "branch ="),
+        ] {
+            assert_eq!(spelled(lang, src), want, "{lang}: {src}");
+        }
+        let values: std::collections::BTreeSet<u32> = (0..5000).map(|n| value(&n.to_string())).collect();
+        assert!(values.len() > 4990 && *values.first().unwrap() >= VALUE, "{}", values.len());
+    }
+
     #[test]
     fn increments_are_spelled_many_ways() {
         let want = ops("C", "{ i = i + 1; }");
