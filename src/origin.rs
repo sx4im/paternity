@@ -1068,6 +1068,13 @@ mod tests {
         let text = format!("{} this is a port of zlib {}", "before ".repeat(200), "after ".repeat(200));
         let c = found("README.md", &text, "madler/zlib");
         assert!(c[0].1.chars().count() <= 240 && c[0].1.contains("port of zlib"), "{c:?}");
+        let text: String = ('a'..='z').cycle().take(WIDTH + 10).collect();
+        for (at, left, right) in [(0, false, true), (WIDTH / 2 + 5, true, true), (WIDTH + 9, true, false)] {
+            let part = cut(&text, at);
+            assert_eq!((part.starts_with('…'), part.ends_with('…')), (left, right), "{at}: {part}");
+            assert_eq!(part.trim_matches('…').chars().count(), WIDTH - 2, "{at}: {part}");
+        }
+        assert_eq!(cut(&text[..WIDTH], 5), text[..WIDTH]);
     }
 
     #[test]
@@ -1137,6 +1144,51 @@ mod tests {
         assert_eq!(copyrights(&project(&[("COPYING", gpl)])), Vec::<String>::new());
         let mine = "Copyright (C) 2020 Ada Example";
         assert_eq!(copyrights(&project(&[("COPYING", &format!("{mine}\n\n{gpl}"))])), [mine]);
+    }
+
+    #[test]
+    fn knows_who_holds_a_copyright() {
+        for (line, want) in [
+            ("Copyright (c) 2016, Mapbox", "mapbox"),
+            (" * Copyright 2009 The Go Authors. All rights reserved.", "go"),
+            ("(c) 2020 Ada Example, Inc.", "ada example"),
+            ("© 2011-present Ada Example and contributors", "ada example"),
+            ("Copyright © Ada Example", "ada example"),
+            ("2014 (C) Ada Example <ada@example.org>", "ada example ada example org"),
+            ("Copyright (c) 2020 Ada Example https://example.org", "ada example"),
+            ("Copyright (c) 2020 Ada <https://example.org/a>", "ada"),
+            ("Portions Copyright (c) 2020 Ada", "ada"),
+            ("Copyright (c) 2020 LLC", "llc"),
+        ] {
+            assert_eq!(holder(line).map(|h| h.join(" ")).as_deref(), Some(want), "{line}");
+        }
+        for line in [
+            "Ada Example, 2020",
+            "(c) the second case",
+            "Copyright Ada Example",
+            "This file is under the copyright (c) 2020 of Ada",
+            "Copyright (c) 2020 <b>Ada</b>",
+            "Copyright (c) 2020 {name}",
+            "Copyright (c) 2020",
+            "Copyright (c) 2020 X",
+            "Copyright (c) 1920-3000 the holder of it",
+            "f(c) = 20201",
+        ] {
+            assert_eq!(holder(line), None, "{line}");
+        }
+        assert_eq!(holder(&format!("Copyright (c) 2020 Ada {}", "x".repeat(400))), None);
+    }
+
+    /// The licence first, then whoever stands in most files.
+    #[test]
+    fn names_the_main_holders_first() {
+        let file = |name: &str| format!("// Copyright (c) 2020 {name}\nint x;\n");
+        let (ada, bob) = (file("Ada"), file("Bob"));
+        let mut files = vec![("a.c", ada.as_str()), ("b.c", &bob), ("c.c", &bob)];
+        assert_eq!(copyrights(&project(&files)), ["Copyright (c) 2020 Bob", "Copyright (c) 2020 Ada"]);
+        files.push(("LICENSE", "Copyright (c) 2019 Eve"));
+        assert_eq!(copyrights(&project(&files))[0], "Copyright (c) 2019 Eve");
+        assert!(keeps(&project(&[("src/a.c", &ada)]), "(c) 2001 Ada") && !keeps(&project(&[("src/a.c", &ada)]), "(c) 2001 Eve"));
     }
 
     #[test]
