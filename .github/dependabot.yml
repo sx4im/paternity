@@ -4,3 +4,6 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Time for others to notice a bad release.
+    cooldown:
+      default-days: 7

@@ -380,6 +380,13 @@ mod tests {
             assert!(h.text(width).lines().all(|line| columns(line) <= width), "{}", h.text(width));
         }
         assert!(h.text(80).contains("3 of 40 releases were tried."));
+        let bars = "
+  Version   Shared markers
+  v1.0.0    █████████████                   30
+  v2.0.0    ██████████████████████████      60   best fit
+  v3.0.0    █████████████████████▎          49
+";
+        assert!(h.text(60).contains(bars), "{}", h.text(60));
     }
 
     #[test]

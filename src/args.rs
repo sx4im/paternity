@@ -238,6 +238,28 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_can_have_any_name() {
+        let r = run("who when").unwrap_err();
+        assert!(r.contains("candidate"), "{r}");
+        for name in ["who", "when", "help", "version", "-"] {
+            assert_eq!(run(&format!("a/b {name}")).unwrap().command, Command::Compare { original: source("a/b"), rewrite: source(name) });
+            assert_eq!(
+                run(&format!("-- {name} a/b")).unwrap().command,
+                Command::Compare { original: source(name), rewrite: source("a/b") }
+            );
+        }
+    }
+
+    #[test]
+    fn an_option_with_a_mistake_is_no_other_option() {
+        assert_eq!(run("a b --md").unwrap().print, Format::Markdown);
+        for (line, says) in [("a b --out=", "--out needs a value"), ("a b -o", "-o needs a value"), ("a b -o=x.md", "no option -o=x.md")] {
+            let error = run(line).unwrap_err();
+            assert!(error.contains(says), "{line}: {error}");
+        }
+    }
+
+    #[test]
     fn the_name_of_a_file_says_its_format() {
         let r = run("a b -o report.html --out out/Gel.SVG -o x.json -o y.md -o z.txt").unwrap();
         let formats: Vec<_> = r.files.iter().map(|f| f.0).collect();

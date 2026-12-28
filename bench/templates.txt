@@ -1,0 +1,76 @@
+# What generators and boilerplates put into a new project. Everybody who starts with one of them has it, so each counts as
+# eight projects in the table of rare names, which makes everything in it common. The small apps don't know the newest versions.
+#
+# npm PACKAGE[@VERSION] [PART]          only the files with PART in their path
+# github REPOSITORY[@TAG] [FOLDER [PART]]
+npm expo-template-default
+npm expo-template-tabs
+npm expo-template-blank-typescript
+npm expo-template-bare-minimum
+npm @react-native-community/template
+npm react-scripts
+npm react-scripts@1.1.5
+npm react-scripts@2.1.8
+npm react-scripts@3.4.4
+npm react-scripts@4.0.3
+npm cra-template
+npm cra-template-typescript
+npm create-vite template-
+npm create-next-app templates/
+npm create-vue template/
+npm create-docusaurus templates/
+npm create-t3-app template/
+npm create-electron-vite template-
+npm @nestjs/schematics files/
+npm @schematics/angular files/
+npm express-generator templates/
+npm @vue/cli-service template/
+npm @vue/cli-plugin-pwa template/
+github laravel/laravel
+github laravel/breeze stubs
+github laravel/jetstream stubs
+github laravel/react-starter-kit
+github laravel/vue-starter-kit
+github laravel/livewire-starter-kit
+github rails/rails railties/lib/rails/generators templates/
+github heartcombo/devise lib/generators templates/
+github heartcombo/simple_form lib/generators templates/
+github django/django django/conf
+github cookiecutter/cookiecutter-django
+github phoenixframework/phoenix installer/templates
+github flutter/flutter packages/flutter_tools/templates
+github dotnet/aspnetcore src/ProjectTemplates/Web.ProjectTemplates/content
+github jasontaylordev/CleanArchitecture src
+github shadcn-ui/ui apps/v4/registry
+github gatsbyjs/gatsby-starter-default
+github gatsbyjs/gatsby-starter-blog
+github nuxt/starter
+github tauri-apps/create-tauri-app templates
+github electron-react-boilerplate/electron-react-boilerplate
+github alex8088/quick-start
+github ionic-team/starters
+github Automattic/_s
+github DevinVinson/WordPress-Plugin-Boilerplate
+github vercel/ai-chatbot
+github fastapi/full-stack-fastapi-template
+github h5bp/html5-boilerplate
+github react-boilerplate/react-boilerplate
+github kriasoft/react-starter-kit
+npm generator-jhipster@4.14.5 templates/
+npm generator-jhipster@5.8.2 templates/
+npm generator-jhipster@6.10.5 templates/
+npm generator-jhipster@7.9.4 templates/
+npm generator-jhipster templates/
+github laravel/laravel@v5.8.35
+github laravel/laravel@v8.6.12
+github laravel/framework src/Illuminate/Translation/lang
+github rails/rails@v5.2.8.1 railties/lib/rails/generators templates/
+github rails/rails@v6.1.7.10 railties/lib/rails/generators templates/
+github phoenixframework/phoenix@v1.5.14 installer/templates
+github phoenixframework/phoenix@v1.6.16 installer/templates
+github phoenixframework/phoenix@v1.7.21 installer/templates
+github nestjs/nest sample
+github PrestaShop/example-modules
+github vercel/nextjs-subscription-payments
+github t3-oss/create-t3-app@create-t3-app@6.11.0 cli/template
+github NomicFoundation/hardhat@hardhat@2.22.0 packages/hardhat-core/sample-projects

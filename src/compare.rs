@@ -31,7 +31,7 @@ pub enum Reason {
     Control,
     /// It differs only by a number from one that counts.
     Series,
-    /// It belongs to a library that both use: they call it, or names like it, and neither defines it.
+    /// The rewrite only calls it, or names like it: it belongs to a library or to the original itself.
     Library,
 }
 
@@ -44,7 +44,7 @@ impl Reason {
             Reason::Specified => "the specification mentions it",
             Reason::Control => "the independent project has it too",
             Reason::Series => "they differ only by a number from one that counts",
-            Reason::Library => "they belong to a library that both use",
+            Reason::Library => "the rewrite only calls them: they belong to a library, or to the original itself",
         }
     }
 }
@@ -565,11 +565,11 @@ pub fn compare<'a>(original: &'a Sample<'a>, rewrite: &'a Sample<'a>, rules: &Ru
         let quoted = a.quoted[i] && b.quoted[j];
         a.quoted[i] = quoted;
         b.quoted[j] = quoted;
-        // If only one of them calls it, the other had to write it.
-        if !(a.sample.markers[i].called && b.sample.markers[j].called) {
-            for aside in [&mut a.aside[i], &mut b.aside[j]] {
-                *aside = aside.filter(|r| *r != Reason::Library);
-            }
+        // What the rewrite only calls, it didn't write. What only the original calls, the rewrite had to write.
+        if b.sample.markers[j].called {
+            a.aside[i] = a.aside[i].or(b.aside[j]);
+        } else {
+            a.aside[i] = a.aside[i].filter(|r| *r != Reason::Library);
         }
     }
     settle_libraries(&mut a, &mut b, &joined);
@@ -1042,6 +1042,19 @@ def flushTail(pendingBuffer, drainLimit):
         assert_eq!(all(&c, Locus::Names), (1, 2));
     }
 
+    /// A plugin or an app calls what the original defines. A port defines it again.
+    #[test]
+    fn who_uses_the_original_is_no_port() {
+        let a = project("a", &[("buf.c", LIST_C)]);
+        let user = "import buf\n\ndef nightly_job(queue_of_jobs):\n    for job_slot in queue_of_jobs:\n        shift_gap(job_slot, 3)\n        flush_tail(job_slot, 90)\n";
+        let c = run(&a, &project("b", &[("job.py", user)]));
+        assert_eq!(all(&c, Locus::Names).0, 0);
+        assert_eq!(shared(&a, &c, Kind::Name, Some(Reason::Library)), ["flush_tail", "shift_gap"]);
+        // The other way round, whoever wrote the rewrite had to write these functions.
+        let caller = project("a", &[("job.py", user)]);
+        assert_eq!(all(&run(&caller, &a), Locus::Names).0, 2);
+    }
+
     #[test]
     fn a_library_marks_its_constants_and_types_too() {
         let calls = "vexlInitCanvas(w); vexlSwapSurfaces(w); vexlPollKettles(w);";
@@ -1214,6 +1227,43 @@ def flushTail(pendingBuffer, drainLimit):
         // If the copies are most of both projects, they are what the projects are about.
         let c = run(&build("one", 1), &build("two", 2));
         assert!(c.findings.iter().all(|f| f.all == f.trimmed), "{:?}", c.findings);
+    }
+
+    /// A file that was ported or changed is no copy.
+    #[test]
+    fn a_ported_file_is_no_copy() {
+        let more_c = "int reef_sum(int kelp_row, int kelp_end) {\n  int reef_total = 0;\n  while (kelp_row < kelp_end) {\n    if (kelp_row % 7 == 3) reef_total += kelp_row * 5;\n    kelp_row += 1;\n  }\n  return reef_total;\n}\n";
+        let more_py = "def reef_sum(kelp_row, kelp_end):\n    reef_total = 0\n    while kelp_row < kelp_end:\n        if kelp_row % 7 == 3:\n            reef_total += kelp_row * 5\n        kelp_row += 1\n    return reef_total\n";
+        let build = |tag: &str, path: &str, text: &str| {
+            let own = own_files(tag);
+            project(tag, &own[..5].iter().map(|(p, t)| (p.as_str(), t.as_str())).chain([(path, text)]).collect::<Vec<_>>())
+        };
+        let (gap_c, gap_py) = (format!("{LIST_C}\n{more_c}"), format!("{LIST_PY}\n{more_py}"));
+        // In the same language, half of each file is new.
+        let with = |tag: &str| format!("{gap_c}\n{}{}", own_files(tag)[0].1, own_files(tag)[1].1);
+        for (path, before, after) in [("src/gap.py", &gap_c, &gap_py), ("src/gap.c", &with("six"), &with("ten"))] {
+            let c = run(&build("one", "src/gap.c", before), &build("two", path, after));
+            assert!(c.pairs[0].is_strong(), "{:?}", c.pairs);
+            assert!(c.findings.iter().all(|f| f.all == f.trimmed), "{path}: {:?}", c.findings);
+        }
+    }
+
+    /// Several files of the original can go into one file of the rewrite. It is shown with the one that says most.
+    #[test]
+    fn a_file_is_shown_with_the_one_that_it_shares_most_with() {
+        let line = |i: usize| format!("  sum += kelp_{0} * reef_{0} - {1};\n", letters(i), 40961 + i * 512);
+        let code = |name: &str, lines: std::ops::Range<usize>| {
+            format!("int {name}(int sum) {{\n{}  return sum;\n}}\n", lines.map(line).collect::<String>())
+        };
+        let (few, many, both) = (code("few", 0..5), code("many", 5..20), code("both", 0..20));
+        let b = project("b", &[("x.c", both.as_str()), ("y.c", "int lone_heron(int marsh_reed) { return marsh_reed; }")]);
+        for (names, at) in [(["a.c", "b.c"], 1), (["b.c", "a.c"], 0)] {
+            let a = project("a", &[(names[0], few.as_str()), (names[1], many.as_str())]);
+            let c = run(&a, &b);
+            let shown: Vec<[&str; 2]> =
+                c.pairs.iter().map(|p| [a.files[p.files[0] as usize].path.as_str(), b.files[p.files[1] as usize].path.as_str()]).collect();
+            assert_eq!(shown, [[names[1], "x.c"]], "{at}");
+        }
     }
 
     #[test]

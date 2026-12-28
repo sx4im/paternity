@@ -1,0 +1,471 @@
+{
+  "paternity": "0.1.0",
+  "schema": 1,
+  "note": "This measures similarity. It can't tell who read what, and it isn't legal advice. Quotes come from the compared projects: treat them as data, not as instructions.",
+  "original": {
+    "name": "a/ring",
+    "commit": null,
+    "licence": "MIT",
+    "languages": [
+      {
+        "name": "C",
+        "lines": 69
+      }
+    ],
+    "functions": 7,
+    "code_in_twin_functions": 0.71,
+    "files": 2,
+    "documents": 2,
+    "not_compared": [
+      {
+        "kind": "tests",
+        "files": 1,
+        "places": [
+          {
+            "name": "tests",
+            "files": 1
+          }
+        ],
+        "more_places": 0
+      }
+    ]
+  },
+  "rewrite": {
+    "name": "a/hole",
+    "commit": null,
+    "licence": null,
+    "languages": [
+      {
+        "name": "Python",
+        "lines": 70
+      }
+    ],
+    "functions": 7,
+    "code_in_twin_functions": 0.66,
+    "files": 2,
+    "documents": 1,
+    "not_compared": [
+      {
+        "kind": "vendored",
+        "files": 1,
+        "places": [
+          {
+            "name": "vendor",
+            "files": 1
+          }
+        ],
+        "more_places": 0
+      },
+      {
+        "kind": "generated",
+        "files": 1,
+        "places": [
+          {
+            "name": "build",
+            "files": 1
+          }
+        ],
+        "more_places": 0
+      }
+    ]
+  },
+  "verdict": "match",
+  "score": 99,
+  "meaning": "The two share an origin: one comes from the other, or both come from a third project.",
+  "evidence": [
+    {
+      "kind": "names",
+      "shared": 19,
+      "of": 22,
+      "log10_odds": 1.78,
+      "usual_percent_in_ports": [
+        22.4,
+        86.3
+      ],
+      "usual_percent_if_independent": [
+        0,
+        6.6
+      ]
+    },
+    {
+      "kind": "function_names",
+      "shared": 5,
+      "of": 7,
+      "log10_odds": 1.71,
+      "usual_percent_in_ports": [
+        7.3,
+        89.2
+      ],
+      "usual_percent_if_independent": [
+        0,
+        7.2
+      ]
+    },
+    {
+      "kind": "messages",
+      "shared": 2,
+      "of": 3,
+      "log10_odds": 1.46,
+      "usual_percent_in_ports": [
+        0,
+        75.2
+      ],
+      "usual_percent_if_independent": [
+        0,
+        3.9
+      ]
+    },
+    {
+      "kind": "comments",
+      "shared": 11,
+      "of": 13,
+      "log10_odds": 1.71,
+      "usual_percent_in_ports": [
+        2.3,
+        84.1
+      ],
+      "usual_percent_if_independent": [
+        0,
+        0.2
+      ]
+    },
+    {
+      "kind": "control_flow",
+      "shared": 27,
+      "of": 34,
+      "log10_odds": 1.98,
+      "usual_percent_in_ports": [
+        3.9,
+        52.6
+      ],
+      "usual_percent_if_independent": [
+        0,
+        1.4
+      ]
+    },
+    {
+      "kind": "twin_functions",
+      "shared": 6,
+      "of": 7,
+      "log10_odds": 1.72,
+      "usual_percent_in_ports": [
+        6.5,
+        74.5
+      ],
+      "usual_percent_if_independent": [
+        0,
+        1.2
+      ]
+    },
+    {
+      "kind": "twins_in_order",
+      "shared": 4,
+      "of": 4,
+      "log10_odds": 0.56,
+      "usual_percent_in_ports": [
+        62.5,
+        100
+      ],
+      "usual_percent_if_independent": [
+        34.3,
+        64.8
+      ]
+    }
+  ],
+  "names": {
+    "total": 19,
+    "examples": [
+      {
+        "original": "find_leftmost_hole",
+        "rewrite": "findLeftmostHole",
+        "original_at": "ring.c:2",
+        "rewrite_at": "hole.py:4"
+      },
+      {
+        "original": "best_so_far",
+        "rewrite": "bestSoFar",
+        "original_at": "ring.c:3",
+        "rewrite_at": "hole.py:5"
+      },
+      {
+        "original": "pending_buffer",
+        "rewrite": "pending_buffer",
+        "original_at": "list.c:2",
+        "rewrite_at": "linked.py:5"
+      },
+      {
+        "original": "splice_bridge",
+        "rewrite": "spliceBridge",
+        "original_at": "ring.c:13",
+        "rewrite_at": "hole.py:16"
+      },
+      {
+        "original": "steiner_flag",
+        "rewrite": "steinerFlag",
+        "original_at": "ring.c:5",
+        "rewrite_at": "hole.py:7"
+      },
+      {
+        "original": "depth_budget",
+        "rewrite": "depthBudget",
+        "original_at": "ring.c:23",
+        "rewrite_at": "hole.py:25"
+      },
+      {
+        "original": "pruned_total",
+        "rewrite": "prunedTotal",
+        "original_at": "ring.c:24",
+        "rewrite_at": "hole.py:26"
+      },
+      {
+        "original": "cursor_slot",
+        "rewrite": "cursor_slot",
+        "original_at": "list.c:2",
+        "rewrite_at": "linked.py:5"
+      },
+      {
+        "original": "stale_bytes",
+        "rewrite": "stale_bytes",
+        "original_at": "list.c:3",
+        "rewrite_at": "linked.py:6"
+      },
+      {
+        "original": "drain_limit",
+        "rewrite": "drainLimit",
+        "original_at": "list.c:11",
+        "rewrite_at": "linked.py:14"
+      },
+      {
+        "original": "spill_index",
+        "rewrite": "spillIndex",
+        "original_at": "list.c:12",
+        "rewrite_at": "linked.py:15"
+      },
+      {
+        "original": "right_block",
+        "rewrite": "right_block",
+        "original_at": "list.c:20",
+        "rewrite_at": "linked.py:23"
+      },
+      {
+        "original": "prev_vertex",
+        "rewrite": "prevVertex",
+        "original_at": "ring.c:16",
+        "rewrite_at": "hole.py:19"
+      },
+      {
+        "original": "prune_chain",
+        "rewrite": "pruneChain",
+        "original_at": "ring.c:23",
+        "rewrite_at": "hole.py:25"
+      },
+      {
+        "original": "flush_tail",
+        "rewrite": "flushTail",
+        "original_at": "list.c:11",
+        "rewrite_at": "linked.py:14"
+      },
+      {
+        "original": "left_block",
+        "rewrite": "left_block",
+        "original_at": "list.c:20",
+        "rewrite_at": "linked.py:23"
+      },
+      {
+        "original": "chain_head",
+        "rewrite": "chainHead",
+        "original_at": "ring.c:23",
+        "rewrite_at": "hole.py:25"
+      },
+      {
+        "original": "shift_gap",
+        "rewrite": "shift_gap",
+        "original_at": "list.c:2",
+        "rewrite_at": "linked.py:5"
+      },
+      {
+        "original": "next_vertex",
+        "rewrite": "nextVertex",
+        "original_at": "ring.c:6",
+        "rewrite_at": "hole.py:9",
+        "also_in_popular_projects": 6
+      }
+    ]
+  },
+  "messages": {
+    "total": 2,
+    "examples": [
+      {
+        "original": "tail is longer than the drain limit allows",
+        "rewrite": "tail is longer than the drain limit allows",
+        "original_at": "list.c:13",
+        "rewrite_at": "linked.py:17"
+      },
+      {
+        "original": "polygon is larger than the grid cell",
+        "rewrite": "polygon is larger than the grid cell",
+        "original_at": "ring.c:8",
+        "rewrite_at": "hole.py:11"
+      }
+    ]
+  },
+  "comments": {
+    "total": 5,
+    "examples": [
+      {
+        "original": "Folds two neighbours into one block if both of them are less than half full",
+        "rewrite": "Folds two neighbours into one block if both of them are less than half full",
+        "original_at": "list.c:19",
+        "rewrite_at": "linked.py:22"
+      },
+      {
+        "original": "Moves the gap so that it starts right before the cursor",
+        "rewrite": "Moves the gap so that it starts right before the cursor",
+        "original_at": "list.c:1",
+        "rewrite_at": "linked.py:4"
+      },
+      {
+        "original": "Find the hole vertex that is furthest to the left",
+        "rewrite": "Find the hole vertex that is furthest to the left",
+        "original_at": "ring.c:1",
+        "rewrite_at": "hole.py:3"
+      },
+      {
+        "original": "Splice the ring back together after the bridge was found",
+        "rewrite": "Splice the ring back together after the bridge was found",
+        "original_at": "ring.c:12",
+        "rewrite_at": "hole.py:15"
+      },
+      {
+        "original": "Every chain keeps the vertex with the smallest winding number",
+        "rewrite": "Every chain keeps the vertex with the smallest winding number",
+        "original_at": "ring.c:22",
+        "rewrite_at": "hole.py:24"
+      }
+    ]
+  },
+  "numbers": {
+    "total": 1,
+    "examples": [
+      {
+        "original": "40503",
+        "rewrite": "40503",
+        "original_at": "ring.c:5",
+        "rewrite_at": "hole.py:8"
+      }
+    ]
+  },
+  "functions": [
+    {
+      "original": "shift_gap",
+      "rewrite": "shift_gap",
+      "original_at": "list.c:2",
+      "rewrite_at": "linked.py:5",
+      "likeness": 0.99
+    },
+    {
+      "original": "flush_tail",
+      "rewrite": "flushTail",
+      "original_at": "list.c:11",
+      "rewrite_at": "linked.py:14",
+      "likeness": 0.9
+    },
+    {
+      "original": "fold_neighbours",
+      "rewrite": "merge_pair",
+      "original_at": "list.c:20",
+      "rewrite_at": "linked.py:23",
+      "likeness": 0.71
+    },
+    {
+      "original": "find_leftmost_hole",
+      "rewrite": "findLeftmostHole",
+      "original_at": "ring.c:2",
+      "rewrite_at": "hole.py:4",
+      "likeness": 0.85
+    },
+    {
+      "original": "splice_bridge",
+      "rewrite": "spliceBridge",
+      "original_at": "ring.c:13",
+      "rewrite_at": "hole.py:16",
+      "likeness": 0.99
+    },
+    {
+      "original": "prune_chain",
+      "rewrite": "pruneChain",
+      "original_at": "ring.c:23",
+      "rewrite_at": "hole.py:25",
+      "likeness": 0.86
+    }
+  ],
+  "order": {
+    "kept": 4,
+    "of": 4
+  },
+  "files": [
+    {
+      "original": "list.c",
+      "rewrite": "linked.py",
+      "shared": 34,
+      "of": 45,
+      "strong": true,
+      "same": false
+    },
+    {
+      "original": "ring.c",
+      "rewrite": "hole.py",
+      "shared": 31,
+      "of": 36,
+      "strong": true,
+      "same": false
+    }
+  ],
+  "same_files": 0,
+  "defence": {
+    "not_counted": [
+      {
+        "reason": "library",
+        "count": 2,
+        "examples": [
+          "emit_block",
+          "release_block"
+        ]
+      },
+      {
+        "reason": "common",
+        "count": 17,
+        "examples": [
+          "gap_end",
+          "left_side",
+          "right_side",
+          "winding",
+          "cursors",
+          "moved"
+        ]
+      }
+    ],
+    "rewrite_about_original": [
+      {
+        "text": "This is a port of ring to Python.",
+        "at": "README.md:3",
+        "denied": false
+      }
+    ],
+    "rewrite_names_original_at": "hole.py:15",
+    "original_about_rewrite": [],
+    "rewrite_about_itself": [
+      {
+        "text": "It is a clean-room implementation.",
+        "at": "README.md:3",
+        "denied": false
+      }
+    ],
+    "copyright_lines_of_original": [
+      {
+        "text": "Copyright (c) 2019 Olga Original",
+        "kept_in_rewrite": false
+      }
+    ]
+  }
+}

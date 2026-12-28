@@ -188,9 +188,10 @@ impl Lexer<'_> {
             self.push(Kind::Comment, from, to, next);
             return true;
         }
-        if lang.has(POD) && self.line_start() && self.at(self.i) == b'=' && self.at(self.i + 1).is_ascii_alphabetic() {
-            let close: &[u8] = if self.rest().starts_with(b"=begin") { b"\n=end" } else { b"\n=cut" };
-            let from = self.i + if self.rest().starts_with(b"=begin") { 6 } else { 1 };
+        // Perl has `=begin` too, and only `=cut` ends it.
+        let (open, close): (&[u8], &[u8]) = if lang.name == "Ruby" { (b"=begin", b"\n=end") } else { (b"=", b"\n=cut") };
+        if lang.has(POD) && self.line_start() && self.rest().starts_with(open) && self.at(self.i + 1).is_ascii_alphabetic() {
+            let from = self.i + open.len();
             let to = self.find(from, close).unwrap_or(self.end);
             let next = self.line_end((to + close.len()).min(self.end));
             // Keep the newline that belongs to the last line of text.
@@ -200,7 +201,9 @@ impl Lexer<'_> {
         for (open, close) in lang.block {
             if self.rest().starts_with(open.as_bytes()) {
                 let from = self.i + open.len();
-                let to = self.block_end(from, open.as_bytes(), close.as_bytes(), lang.nested);
+                // In D, only this kind can be nested.
+                let nested = lang.nested || *open == "/+";
+                let to = self.block_end(from, open.as_bytes(), close.as_bytes(), nested);
                 self.push(Kind::Comment, from, to, to + close.len());
                 return true;
             }
@@ -223,6 +226,15 @@ impl Lexer<'_> {
 
     fn starts_line_comment(&self, prefix: &str) -> bool {
         match prefix {
+            // Tcl: `set color #fff`
+            "#" if self.lang.name == "Tcl" => {
+                let blank = self.b[..self.i].iter().rev().take_while(|c| matches!(c, b' ' | b'\t')).count();
+                match self.b[..self.i - blank].last() {
+                    None | Some(b'\n' | b';') => true,
+                    Some(b'{') => blank > 0,
+                    Some(_) => false,
+                }
+            }
             "#" if self.lang.has(SPACED_HASH) => self.i == 0 || self.b[self.i - 1].is_ascii_whitespace(),
             // PHP attributes: `#[Route]`
             "#" if self.lang.name == "PHP" => self.at(self.i + 1) != b'[',
@@ -352,6 +364,11 @@ impl Lexer<'_> {
                 self.push(Kind::Str, from, to, to + 1);
                 true
             }
+            // A command: `ls #{path}`
+            b'`' if lang.has(PERCENT) || lang.has(PERL_QUOTES) => {
+                self.quoted(self.i + 1, b'`', true, true);
+                true
+            }
             b'[' if lang.has(LONG_BRACKET) => {
                 let Some((from, to, next)) = self.long_bracket(self.i) else { return false };
                 self.push(Kind::Str, from, to, next);
@@ -363,7 +380,14 @@ impl Lexer<'_> {
                 self.push(Kind::Str, from, to, to + 1);
                 true
             }
+            b'\\' if lang.name == "Zig" && self.at(self.i + 1) == b'\\' => {
+                let to = self.line_end(self.i);
+                self.push(Kind::Str, self.i + 2, to, to);
+                true
+            }
+            b'@' if lang.name == "PowerShell" && matches!(self.at(self.i + 1), b'"' | b'\'') => self.here_string(),
             b'/' if lang.has(REGEX) && self.regex_allowed() => self.regex(),
+            b'/' if lang.name == "Haxe" && self.i > 0 && self.b[self.i - 1] == b'~' => self.regex(),
             b'<' if lang.has(HEREDOC) && self.at(self.i + 1) == b'<' => self.heredoc(),
             b'%' if lang.has(PERCENT) => self.percent(),
             b'~' if lang.has(SIGIL) => self.sigil(),
@@ -378,6 +402,7 @@ impl Lexer<'_> {
             return false;
         }
         let from = self.i + 3;
+        let raw = matches!(self.lang.name, "Kotlin" | "Scala" | "C#" | "F#" | "Nim");
         let mut to = from;
         loop {
             match self.find(to, &marker) {
@@ -385,12 +410,16 @@ impl Lexer<'_> {
                     to = self.end;
                     break;
                 }
-                Some(p) if p > from && self.b[p - 1] == b'\\' && !self.escaped_backslash(from, p) => to = p + 1,
+                Some(p) if !raw && p > from && self.b[p - 1] == b'\\' && !self.escaped_backslash(from, p) => to = p + 1,
                 Some(p) => {
                     to = p;
                     break;
                 }
             }
+        }
+        // `"""say "hi""""`: the last three close it.
+        while self.at(to + 3) == c {
+            to += 1;
         }
         let kind = if self.lang.has(DOCSTRING) && self.starts_statement() { Kind::Comment } else { Kind::Str };
         self.push(kind, from, to, to + 3);
@@ -425,6 +454,8 @@ impl Lexer<'_> {
             "PowerShell" => None,
             // Only `$'…'` knows escapes.
             "Shell" if quote == b'\'' && (from < 2 || self.b[from - 2] != b'$') => None,
+            // `r"C:\"`
+            "Dart" | "D" if from > 1 && self.b[from - 2] == b'r' => None,
             _ => Some(b'\\'),
         };
         let mut code = Vec::new();
@@ -445,11 +476,29 @@ impl Lexer<'_> {
                     continue;
                 }
             }
-            i += if Some(c) == escape && self.at(i + 1) != b'\n' { 2 } else { 1 };
+            // An escaped line break continues the string, also in a file from Windows.
+            i += match () {
+                () if Some(c) != escape => 1,
+                () if self.at(i + 1) == b'\r' && self.at(i + 2) == b'\n' => 3,
+                () => 2,
+            };
         }
         let to = i.min(self.end);
         let next = if self.at(to) == quote { to + 1 } else { to };
         self.push_with_code(from, to, next, &code);
+    }
+
+    /// PowerShell `@"` and `@'`. The text starts on the next line, and only a line that starts with `"@` ends it.
+    fn here_string(&mut self) -> bool {
+        let blank = self.rest()[2..].iter().take_while(|c| matches!(c, b' ' | b'\t' | b'\r')).count();
+        let from = self.i + 2 + blank;
+        if self.at(from) != b'\n' {
+            return false;
+        }
+        let close = [b'\n', self.b[self.i + 1], b'@'];
+        let to = self.find(from, &close).unwrap_or(self.end);
+        self.push(Kind::Str, from + 1, to, to + close.len());
+        true
     }
 
     fn doubled_end(&self, from: usize, quote: u8, multiline: bool) -> usize {
@@ -1021,6 +1070,34 @@ mod tests {
         all(lang, src).into_iter().filter(|t| t.0 == kind).map(|t| t.1).collect()
     }
 
+    /// Every kind of string, comment and number, token by token. After a change on purpose, write the
+    /// file again and read what is different: `UPDATE=1 cargo test every_language && git diff tests`
+    #[test]
+    fn every_language_reads_as_before() {
+        let mut out = String::new();
+        for sample in include_str!("../tests/fixtures/lexer.txt").split("==> ").skip(1) {
+            let (file, src) = sample.split_once('\n').unwrap();
+            let lang = crate::lang::detect(file, src).unwrap();
+            out += &format!("==> {file}: {}", lang.name);
+            let mut line = 0;
+            for t in lex(src, lang) {
+                let sep = if t.line == line { " ".into() } else { format!("\n{}: ", t.line) };
+                line = t.line;
+                let text = t.text(src).replace('\n', "⏎");
+                out += &match t.kind {
+                    Kind::Ident | Kind::Punct => format!("{sep}{text}"),
+                    kind => format!("{sep}{kind:?}‹{text}›"),
+                };
+            }
+            out += "\n";
+        }
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/lexer.out");
+        if std::env::var_os("UPDATE").is_some() {
+            std::fs::write(path, &out).unwrap();
+        }
+        assert_eq!(out, std::fs::read_to_string(path).unwrap());
+    }
+
     #[test]
     fn c_basics() {
         let src = "int x = 0x1F; // note\n/* block */ char c = '\\''; char *s = \"a\\\"b\";";
@@ -1050,6 +1127,71 @@ mod tests {
         assert!(only("JavaScript", "(a + b) / 2 / c", Kind::Regex).is_empty());
         assert!(only("JavaScript", "x[0] / 2 / c", Kind::Regex).is_empty());
         assert!(only("JavaScript", "<b>x</b> and <i>y</i>", Kind::Regex).is_empty());
+    }
+
+    #[test]
+    fn haxe_regex() {
+        let src = "var r = ~/[a-z'\"]+\\/x/i; // note\nvar s = 'x'; var n = ~a / b;";
+        assert_eq!(only("Haxe", src, Kind::Regex), ["[a-z'\"]+\\/x"]);
+        assert_eq!(only("Haxe", src, Kind::Comment), [" note"]);
+        assert_eq!(only("Haxe", src, Kind::Str), ["x"]);
+    }
+
+    #[test]
+    fn powershell_text_blocks() {
+        let src = "$a = @'\nIt's \"x\" # y\n'@\n$b = @\"  \n<# \"@ no\n\"@ # note\n$c = @('x', \"y\")";
+        assert_eq!(only("PowerShell", src, Kind::Str), ["It's \"x\" # y", "<# \"@ no", "x", "y"]);
+        assert_eq!(only("PowerShell", src, Kind::Comment), [" note"]);
+        assert_eq!(only("PowerShell", "$a = @'\nnever closed", Kind::Str).len(), 1);
+    }
+
+    #[test]
+    fn commands_in_backticks() {
+        assert_eq!(only("Perl", "chomp(my @a = `ls 'x' $y*`); # note", Kind::Str), ["ls 'x' $y*"]);
+        for lang in ["Ruby", "Crystal"] {
+            let src = "x = `ls #{path} \"y`\nputs 'a' # note\n";
+            assert_eq!(only(lang, src, Kind::Str)[0], "ls #{path} \"y", "{lang}");
+            assert_eq!(only(lang, src, Kind::Ident), ["x", "path", "puts"], "{lang}");
+            assert_eq!(only(lang, src, Kind::Comment), [" note"], "{lang}");
+        }
+    }
+
+    #[test]
+    fn a_backslash_continues_a_string_on_the_next_line() {
+        for lang in ["C", "C++", "JavaScript", "Lua", "Python", "Haskell"] {
+            for newline in ["\n", "\r\n"] {
+                let src = format!("x = \"it's \\{newline}  \\two\"{newline}y = \"never closed{newline}z = 1");
+                let strings = [format!("it's \\{newline}  \\two"), format!("never closed{}", newline.trim_end_matches('\n'))];
+                assert_eq!(only(lang, &src, Kind::Str), strings, "{lang}");
+                assert_eq!(only(lang, &src, Kind::Ident), ["x", "y", "z"], "{lang}");
+            }
+        }
+    }
+
+    #[test]
+    fn zig_text_lines() {
+        let src = "const a =\n    \\\\Don't \"stop\" // here\n    \\\\\n;\nconst b = '\\\\'; // note";
+        assert_eq!(only("Zig", src, Kind::Str), ["Don't \"stop\" // here", "", "\\\\"]);
+        assert_eq!(only("Zig", src, Kind::Comment), [" note"]);
+    }
+
+    #[test]
+    fn crystal_heredoc() {
+        let src = "a = <<-TEXT\n# no note\nTEXT\nb << c # note\n";
+        assert_eq!(only("Crystal", src, Kind::Str), ["# no note\n"]);
+        assert_eq!(only("Crystal", src, Kind::Comment), [" note"]);
+    }
+
+    #[test]
+    fn tcl_comments_stand_where_a_command_does() {
+        let src = "# one\nproc a {} { # two\n  after 10 ;# three\n  set c #fff\n  set d {#000}\n\t#four\n}";
+        assert_eq!(only("Tcl", src, Kind::Comment), [" one", " two", " three", "four"]);
+    }
+
+    #[test]
+    fn nim_documentation_blocks() {
+        let src = "proc a =\n  ##[ one #[ two ]# ##[ three ]##\n  four ]##\n  #[ five ]#\n  ## six\n  echo 1";
+        assert_eq!(only("Nim", src, Kind::Comment), [" one #[ two ]# ##[ three ]##\n  four ", " five ", "# six"]);
     }
 
     #[test]
@@ -1125,6 +1267,16 @@ mod tests {
         assert_eq!(only("Ruby", src, Kind::Str)[0], "b#{c[\"k\"]}d");
         assert_eq!(only("Ruby", src, Kind::Regex), ["a\\/b"]);
         assert_eq!(only("Ruby", src, Kind::Comment), ["\nnote\n"]);
+        assert_eq!(only("Ruby", "x\n=y\n", Kind::Ident), ["x", "y"]);
+        assert_eq!(only("Ruby", "=end", Kind::Ident), ["end"]);
+    }
+
+    #[test]
+    fn perl_documentation_ends_with_cut() {
+        let src = "my $first =shift;\n=begin comment\n\nnote\n\n=end comment\n\n=cut\nmy $second = 1;\n=head1 NAME\n\ntool\n\n=cut\nmy $third = 2;\n";
+        let names = only("Perl", src, Kind::Ident);
+        assert!(["first", "shift", "second", "third"].iter().all(|n| names.iter().any(|m| m.trim_start_matches('$') == *n)), "{names:?}");
+        assert_eq!(only("Perl", src, Kind::Comment), ["begin comment\n\nnote\n\n=end comment\n\n", "head1 NAME\n\ntool\n\n"]);
     }
 
     #[test]
@@ -1155,6 +1307,15 @@ mod tests {
         let src = "<?php #[Attr] function f() {} # note\n";
         assert_eq!(only("PHP", src, Kind::Comment), [" note"]);
         assert!(only("PHP", src, Kind::Ident).contains(&"Attr".to_string()));
+        assert_eq!(only("Python", "x = 1 #[see y]\n", Kind::Comment), ["[see y]"]);
+    }
+
+    #[test]
+    fn assembly_tells_numbers_from_comments() {
+        let src = "mov r0, #41 @ first\nldr r1, #0x2f # second\n.type f, @function ; third\n";
+        assert_eq!(only("Assembly", src, Kind::Comment), [" first", " second", " third"]);
+        assert_eq!(only("Assembly", src, Kind::Num), ["41", "0x2f"]);
+        assert!(only("Assembly", src, Kind::Ident).contains(&"function".to_string()));
     }
 
     #[test]

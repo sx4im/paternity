@@ -1,0 +1,102 @@
+
+  Paternity test
+
+  a/ring   C, 69 lines, 7 functions
+  a/hole   Python, 70 lines, 7 functions
+
+        Names           Functions       Messages        Comments        Control flow
+  ring  ┃┃│ ┃│┃┃┃┃ ┃┃┃  │┃┃ │┃┃┃        ┃  ┃│           ┃┃┃┃┃  │┃┃┃┃│┃   ┃││┃ ┃┃┃┃┃┃┃┃
+  hole  ┃┃ │┃ ┃┃┃┃│┃┃┃   ┃┃│ ┃┃┃│       ┃││┃            ┃┃┃┃┃││ ┃┃┃┃ ┃  │┃  ┃│┃┃┃┃┃┃┃┃
+        ┃ both have it   │ only this one
+
+  MATCH   score 99 of 99
+  The two share an origin: one comes from the other, or both come from a third project.
+
+  ░░░░░░░░░░░░░░░░░░░░░░░░░░░···········································▓▓▓▓▓▓▓▓▓▓
+                                                                             ▲ 99
+  ░ 103 independent projects that do the same job score 1 to 34. ▓ 54 of 56 known ports score 88 or
+  more.
+
+  6 functions have a twin. They hold 71% of the code of ring and 66% of hole.
+
+  What both have       shared             usual in ports   if independent   odds
+  Rare names           19 of 22      86%  22 to 86%        0 to 7%          60 to 1 for
+  Function names       5 of 7        71%  7 to 89%         0 to 7%          50 to 1 for
+  Messages             2 of 3        67%  0 to 75%         0 to 4%          30 to 1 for
+  Comments             11 of 13      85%  2 to 84%         0 to <1%         50 to 1 for
+  Control flow         27 of 34      79%  4 to 53%         0 to 1%          100 to 1 for
+  Twin functions       6 of 7        86%  6 to 74%         0 to 1%          50 to 1 for
+  Twins in order       4 of 4        100% 62 to 100%       34 to 65%        4 to 1 for
+
+  Exhibit A. Names that both have and hardly anyone else
+    find_leftmost_hole findLeftmostHole   ring.c:2           hole.py:4
+    best_so_far        bestSoFar          ring.c:3           hole.py:5
+    pending_buffer     pending_buffer     list.c:2           linked.py:5
+    splice_bridge      spliceBridge       ring.c:13          hole.py:16
+    steiner_flag       steinerFlag        ring.c:5           hole.py:7
+    depth_budget       depthBudget        ring.c:23          hole.py:25
+    pruned_total       prunedTotal        ring.c:24          hole.py:26
+    cursor_slot        cursor_slot        list.c:2           linked.py:5
+    stale_bytes        stale_bytes        list.c:3           linked.py:6
+    drain_limit        drainLimit         list.c:11          linked.py:14
+    spill_index        spillIndex         list.c:12          linked.py:15
+    right_block        right_block        list.c:20          linked.py:23
+    prev_vertex        prevVertex         ring.c:16          hole.py:19
+    prune_chain        pruneChain         ring.c:23          hole.py:25
+    flush_tail         flushTail          list.c:11          linked.py:14
+    left_block         left_block         list.c:20          linked.py:23
+    chain_head         chainHead          ring.c:23          hole.py:25
+    shift_gap          shift_gap          list.c:2           linked.py:5
+    next_vertex        nextVertex         ring.c:6           hole.py:9          also in 6 others
+
+  Exhibit B. The same functions, in the same order
+  4 of 4 neighbouring twins come in the same order in both projects.
+    list.c                                        linked.py
+        2  shift_gap                                  5  shift_gap
+       11  flush_tail                                14  flushTail
+       20  fold_neighbours                           23  merge_pair
+    and 3 more
+
+  Exhibit C. Messages and patterns with the same wording
+    “tail is longer than the drain limit allows”
+      list.c:13                                   linked.py:17
+    “polygon is larger than the grid cell”
+      ring.c:8                                    hole.py:11
+
+  Exhibit D. Comments with the same wording
+    “Folds two neighbours into one block if both of them are less than half full”
+      list.c:19                                   linked.py:22
+    “Moves the gap so that it starts right before the cursor”
+      list.c:1                                    linked.py:4
+    “Find the hole vertex that is furthest to the left”
+      ring.c:1                                    hole.py:3
+    “Splice the ring back together after the bridge was found”
+      ring.c:12                                   hole.py:15
+    “Every chain keeps the vertex with the smallest winding number”
+      ring.c:22                                   hole.py:24
+
+  Exhibit E. Odd numbers that both have, not counted by themselves
+    40503                  40503                  ring.c:5               hole.py:8
+
+  What hole says about ring
+    “This is a port of ring to Python.”
+      README.md:3
+
+  What hole says about itself
+    “It is a clean-room implementation.”
+      README.md:3
+
+  Licences
+    ring   MIT
+    hole   none found
+    “Copyright (c) 2019 Olga Original” is not in hole.
+
+  For the defence
+    2 shared but not counted, because the rewrite only calls them: they belong to a library, or to
+    the original itself: emit_block, release_block
+    17 shared but not counted, because popular projects have it too: gap_end, left_side, right_side,
+    winding, cursors, moved
+    Not compared in ring: 1 test file (tests)
+    Not compared in hole: 1 bundled file (vendor), 1 generated file (build)
+
+  This measures similarity. It can't tell who read what, and it isn't legal advice.

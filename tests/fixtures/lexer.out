@@ -1,0 +1,148 @@
+==> comments.c: C
+1: int a = Num‹0x1F› , b = Num‹1e-5› , c = Num‹.5f› , d = Num‹0b101› , e = Num‹1.5e+3› ; Comment‹ it's one›
+2: Comment‹ two " › char f = Str‹\'› , g = Str‹"› , h = Str‹\x41› ; char * i = Str‹a\"b› Str‹c› ;
+3: x -> y . z = Str‹wide› Str‹utf› Str‹x› ; a [ Num‹0› ] . b = p [ Num‹1› ] / q [ Num‹2› ] / r ;
+4: # define M ( x ) # x Comment‹ three ›
+5: char * j = Str‹never closed›
+6: int k ; Comment‹ never closed "⏎›
+==> raw.cpp: C++
+1: auto a = Str‹it's "raw" \› ; auto b = Str‹a)" › ; auto c = Str‹w› ; int d = Num‹1'000'000› + Num‹0xFF'FF› ;
+2: R Str‹not raw› ; auto e = x < y > :: z << w >> Num‹3› ; Comment‹ R"(›
+==> strings.cs: C#
+1: var a = Str‹C:\dir\› ; var b = Str‹say ""hi""› ; var c = $ Str‹x {y} z› ; char d = Str‹\u0041› ; Comment‹ note›
+2: var e = Str‹⏎  raw "text" here⏎  ›
+4: ; int f = a ?. b ?? c ;
+==> strings.java: Java
+1: String a = Str‹tab\t› ; char b = Str‹\u0041› , c = Str‹é› ; String d = Str‹⏎    block "text" \""" more⏎    ›
+3: ; long e = Num‹1_000L› ; @ Override Comment‹* doc › int f ;
+==> templates.js: JavaScript
+1: let a = Str‹x ${b + `y ${c} z`} w› b + Str‹y ${c} z› c , d = Str‹p ${ {e: "}"}.e } q \` r› { e : Str‹}› } . e ; Comment‹ note›
+2: let f = Regex‹[/'"]\/x› , g = h / i / j , k = ( l ) / Num‹2› / m ; if ( n ) Regex‹o"› . test ( p ) ; return Regex‹q› ;
+3: Str‹${"a\"}" + '}'}› Str‹a\"}› + Str‹}› + s ; r = t ++ / Num‹2› / u ; v = [ Num‹1› ] / Num‹2› / w ; x = Str‹never ${closed;⏎›
+==> types.tsx: TypeScript
+1: const a : B < C > = < D e = Str‹f› > it Str‹s text</D>; let g = h as I; // note›
+==> strings.py: Python
+1: Str‹\d+› Str‹x› Str‹{a} b› Str‹\'› Str‹y› Str‹z› xf Str‹q›
+2: def f ( a = Str‹b› ) :
+3: Comment‹Doc "it" \""" string›
+4: b = Str‹not⏎    doc›
+6: g (
+7: Str‹argument›
+8: )
+9: return a Comment‹ note›
+10: Comment‹another doc›
+11: c = Str‹it\\› + Str‹s› Comment‹ end›
+==> raw.rs: Rust
+1: let a = Str‹C:\› ; let b = Str‹x"y› ; let c = Str‹p"#q› ; let d = Str‹r› ; let e = Str‹s› ; let f = Str‹\'› ;
+2: fn g < a > ( h : & a str ) -> Vec < static > { outer : loop { i . Num‹0› . Num‹1› ; j ( Num‹1.5› , Num‹2› .. Num‹3› ) } } Comment‹ note›
+3: Comment‹ one /* two */ three › let k = r # type ; let l = Str‹é› ; let m = Str‹\u{1F600}› ;
+==> runes.go: Go
+1: a := Str‹raw \› + Str‹x\"› + string ( Str‹\'› ) Comment‹ note›
+==> strings.kt: Kotlin
+1: val a = Str‹x ${b("y")} $c› b ( Str‹y› ) ; val d = Str‹raw "text" ${e} \› ; val e = Str‹say "x"› ; Comment‹ one /* two */ › val f = Str‹g›
+==> strings.swift: Swift
+1: let a = Str‹x \(b("y")) z› b ( Str‹y› ) ; let c = Str‹⏎  text "q" \(d)⏎  ›
+3: Comment‹ one /* two */ › Comment‹ note›
+==> strings.scala: Scala
+1: val a = Str‹x $b ${c}› c ; val d = Str‹$e%2d› ; val g = Str‹raw \› ; val h = Str‹i› ; val j = symbol
+==> strings.dart: Dart
+1: var a = Str‹raw\› ; var b = Str‹x ${c} it\'s› ; var d = Str‹multi⏎line›
+2: ; Comment‹ note›
+==> strings.php: PHP
+2: $a = Str‹it\'s› ; $b = Str‹x {$c}› ; Comment‹ one›
+3: # [ Route ( Str‹/› ) ]
+4: Comment‹ two › = $d
+5: $e = Str‹it's "text"⏎›
+8: $f = Str‹  $g⏎›
+==> strings.rb: Ruby
+1: a = Str‹x #{b["y"]} z› b [ Str‹y› ] ; c = Str‹no #{d}› ; e = ; f = ; g = : h ; i . empty? && j!
+2: k = Str‹it's fine› + Str‹a {nested} b› + Str‹plain "x"› + Regex‹/x"/› + Str‹a b› Comment‹ note›
+3: l % ( m ) ; n % w ; o = Num‹5› % ( Num‹2› ) ; p = Str‹bars› ; q = split Regex‹r"› ; s = t / Num‹2› / u ; % - x
+4: v = Str‹  it's # text⏎›
+7: w << X ; y = z Str‹  body⏎›
+10: Comment‹⏎it's a comment⏎›
+13: x = Str‹ls #{y}› y
+==> strings.ex: Elixir
+1: a = Regex‹x"\/y› ; b = Str‹it's› ; c = Str‹a b› ; d = Str‹⏎it's "raw"⏎›
+4: e = ; f = Str‹x #{g} y› g ; h = i ~ > j ; k = Str‹l› Comment‹ note›
+==> quotes.pl: Perl
+1: my $a = Str‹it's {nested}› ; my @ b = Str‹c d› ; $e = ~ Regex‹f"› Str‹g'› ; $h = ~ Regex‹i"› ; $j = ~ Str‹a-z› Str‹A-Z› ;
+2: $k { s } ; $l -> y ( Str‹m› ) ; sub q { Num‹1› } $n = qq Str‹o› ; $p = ~ Regex‹q'› Str‹r"› ; $s = t / Num‹2› / u ; Comment‹ note›
+3: my % y = ( s => Num‹1› , y => Num‹2› ) ; print Str‹it's text⏎›
+6: if ( $a ) { Regex‹b"› } $c = ~ Str‹a› Str‹b› ;
+7: Comment‹pod⏎it's text⏎›
+10: $d = Str‹ls 'x'› ; $e = ; $f = Str‹g\"› ;
+==> quotes.sh: Shell
+1: a = Str‹it\› ; b = Str‹x \" ${c}› Comment‹ note›
+2: echo $ # $ { # d } e # f g $ Str‹it\'s› ; cat Str‹it's text⏎›
+5: cat Str‹	it's "raw"⏎›
+8: i = $ ( ( Num‹1› << Num‹2› ) ) ; Comment‹ two›
+==> quotes.ps1: PowerShell
+1: $a = Str‹C:\› ; $b = Str‹x `" y› ; $c = ; Comment‹ it's⏎a block ›
+2: $d = Str‹it's "raw"›
+4: ; $e = @ { f = Num‹1› } Comment‹ note›
+==> quotes.tcl: Tcl
+1: puts Str‹a # b› ; Comment‹ one›
+2: set c # fff ; Comment‹ two›
+3: puts ; set d { # three
+4: }
+==> brackets.lua: Lua
+1: a = Str‹it's› ; b = Str‹x ]] y› ; Comment‹ one⏎two ›
+2: c = d [ e [ Num‹1› ] ] Comment‹ three›
+3: Comment‹ four ]] › f = Str‹g\'h› .. Str‹i\⏎j›
+==> text.zig: Zig
+1: const a = Str‹x› ; const b = Str‹c› ; Comment‹ one›
+2: const d =
+3: Str‹it's "text"›
+4: Str‹more›
+5: ;
+==> doubled.sql: SQL
+1: select Str‹it''s› , Str‹a""b› from c Comment‹ note›
+2: where d = Str‹x\› and e = Num‹1› ; Comment‹ two ›
+==> doubled.pas: Pascal
+1: a := Str‹it''s› ; Comment‹ one › Comment‹ two › b := # Num‹39› ; Comment‹ three›
+==> doubled.f90: Fortran
+1: a = Str‹it''s› / / Str‹b› Comment‹ note›
+==> quotes.erl: Erlang
+1: a = , b = , Str‹atom› , Str‹str\"› Comment‹ note›
+==> quotes.clj: Clojure
+1: ( def a-b? Str‹x\"y› : k ) Comment‹ note›
+==> quotes.scm: Lisp
+1: ( define ( a->b! c ) Str‹d› ) Comment‹ note›
+2: Comment‹ one #| two |# › sym
+==> primes.hs: Haskell
+1: f' x' = Str‹"› : Str‹it\"s› Comment‹ one›
+2: Comment‹ two {- three -} › g = Str‹a›
+==> primes.ml: OCaml
+1: let f' x = Str‹c› in Str‹a› Comment‹ one (* two *) ›
+==> primes.fs: F#
+1: let f' x = Str‹a› Comment‹ one›
+2: Comment‹ two › let g = Str‹raw "x" › let h = Str‹C:\›
+==> blocks.d: D
+1: a = Str‹C:\› ; b = Str‹raw"› ; Comment‹ one /+ two +/ › c = Str‹d› ; Comment‹ three›
+==> blocks.jl: Julia
+1: a = Str‹\d+› ; Comment‹ one › b = Str‹c› ; d = e Comment‹ two›
+2: Comment‹⏎doc⏎›
+5: f ( x ) = Str‹y $z›
+==> blocks.nim: Nim
+1: let a = Str‹b› Comment‹ one›
+2: Comment‹ two #[ three ]# › let c = Str‹d› Comment‹ four ›
+==> blocks.coffee: CoffeeScript
+1: a = Str‹x #{b} y› b Comment‹ one›
+2: Comment‹⏎two⏎›
+5: c = d / e / f ; g = split Regex‹h"›
+==> regex.hx: Haxe
+1: var a = ~ Regex‹b"› ; var c = Str‹d ${e}› ; Comment‹ note›
+==> marks.asm: Assembly
+1: mov r0 , # Num‹4› Comment‹ one›
+2: Comment‹ two›
+3: . string Str‹it's›
+==> quotes.r: R
+1: a < - Str‹b› Comment‹ one›
+2: c < - Str‹d\"e› ; f$g ; Num‹1e5L›
+==> percent.m: MATLAB
+1: Comment‹ one›
+2: a = b * c ; d = it s ; Comment‹⏎›
+==> ids.v: Verilog
+1: module a ; wire [ Num‹7› : Num‹0› ] b = Num‹8› hFF ; Comment‹ one›
+2: Comment‹ two › endmodule

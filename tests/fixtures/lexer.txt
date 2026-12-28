@@ -1,0 +1,179 @@
+==> comments.c
+int a = 0x1F, b = 1e-5, c = .5f, d = 0b101, e = 1.5e+3; // it's one
+/* two " */ char f = '\'', g = '"', h = '\x41'; char *i = "a\"b" "c";
+x->y.z = L"wide" u8"utf" U'x'; a[0].b = p[1]/q[2]/r;
+#define M(x) #x /* three */
+char *j = "never closed
+int k; /* never closed "
+==> raw.cpp
+auto a = R"(it's "raw" \)"; auto b = R"xy(a)" )xy"; auto c = LR"(w)"; int d = 1'000'000 + 0xFF'FF;
+R"not raw"; auto e = x<y>::z<<w>>3; // R"(
+==> strings.cs
+var a = @"C:\dir\"; var b = @"say ""hi"""; var c = $"x {y} z"; char d = '\u0041'; // note
+var e = """
+  raw "text" here
+  """; int f = a?.b ?? c;
+==> strings.java
+String a = "tab\t"; char b = '\u0041', c = 'é'; String d = """
+    block "text" \""" more
+    """; long e = 1_000L; @Override /** doc */ int f;
+==> templates.js
+let a = `x ${b + `y ${c} z`} w`, d = `p ${ {e: "}"}.e } q \` r`; // note
+let f = /[/'"]\/x/gi, g = h / i / j, k = (l) / 2 / m; if (n) /o"/.test(p); return /q/;
+`${"a\"}" + '}'}` + s; r = t++ / 2 / u; v = [1] / 2 / w; x = `never ${closed;
+==> types.tsx
+const a: B<C> = <D e="f">it's text</D>; let g = h as I; // note
+==> strings.py
+r'\d+' b"x" f"{a} b" rb'\'' Rb"y" u'z' xf"q"
+def f(a="b"):
+    """Doc "it" \""" string"""
+    b = '''not
+    doc'''
+    g(
+        """argument"""
+    )
+    return a  # note
+r"""another doc"""
+c = "it\\" + "s" # end
+==> raw.rs
+let a = r"C:\"; let b = r#"x"y"#; let c = br##"p"#q"##; let d = b"r" ; let e = c"s"; let f = b'\'';
+fn g<'a>(h: &'a str) -> Vec<'static> { 'outer: loop { i.0.1; j(1.5, 2..3) } } // note
+/* one /* two */ three */ let k = r#type; let l = 'é'; let m = '\u{1F600}';
+==> runes.go
+a := `raw \` + "x\"" + string('\'') // note
+==> strings.kt
+val a = "x ${b("y")} $c"; val d = """raw "text" ${e} \"""; val e = """say "x""""; /* one /* two */ */ val f = 'g'
+==> strings.swift
+let a = "x \(b("y")) z"; let c = """
+  text "q" \(d)
+  """ /* one /* two */ */ // note
+==> strings.scala
+val a = s"x $b ${c}"; val d = f"$e%2d"; val g = """raw \"""; val h = 'i'; val j = 'symbol
+==> strings.dart
+var a = r'raw\'; var b = 'x ${c} it\'s'; var d = """multi
+line"""; // note
+==> strings.php
+<p class="x">it's text</p>
+<?php $a = 'it\'s'; $b = "x {$c}"; # one
+#[Route('/')]
+// two ?> it's html <?= $d ?> more <?php
+$e = <<<EOT
+it's "text"
+EOT;
+$f = <<<'RAW'
+  $g
+  RAW;
+==> strings.rb
+a = "x #{b["y"]} z"; c = 'no #{d}'; e = ?"; f = $"; g = :h; i.empty? && j!
+k = %w(it's fine) + %q{a {nested} b} + %(plain "x") + %r{/x"/}i + %i[a b] # note
+l % (m); n %w; o = 5 %(2); p = %|bars|; q = split /r"/; s = t / 2 / u; %-x
+v = <<~TEXT + "after"
+  it's # text
+TEXT
+w << X; y = z <<A
+  body
+A
+=begin
+it's a comment
+=end
+x = `ls #{y}`
+==> strings.ex
+a = ~r/x"\/y/iu; b = ~s(it's); c = ~w[a b]a; d = ~S"""
+it's "raw"
+"""
+e = ?"; f = "x #{g} y"; h = i ~> j; k = 'l' # note
+==> quotes.pl
+my $a = q{it's {nested}}; my @b = qw(c d); $e =~ s/f"/g'/gi; $h =~ m{i"}x; $j =~ tr/a-z/A-Z/;
+$k{s}; $l->y("m"); sub q { 1 } $n = qq "o"; $p =~ s{q'} {r"}e; $s = t / 2 / u; # note
+my %y = (s => 1, y => 2); print <<"END", 'after'; @v = split /,'/, $w; $x = $z // 1;
+it's text
+END
+if ($a) { /b"/ } $c =~ y/a/b/;
+=pod
+it's text
+=cut
+$d = `ls 'x'`; $e = $'; $f = "g\"";
+==> quotes.sh
+a='it\'; b="x \" ${c}" # note
+echo $# ${#d} e#f \' g $'it\'s'; cat <<EOF
+it's text
+EOF
+cat <<-'END' | h
+	it's "raw"
+	END
+i=$((1 << 2)); # two
+==> quotes.ps1
+$a = 'C:\'; $b = "x `" y"; $c = `"; <# it's
+a block #> $d = @'
+it's "raw"
+'@; $e = @{ f = 1 } # note
+==> quotes.tcl
+puts "a # b"; # one
+set c #fff ;# two
+puts \" ; set d {# three
+}
+==> brackets.lua
+a = [[it's]]; b = [==[x ]] y]==]; --[[ one
+two ]] c = d[e[1]] -- three
+--[==[ four ]] ]==] f = 'g\'h' .. "i\
+j"
+==> text.zig
+const a = "x"; const b = 'c'; // one
+const d =
+    \\it's "text"
+    \\more
+;
+==> doubled.sql
+select 'it''s', "a""b" from c -- note
+where d = 'x\' and e = 1; /* two */
+==> doubled.pas
+a := 'it''s'; { one } (* two *) b := #39; // three
+==> doubled.f90
+a = 'it''s' // "b" ! note
+==> quotes.erl
+a = $", b = $\", 'atom', "str\"" % note
+==> quotes.clj
+(def a-b? "x\"y" \" :k) ; note
+==> quotes.scm
+(define (a->b! c) #\" "d") ; note
+#| one #| two |# |# 'sym
+==> primes.hs
+f' x' = '"' : "it\"s" -- one
+{- two {- three -} -} g = 'a'
+==> primes.ml
+let f' x = 'c' in "a" (* one (* two *) *)
+==> primes.fs
+let f' x = "a" // one
+(* two *) let g = """raw "x" """ let h = @"C:\"
+==> blocks.d
+a = r"C:\"; b = `raw"`; /+ one /+ two +/ +/ c = 'd'; // three
+==> blocks.jl
+a = r"\d+"; #= one =# b = 'c'; d = e' # two
+"""
+doc
+"""
+f(x) = "y $z"
+==> blocks.nim
+let a = "b" # one
+#[ two #[ three ]# ]# let c = 'd' ##[ four ]##
+==> blocks.coffee
+a = "x #{b} y" # one
+###
+two
+###
+c = d / e / f; g = split /h"/
+==> regex.hx
+var a = ~/b"/i; var c = 'd ${e}'; // note
+==> marks.asm
+mov r0, #4 ; one
+# two
+.string "it's"
+==> quotes.r
+a <- 'b' # one
+c <- "d\"e"; f$g; 1e5L
+==> percent.m
+% one
+a = b' * c; d = 'it''s'; %{
+==> ids.v
+module a; wire [7:0] b = 8'hFF; // one
+/* two */ endmodule

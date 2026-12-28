@@ -561,6 +561,16 @@ mod tests {
     }
 
     #[test]
+    fn a_small_part_is_not_called_nothing() {
+        let mut r = example();
+        for (x, want) in [(0.0, "0%"), (0.004, "less than 1%"), (0.01, "1%"), (0.5, "50%")] {
+            r.parties[0].in_twins = x;
+            let page = render(&r);
+            assert!(page.contains(&format!("They hold {want} of the code of ring and")), "{want}");
+        }
+    }
+
+    #[test]
     fn code_of_strangers_stays_text() {
         let bad = "</code></pre><script>alert(1)</script><img src=x onerror=alert(1)>\"'&\u{202e}]]>-->";
         let mut r = example();

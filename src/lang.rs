@@ -110,6 +110,13 @@ pub fn detect(path: &str, src: &str) -> Option<&'static Lang> {
         let objc = ["#import", "#include", "@interface", "@implementation", "@import"];
         return by_name(if objc.iter().any(|w| head.contains(w)) { "Objective-C" } else { "MATLAB" });
     }
+    // Puppet has the same ending as Free Pascal, where every file ends with `end.`.
+    if ext == "pp" && !src.lines().any(|l| l.trim_start().get(..4).is_some_and(|w| w.eq_ignore_ascii_case("end."))) {
+        return None;
+    }
+    if ext == "cl" && src.trim_start().starts_with(['(', ';']) {
+        return by_name("Lisp");
+    }
     let lang = LANGS.iter().find(|l| l.exts.contains(&ext.as_str()))?;
     if lang.name == "JavaScript" && has_flow_types(src) { by_name("Flow") } else { Some(lang) }
 }
@@ -220,17 +227,17 @@ pub static LANGS: &[Lang] = &[
     lang!("PHP", &["php", "phtml", "php5"], &["//", "#"], C_BLOCK, false, Str, Braces, MULTILINE | HEREDOC),
     lang!("Python", &["py", "pyi", "pyx", "pxd"], HASH, NONE, false, Str, Indent, TRIPLE_DQ | TRIPLE_SQ | DOCSTRING),
     lang!("GDScript", &["gd"], HASH, NONE, false, Str, Indent, TRIPLE_DQ | TRIPLE_SQ | DOCSTRING),
-    lang!("Nim", &["nim"], HASH, &[("#[", "]#")], true, Char, Indent, TRIPLE_DQ),
+    lang!("Nim", &["nim"], HASH, &[("##[", "]##"), ("#[", "]#")], true, Char, Indent, TRIPLE_DQ),
     lang!("CoffeeScript", &["coffee"], HASH, &[("###", "###")], false, Str, Indent, TRIPLE_DQ | TRIPLE_SQ | REGEX | INTERP_HASH | MULTILINE),
     lang!("Ruby", &["rb", "rake", "gemspec"], HASH, NONE, false, Str, End, REGEX | INTERP_HASH | MULTILINE | HEREDOC | POD | BANG | PERCENT),
-    lang!("Crystal", &["cr"], HASH, NONE, false, Char, End, REGEX | INTERP_HASH | MULTILINE | BANG | PERCENT),
+    lang!("Crystal", &["cr"], HASH, NONE, false, Char, End, REGEX | INTERP_HASH | MULTILINE | HEREDOC | BANG | PERCENT),
     lang!("Elixir", &["ex", "exs"], HASH, NONE, false, Str, End, TRIPLE_DQ | INTERP_HASH | MULTILINE | BANG | SIGIL),
     lang!("Julia", &["jl"], HASH, &[("#=", "=#")], true, Char, End, TRIPLE_DQ | MULTILINE | DOCSTRING | BANG),
     lang!("Lua", &["lua", "luau"], DASH, NONE, false, Str, End, LONG_BRACKET),
     lang!("Perl", &["pl", "pm"], HASH, NONE, false, Str, Braces, MULTILINE | HEREDOC | POD | SPACED_HASH | REGEX | PERL_QUOTES),
     lang!("Shell", &["sh", "bash", "zsh", "ksh"], HASH, NONE, false, Str, Braces, MULTILINE | HEREDOC | SPACED_HASH),
     lang!("PowerShell", &["ps1", "psm1"], HASH, &[("<#", "#>")], false, Str, Braces, MULTILINE | SPACED_HASH),
-    lang!("Tcl", &["tcl"], HASH, NONE, false, Nothing, Braces, MULTILINE | SPACED_HASH),
+    lang!("Tcl", &["tcl"], HASH, NONE, false, Nothing, Braces, MULTILINE),
     lang!("R", &["r"], HASH, NONE, false, Str, Braces, MULTILINE),
     lang!("Zig", &["zig"], SLASH, NONE, false, Char, Braces, 0),
     lang!("D", &["d"], SLASH, &[("/*", "*/"), ("/+", "+/")], false, Char, Braces, MULTILINE | BACKTICK_RAW),
@@ -288,6 +295,20 @@ mod tests {
     }
 
     #[test]
+    fn tells_lisp_from_opencl() {
+        assert_eq!(name("a.cl", "\n;;; int2e\n(defun f (x) x)\n"), Some("Lisp"));
+        assert_eq!(name("a.cl", "(load \"utility.cl\")\n"), Some("Lisp"));
+        assert_eq!(name("a.cl", "__kernel void f(__global int *a) {}\n"), Some("Shader"));
+    }
+
+    #[test]
+    fn tells_pascal_from_puppet() {
+        assert_eq!(name("a.pp", "unit a;\ninterface\nimplementation\nEnd.\n"), Some("Pascal"));
+        assert_eq!(name("a.pp", "# the backend.\nclass a::b (\n  $x = 1,\n) {\n  service { 'x': ensure => running }\n}\n"), None);
+        assert_eq!(name("a.pas", "procedure a;\n"), Some("Pascal"));
+    }
+
+    #[test]
     fn tells_objective_c_from_matlab() {
         assert_eq!(name("a.m", "#import <Foundation/Foundation.h>\n"), Some("Objective-C"));
         assert_eq!(name("a.m", "@implementation Foo\n@end"), Some("Objective-C"));
@@ -331,6 +352,11 @@ mod tests {
         assert_eq!(name("bin/tool", "#!/usr/bin/env python3\n"), Some("Python"));
         assert_eq!(name("bin/tool", "#!/bin/sh\n"), Some("Shell"));
         assert_eq!(name("bin/tool", "#!/usr/bin/env node\n"), Some("JavaScript"));
+        for (program, want) in [("ruby", "Ruby"), ("perl", "Perl"), ("php", "PHP"), ("lua5.4", "Lua"), ("luajit", "Lua"), ("Rscript", "R")]
+        {
+            assert_eq!(name("bin/tool", &format!("#!/usr/bin/{program} -w\n")), Some(want));
+        }
+        assert_eq!(name("bin/tool", "#!/usr/bin/awk -f\n"), None);
     }
 
     #[test]

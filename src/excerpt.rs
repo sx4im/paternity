@@ -97,18 +97,14 @@ pub fn flat(text: &str, width: usize) -> String {
         let decorated = |c: char| c.is_whitespace() || (n > 0 && matches!(c, '/' | '*' | '#' | ';' | '!' | '-'));
         for word in line.trim_start_matches(decorated).split_whitespace() {
             let size = word.chars().count() + usize::from(length > 0);
-            if length + size > width {
-                // Fills the line and says that there is more.
-                let room = width.saturating_sub(length + 1);
-                let rest = if length > 0 { format!(" {word}") } else { word.to_string() };
-                out.extend(rest.chars().take(room).map(visible));
-                out.push('…');
-                return out;
-            }
             if length > 0 {
                 out.push(' ');
             }
-            out.extend(word.chars().map(visible));
+            out.extend(word.chars().take(width).map(visible));
+            if length + size > width {
+                // Fills the line and says that there is more.
+                return out.chars().take(width.saturating_sub(1)).chain(['…']).collect();
+            }
             length += size;
         }
     }
@@ -172,11 +168,27 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_line_uses_its_whole_width() {
+        let text = "abcdefghijklmnopqrstuvwxyzABCD";
+        for (range, width, want, mark) in [
+            (0..2, 10, "abcdefgh…", 0..2),
+            (3..5, 10, "abcdefgh…", 3..5),
+            (10..12, 10, "…hijklmno…", 4..6),
+            (28..30, 10, "…wxyzABCD", 7..9),
+            (2..30, 10, "…cdefghij…", 1..9),
+            (3..5, 30, text, 3..5),
+            (3..5, 29, "abcdefghijklmnopqrstuvwxyzA…", 3..5),
+        ] {
+            assert_eq!(line(text, range.clone(), width), Excerpt { text: want.into(), mark }, "{range:?} {width}");
+        }
+    }
+
+    #[test]
     fn survives_odd_ranges() {
         assert_eq!(line("", 0..0, 40), Excerpt::default());
         assert_eq!(line("abc", 9..12, 40), Excerpt { text: "abc".into(), mark: 3..3 });
         // In the middle of a character.
-        assert_eq!(line("é = 1", 1..2, 40).text, "é = 1");
+        assert_eq!(line("é = 1", 1..2, 40), Excerpt { text: "é = 1".into(), mark: 0..1 });
         // Over several lines, and tabs.
         let e = line("a\n\tfoo(\n  bar)\n", 3..14, 40);
         assert_eq!((e.text.as_str(), e.mark), ("foo(", 0..4));
@@ -194,18 +206,25 @@ mod tests {
         assert_eq!(&b[y], "look for a slot that is\n# still free");
         assert_eq!(common("one two", "three four"), None);
         assert_eq!(common("", ""), None);
+        // The first of several, and nothing after the limit.
+        assert_eq!(common("x one two y one two", "one two"), Some([2..9, 0..7]));
+        let long = "word ".repeat(MAX_WORDS + 9);
+        assert_eq!(common(&long, &long).unwrap()[0], 0..MAX_WORDS * 5 - 1);
     }
 
     #[test]
     fn flattens_comments() {
         assert_eq!(flat("look for a slot\n * that is\t still free", 80), "look for a slot that is still free");
         assert_eq!(flat("one\n// two\n# three\n/// four", 80), "one two three four");
-        assert_eq!(flat(&"word ".repeat(50), 20).chars().count(), 20);
+        for (width, want) in [(7, "one two"), (6, "one t…"), (5, "one …"), (4, "one…"), (3, "on…")] {
+            assert_eq!(flat("one two", width), want, "{width}");
+        }
     }
 
     #[test]
     fn hides_control_characters() {
         let text = "a\u{1b}[31mb\u{7}\u{202e}c";
+        assert_eq!(line("a\tb", 0..1, 80).text, "a b");
         assert_eq!(flat(text, 80), "a\u{fffd}[31mb\u{fffd}\u{fffd}c");
         assert_eq!(line(text, 0..1, 80).text, "a\u{fffd}[31mb\u{fffd}\u{fffd}c");
     }

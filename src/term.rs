@@ -218,7 +218,7 @@ impl Page {
         };
         for e in r.exhibits.iter().filter(|e| e.topic == Topic::Names) {
             self.title(&format!("Exhibit {}. {}", next(), e.topic.title()));
-            self.names(e, most, r.families);
+            self.names(e, most);
         }
         if r.matches.len() > 1 {
             let order = r.order();
@@ -229,15 +229,16 @@ impl Page {
         for e in r.exhibits.iter().filter(|e| e.topic != Topic::Names) {
             self.title(&format!("Exhibit {}. {}", next(), e.topic.title()));
             match e.topic {
-                Topic::Numbers => self.names(e, most.min(5), r.families),
+                Topic::Numbers => self.names(e, most.min(5)),
                 _ => self.quotes(e, most.min(5)),
             }
         }
     }
 
-    fn names(&mut self, e: &Exhibit, most: usize, families: u32) {
-        let width = (self.style.width - 6) / 4;
-        let common = |i: &Item| i.seen.map_or(String::new(), |n| format!("  about {n} of {} projects", number(families as usize)));
+    fn names(&mut self, e: &Exhibit, most: usize) {
+        let common = |i: &Item| i.seen.map_or(String::new(), |n| format!("also in {n} others"));
+        let note = e.items.iter().take(most).map(|i| common(i).len()).max().unwrap_or(0);
+        let width = (self.style.width - 6 - note) / 4;
         for i in e.items.iter().take(most) {
             let cells = [&i.text[0], &i.text[1]].map(|t| pad(&fit(t, width - 1), width));
             let places = [0, 1].map(|n| pad(&place(&i.at[n].path, i.at[n].line, width - 1), width));
@@ -612,6 +613,18 @@ mod tests {
             let text = render(&example(), Style { width, ..PLAIN });
             let longest = text.lines().max_by_key(|l| columns(l)).unwrap();
             assert!(columns(longest) <= width, "{} > {width}: {longest:?}", columns(longest));
+        }
+    }
+
+    #[test]
+    fn says_how_many_others_have_a_name() {
+        let mut r = example();
+        let names = r.exhibits.iter_mut().find(|e| e.topic == Topic::Names).unwrap();
+        names.items[0].seen = Some(4);
+        for width in [60, 80, 100, 140] {
+            let text = render(&r, Style { width, ..PLAIN });
+            assert_eq!(text.lines().filter(|l| l.ends_with(" also in 4 others")).count(), 1, "{text}");
+            assert!(text.lines().all(|l| columns(l) <= width), "{text}");
         }
     }
 
