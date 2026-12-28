@@ -44,11 +44,11 @@ figcaption .both { color: var(--ink); border-bottom: 3px solid var(--blue); }
 .small { font: 15px var(--body); fill: var(--soft); }
 
 .key { font-size: 15px; color: var(--soft); }
-.swatch { display: inline-block; width: 26px; height: 7px; border-radius: 4px; margin: 0 7px 2px 0; }
-.swatch + .swatch, .key .swatch:not(:first-child) { margin-left: 20px; }
-.swatch.here { width: 13px; height: 13px; border-radius: 50%; margin-bottom: -2px; background: var(--blue); }
-.swatch.ports { background: var(--ports); }
-.swatch.others { background: var(--others); }
+.key span { display: inline-block; margin-right: 20px; }
+.key i { display: inline-block; width: 26px; height: 7px; border-radius: 4px; margin: 0 7px 2px 0; }
+.key .here { width: 13px; height: 13px; border-radius: 50%; margin-bottom: -2px; background: var(--blue); }
+.key .ports { background: var(--ports); }
+.key .others { background: var(--others); }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 16px; }
 th, td { text-align: left; vertical-align: top; padding: 9px 16px 9px 0; border-bottom: 1px solid var(--line); font-weight: 400; }
@@ -115,6 +115,9 @@ footer { margin-top: 72px; padding-top: 18px; border-top: 1px solid var(--line);
   .wide .scores { min-width: 0; overflow: visible; margin: 14px 0 12px; }
   .scores .this { font-size: 42px; }
   .scores .small { font-size: 36px; transform: translateY(24px); }
+  .names th, .names td { padding-right: 9px; }
+  .names .where, .names code { font-size: 13px; }
+  .names .line { width: 2.5em; }
 }
 @media print {
   main { max-width: none; padding: 0; }

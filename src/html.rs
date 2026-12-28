@@ -132,7 +132,7 @@ fn verdict(out: &mut String, r: &Report) {
 }
 
 fn evidence(out: &mut String, r: &Report) {
-    out.push_str("<section>\n<h2>What the two have in common</h2>\n<p class=\"key\"><span class=\"swatch here\"></span>this pair <span class=\"swatch ports\"></span>usual in ports <span class=\"swatch others\"></span>usual in independent projects</p>\n");
+    out.push_str("<section>\n<h2>What the two have in common</h2>\n<p class=\"key\"><span><i class=\"here\"></i>this pair</span> <span><i class=\"ports\"></i>usual in ports</span> <span><i class=\"others\"></i>usual in independent projects</span></p>\n");
     out.push_str("<div class=\"scroll\"><table class=\"evidence\"><thead><tr><th scope=\"col\">Evidence</th><th scope=\"col\">Shared</th><th scope=\"col\"><span class=\"ends\"><span>0%</span><span>100%</span></span></th><th scope=\"col\">Odds</th></tr></thead><tbody>\n");
     for row in &r.rows {
         let c = row.count;
@@ -200,7 +200,7 @@ fn breakable(text: &str) -> String {
     let mut out = String::new();
     let mut run = 0;
     for c in text.chars() {
-        if run > 7 && (c.is_uppercase() || c == '_') {
+        if run > 3 && (c.is_uppercase() || c == '_') {
             out.push_str("<wbr>");
             run = 0;
         }
@@ -211,7 +211,7 @@ fn breakable(text: &str) -> String {
 }
 
 fn place(spot: &Spot) -> String {
-    format!("{}:{}", escape(&spot.path).replace('/', "/<wbr>"), spot.line)
+    format!("{}<wbr>:{}", escape(&spot.path).replace('/', "/<wbr>"), spot.line)
 }
 
 fn quotes(out: &mut String, items: &[Item]) {
@@ -466,7 +466,7 @@ mod tests {
     use crate::picture::tests::tags;
     use crate::report::tests::example;
 
-    const ALLOWED: [&str; 45] = [
+    const ALLOWED: [&str; 46] = [
         "!doctype",
         "html",
         "meta",
@@ -512,6 +512,7 @@ mod tests {
         "a",
         "strong",
         "em",
+        "i",
     ];
 
     /// `html` is closed by the page itself, and nothing in here may run or load anything.
