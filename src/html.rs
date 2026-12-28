@@ -358,8 +358,8 @@ fn files(out: &mut String, r: &Report) {
         );
     }
     out.push_str("</tbody></table></div>\n");
-    if strong.len() > 25 {
-        let _ = writeln!(out, "<p class=\"note\">The first 25 of {}.</p>", number(strong.len()));
+    if r.strong > 25 {
+        let _ = writeln!(out, "<p class=\"note\">The first 25 of {}.</p>", number(r.strong));
     }
     out.push_str("</section>\n");
 }
@@ -572,6 +572,49 @@ mod tests {
             let page = render(&r);
             assert!(page.contains(&format!("They hold {want} of the code of ring and")), "{want}");
         }
+    }
+
+    /// Whoever sees a part of a list has to know that it is a part.
+    #[test]
+    fn says_what_it_leaves_out() {
+        let mut r = example();
+        r.files.truncate(1);
+        r.files[0].strong = true;
+        r.matches.truncate(1);
+        let page = render(&r);
+        for text in ["These are the rarest", "The first ", "more lines</p>", "functions have a twin"] {
+            assert!(!page.contains(text), "{text}");
+        }
+        for (files, matches) in [(25, 400), (26, 401)] {
+            r.files.resize(files, r.files[0].clone());
+            r.strong = files + 100 * (matches - 400);
+            r.matches.resize(matches, r.matches[0].clone());
+            r.exhibits[0].total = r.exhibits[0].items.len() + matches - 400;
+            r.side_by_side[0].more = [0, matches - 400];
+            let page = render(&r);
+            assert!(page.contains(&format!("{matches} functions have a twin")));
+            for text in ["The first 25 of 126.", "The first 400 of 401 twins.", " in all. These are the rarest.", "1 more line"] {
+                assert_eq!(page.contains(text), matches > 400, "{text}");
+            }
+        }
+    }
+
+    /// Only what both functions contain is marked, in as many colors as there are.
+    #[test]
+    fn marks_what_both_contain() {
+        let line = |text: &str| CodeLine { number: 1, text: text.into(), marks: vec![0..text.len()] };
+        let side = |words: &[String]| words.iter().map(|w| line(w)).collect::<Vec<_>>();
+        let words: Vec<String> = (0..GROUPS + 5).map(|n| format!("word_{n}")).collect();
+        let mut s = SideBySide {
+            names: Default::default(),
+            paths: Default::default(),
+            code: [side(&words), side(&words)],
+            more: [0, 0],
+            likeness: 0.0,
+        };
+        assert_eq!(groups(&s).len(), GROUPS);
+        s.code = [side(&["a_b".into(), "only".into(), "--".into()]), side(&["aB".into(), "other".into(), "--".into()])];
+        assert_eq!(groups(&s).into_iter().collect::<Vec<_>>(), [("ab".to_string(), 0)]);
     }
 
     #[test]
