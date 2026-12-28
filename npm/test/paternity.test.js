@@ -227,6 +227,17 @@ test("git takes orders from the user alone", () => {
   assert.ok(!existsSync(join(place, "project/started")));
 });
 
+test("explains why a repository can't be read", () => {
+  const config = put("gitconfig-gone", `[url "file://${place}/gone"]\n\tinsteadOf = https://github.com/me/gone\n[protocol "file"]\n\tallow = always\n`);
+  const go = (env) => spawnSync(process.execPath, [program, "me/gone", both[1]], { encoding: "utf8", env: { ...process.env, ...env } });
+  const gone = go({ GIT_CONFIG_GLOBAL: config });
+  assert.equal(gone.status, 2);
+  assert.match(gone.stderr, /^https:\/\/github.com\/me\/gone can't be fetched\. Git says: fatal: /);
+  const without = go({ PATH: place, Path: place });
+  assert.deepEqual([without.status, without.stdout], [2, ""]);
+  assert.match(without.stderr, /Git is needed to fetch a repository/);
+});
+
 test("defuses a bomb: a few hundred bytes that unfold to ten billion paths", async () => {
   const dir = join(place, "bomb");
   put("bomb/a.c", "int a;");
