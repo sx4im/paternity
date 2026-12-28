@@ -70,7 +70,7 @@ paternity who joshuaskelly/earcut-python mapbox/earcut mapbox/delaunator mapbox/
 
 ```
   Candidate           Score                  Twins   Shared   only with this one
-  mapbox/earcut       99 match               20      146      146
+  mapbox/earcut       99 match               19      145      145
   mapbox/delaunator   1 no match             0       0        0
   mapbox/polylabel    1 no match             0       0        0
 ```
@@ -84,11 +84,11 @@ paternity when joshuaskelly/earcut-python mapbox/earcut
 ```
 
 ```
-  v2.0.9    ███████████████████████████████████████████████████████████▊           170
-  v2.1.0    ██████████████████████████████████████████████████████████████████     188   best fit
-  v2.1.1    ██████████████████████████████████████████████████████████████████     188   best fit
-  v2.1.2    █████████████████████████████████████████████████████████████████▍     186   best fit
-  v2.1.4    ███████████████████████████████████████████████████████████████▋       181
+  v2.0.9    ███████████████████████████████████████████████████████████▋           168
+  v2.1.0    ██████████████████████████████████████████████████████████████████     186   best fit
+  v2.1.1    ██████████████████████████████████████████████████████████████████     186   best fit
+  v2.1.2    █████████████████████████████████████████████████████████████████▊     185   best fit
+  v2.1.4    ███████████████████████████████████████████████████████████████▉       180
 ```
 
 It reads the tags of the original and counts what each release shares with the port. Whatever was fixed after that version is missing in

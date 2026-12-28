@@ -42,16 +42,16 @@ The third one is what paternity does.
    - comments, in runs of six words
    - unusual numbers, and tables of numbers
    - the steps of a function, six in a row: its loops, branches, comparisons and calls, without any names
-4. **Leave out what proves nothing** (`compare.rs`). A marker is worth more bits the fewer popular projects have it (`rarity.rs`). Below 8
-   bits it doesn't count, which means that one family in 250 has it. Four other groups don't count either: names and wording that the
-   original's documentation contains, names that both only call but don't define, numbered series after the first, and long lists of data.
-   The same goes for whatever a `--spec` or `--control` contains, and in a specification a name can be written in words: "reset the insertion
-   mode" covers `resetInsertionMode`. Shared but uncounted markers are listed in the report under "For the
+4. **Leave out what proves nothing** (`compare.rs`). A marker is worth more bits the fewer popular packages and small apps have it
+   (`rarity.rs`). Below 8 bits it doesn't count, which means that eight of them have it. Four other groups don't count either: names and
+   wording that the original's documentation contains, names that the rewrite only calls but doesn't define, numbered series after the first,
+   and long lists of data. The same goes for whatever a `--spec` or `--control` contains, and in a specification a name can be written in
+   words: "reset the insertion mode" covers `resetInsertionMode`. Shared but uncounted markers are listed in the report under "For the
    defence".
 5. **Pair the functions** (`compare.rs`). Two functions can be twins if the markers that they share add up to 30 bits and to a quarter of what
-   both contain. Common markers help to find the right function, but at least one has to be rare. The best pairs choose first, and each function gets one twin at most. Then it counts how many neighbours among the twins come
-   in the same order in both projects. In genetics that is called synteny. Two people who solve the same problem don't put forty functions
-   in the same order.
+   both contain. Common markers help to find the right function, but at least one has to be rare. The best pairs choose first, and each
+   function gets one twin at most. Then it counts how many neighbours among the twins come in the same order in both projects. In genetics
+   that is called synteny. Two people who solve the same problem don't put forty functions in the same order.
 6. **Score** (`score.rs`). For each of the seven kinds of evidence there are two distributions, one of known ports and one of independent
    projects. The logarithms of the ratios are added up. [bench/README.md](../bench/README.md) says how they were fitted and checked.
 
@@ -63,14 +63,16 @@ report says PARTIAL and lists the files.
 80 or more is a match, below 20 is no match. If only names speak for a common origin, the score stops at 79, because two projects that
 follow one standard share its vocabulary. Fewer than 30 markers in one of the projects are too few to say anything.
 
+What the projects say about each other never changes the score (`origin.rs`). The reports quote it, and they say so if the rewrite imports the
+original, because a plugin or a client shares names without being a copy.
+
 ## `who` and `when`
 
 `who` compares the rewrite with each candidate and sorts them. If a candidate is much closer than the others it says so.
 
 `when` lists the release tags of the original and compares the rewrite with eight of them, spread over the whole history. Then it halves the
 gaps next to the best one until nothing is left between, or until it has tried 24. Often several versions fit equally well, so the
-answer is a range. Names from the documentation count here, because all versions have about
-the same.
+answer is a range. Names from the documentation count here, because all versions have about the same.
 
 ## One engine, three programs
 
