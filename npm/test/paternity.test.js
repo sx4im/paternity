@@ -336,6 +336,21 @@ test("works as a program", () => {
   assert.equal(go("old").status, 2);
 });
 
+test("colors follow the usual variables", () => {
+  const { NO_COLOR, FORCE_COLOR, CLICOLOR_FORCE, ...rest } = process.env;
+  for (const [env, want] of [
+    [{}, false],
+    [{ FORCE_COLOR: "1" }, true],
+    [{ FORCE_COLOR: "0" }, false],
+    [{ CLICOLOR_FORCE: "1" }, true],
+    [{ CLICOLOR_FORCE: "1", NO_COLOR: "1" }, false],
+    [{ FORCE_COLOR: "1", NO_COLOR: "0" }, true],
+  ]) {
+    const { stdout } = spawnSync(process.execPath, [program, "old", "new"], { encoding: "utf8", cwd: place, env: { ...rest, ...env } });
+    assert.equal(stdout.includes("\u001b"), want, JSON.stringify(env));
+  }
+});
+
 test("says the same as the native program", { skip: !process.env.PATERNITY && "set PATERNITY to compare" }, async () => {
   const other = resolve(process.env.PATERNITY);
   const native = (args) => spawnSync(other, args, { encoding: "utf8", cwd: place, env: { ...process.env, COLUMNS: "100" } });
