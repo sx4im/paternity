@@ -224,7 +224,9 @@ test("compares folders without a word to anybody", async (t) => {
   await page.click("#go");
   await page.waitForFunction(() => document.getElementById("status").className === "result", undefined, { timeout: 20_000 });
   assert.match(await page.textContent("#status"), /^Score 9\d of 99/);
+  assert.ok((await page.locator(".film > svg .band.both").count()) > 3, "the film shows this comparison");
   assert.ok(!(await page.isVisible("#share")), "nobody else can open a folder of this computer");
+  assert.equal(new URL(page.url()).hash, "");
   assert.deepEqual([trouble, asked], [[], []]);
 });
 
@@ -252,6 +254,7 @@ test("nothing in a repository becomes a part of the page", async () => {
 test("says what went wrong and what to do", async () => {
   await page.goto(address);
   assert.equal(await compare("holes/ring", "holes/nothing"), "There is no public repository, branch or tag holes/nothing on GitHub.");
+  assert.equal(await page.locator(".film > *").count(), 0, "the film is empty again");
   assert.match(await compare("just words", "holes/hole"), /“just words” is not a repository\. Write it as owner\/repo, or choose a folder\./);
   assert.match(await compare("https://gitlab.com/a/b", "holes/hole"), /reads only GitHub.*gitlab\.com too/);
   repositories["holes/huge"] = { truncated: "" };
@@ -273,6 +276,34 @@ test("stops before a project fills the browser", async () => {
     for (const half of [[0, 1], [2, 3]]) assert.equal((await host.read(half)).length, 2);
     await assert.rejects(host.read([4, 5]), /big\/one is too large for this page/);
   }
+});
+
+test("asks again when GitHub stumbles", async (t) => {
+  const { Host } = await import("../host.js");
+  const waits = [];
+  t.mock.method(globalThis, "setTimeout", (go, ms) => (waits.push(ms), go()));
+  const commit = "a".repeat(40);
+  const open = async (answers) => {
+    const asked = [];
+    const host = new Host({
+      fetch: async (url) => {
+        asked.push(url);
+        const [status, body, headers] = answers(url, asked.filter((u) => u === url).length);
+        if (status === 0) throw new TypeError("Failed to fetch");
+        return new Response(body, { status, headers });
+      },
+    });
+    await host.open({ url: "https://github.com/a/b", name: "a/b", most: 1000 });
+    return host.read([0]);
+  };
+  const good = (url) => (url.includes("/commits/") ? commit : url.includes("/trees/") ? JSON.stringify({ tree: [{ path: "a.c", type: "blob", mode: "100644", size: 6 }] }) : "int a;");
+  assert.equal(String(new TextDecoder().decode((await open((url, time) => [time < 3 ? [502, 0][time - 1] : 200, time < 3 ? "" : good(url)]))[0])), "int a;");
+  assert.deepEqual(waits, [800, 1600, 800, 1600, 800, 1600]);
+  await assert.rejects(open(() => [0]), /GitHub can't be reached/);
+  await assert.rejects(open((url) => [url.includes("raw") ? 500 : 200, good(url)]), /GitHub stopped sending files \(500\)/);
+  await assert.rejects(open(() => [200, "<html>"]), /GitHub gave no commit for a\/b/);
+  const time = new Date(1_700_000_000_000).toLocaleTimeString([], { timeStyle: "short" });
+  await assert.rejects(open(() => [403, "", { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1700000000" }]), (e) => e.message.includes(`after ${time},`));
 });
 
 test("a link to a comparison starts it", async () => {
