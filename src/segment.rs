@@ -229,7 +229,8 @@ impl<'a> Scan<'a> {
             // Only the gap since the previous token is looked at, so this is linear.
             let gap = &bytes[from.min(start)..start];
             let blank = gap.iter().rev().take_while(|c| **c == b' ' || **c == b'\t').count();
-            let fresh = start - blank == 0 || bytes[start - blank - 1] == b'\n';
+            // The text of a here-document starts at the left margin, whatever is around it.
+            let fresh = toks[i].kind != Kind::Str && (start - blank == 0 || bytes[start - blank - 1] == b'\n');
             indent.push(if fresh { blank } else { NONE });
             from = toks[i].end as usize;
             let inside = toks[i].text(src).bytes().filter(|&c| c == b'\n').count() as u32;
@@ -674,8 +675,8 @@ impl<'a> Scan<'a> {
                 ";" | "}" | ")" | "]" => return None,
                 "" if i >= self.len() => return None,
                 "(" | "[" => {
-                    // Two names in a row before a bracket: that is another function.
-                    if style.tail == Tail::Script && self.is_name(i - 1) {
+                    // Two names in a row before a bracket: that is another function. But `string[]` is a type.
+                    if style.tail == Tail::Script && self.is_name(i - 1) && (t == "(" || self.fresh(i)) {
                         return None;
                     }
                     i = self.close(i)? + 1;
@@ -1215,6 +1216,10 @@ mod tests {
         let f = funcs("Ruby", src);
         assert_eq!(f.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["b", "c", "d?"]);
         assert_eq!((f[0].line, f[0].end_line), (2, 7));
+        // The text of a here-document starts at the left margin and closes nothing.
+        let src = "class A\n  def b\n    log <<~T\n      text\n    T\n  end\n  def c\n    f(<<-T, 1)\n text\n    T\n  end\nend\n";
+        assert_eq!(names("Ruby", src), ["b", "c"]);
+        assert_eq!(names("Crystal", src), ["b", "c"]);
         let src = "local function a(x)\n  if x then\n    return 1\n  end\nend\nfunction M.b() end\nfunction M:c()\nend\nlocal d = function()\n  return 2\nend\n";
         assert_eq!(names("Lua", src), ["a", "b", "c", "d"]);
         let src = "defmodule A do\n  def b(x) do\n    x\n  end\n  defp c(x), do: x\nend\n";
@@ -1267,6 +1272,8 @@ mod tests {
     fn types_with_braces_in_signatures() {
         let ts = "function a(x: number): { b: string; c: number } { return x }\nasync function d(): Promise<{ e: 1 }> { }\nconst f = <T>(x: T): x is Foo => { };\ntype G = (x: number) => void;\ntype H<T> = { i: (x: T) => void };\nclass J { k(x: number): void; k(x: string): void { } private l = (): void => { } }\n";
         assert_eq!(names("TypeScript", ts), ["a", "d", "f", "k", "l"]);
+        let lists = "function a(x: string): string[] { }\nconst b = async (x: string): Promise<string[]> => { };\nclass C { get d(): number[] { } e(x: { a: number[] }): string[] | undefined { } }\nfunction f(x): x is A[][] { }\nfunction g(): A[\"b\"] { }\nclass D { h(x: A): B\n  [i](x: A) { }\n j(): [A, B[]] { } }\n";
+        assert_eq!(names("TypeScript", lists), ["a", "b", "d", "e", "f", "g", "j"]);
         let go = "func a() interface{} { return nil }\nfunc b() map[string]struct{} { }\nfunc c[T any](x T) (y func(int) error) { }\nfunc asm(x int) int\n\nfunc d() func(int) int { return func(x int) int { return x } }\n";
         assert_eq!(names("Go", go), ["a", "b", "c", "d"]);
         let cs = "class A<T> { public A(int x) : base(x) { } T B<U>(U x) where U : class, new() { } bool C() => Foo(x) switch { _ => true }; void D() { var l = new List<int>(3) { 1 }; } }";

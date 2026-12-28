@@ -2,7 +2,7 @@
 
 use crate::calibration::{OTHERS, PORTS};
 use crate::compare::{Count, Locus};
-use crate::excerpt::{named, quoted};
+use crate::excerpt::{self, named, quoted};
 use crate::report::{Exhibit, Item, LEFT_OUT, Match, Party, Report, Topic};
 use crate::score::Verdict;
 use std::fmt::Write;
@@ -397,8 +397,8 @@ impl Page {
         self.title("Licences");
         let width = names.iter().map(|n| columns(n)).max().unwrap_or(0).min(30) + 3;
         for n in [0, 1] {
-            let licence = r.parties[n].licence.as_deref().unwrap_or("none found");
-            self.line(&[("    ", PLAIN), (&pad(&fit(&names[n], width - 1), width), PLAIN), (licence, BOLD)]);
+            let licence = r.parties[n].licence.as_deref().map_or("none found".into(), excerpt::licence);
+            self.line(&[("    ", PLAIN), (&pad(&fit(&names[n], width - 1), width), PLAIN), (&licence, BOLD)]);
         }
         for (line, kept) in d.copyrights.iter().take(if related { 3 } else { 0 }) {
             let where_ = if *kept { "is also in" } else { "is not in" };

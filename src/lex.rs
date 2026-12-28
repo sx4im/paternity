@@ -34,6 +34,9 @@ impl Tok {
 /// Interpolated code inside strings is lexed too, this many levels deep.
 const MAX_DEPTH: u8 = 6;
 
+/// More marks than this around a string are none: `###"text"###`.
+const MOST_MARKS: usize = 9;
+
 /// Splits `src` into tokens. Whitespace is skipped.
 pub fn lex(src: &str, lang: &Lang) -> Vec<Tok> {
     let mut lexer = Lexer {
@@ -49,12 +52,25 @@ pub fn lex(src: &str, lang: &Lang) -> Vec<Tok> {
         wasted: 0,
         texts: Vec::new(),
         ended: false,
-        // MySQL writes `'it\'s'`, and others `'C:\'`.
-        escapes: lang.name == "SQL" && src.as_bytes().windows(3).any(|w| w[..2] == *b"\\'" && w[2].is_ascii_alphabetic()),
+        escapes: lang.name == "SQL" && src.lines().any(escapes_quotes),
         out: Vec::new(),
     };
     lexer.run();
     lexer.out
+}
+
+/// MySQL writes `'it\'s'`, and others `'C:\'`. What leaves every quote on the line with a partner is right.
+fn escapes_quotes(line: &str) -> bool {
+    let escaped = line.matches("\\'").count();
+    if escaped == 0 {
+        return false;
+    }
+    let all = line.matches('\'').count();
+    match (all % 2, (all - escaped) % 2) {
+        (1, 0) => true,
+        (0, 1) => false,
+        _ => line.split("\\'").skip(1).any(|rest| rest.starts_with(|c: char| c.is_ascii_alphabetic())),
+    }
 }
 
 struct Lexer<'a> {
@@ -256,7 +272,9 @@ impl Lexer<'_> {
                 }
             }
             "#" if self.lang.has(SPACED_HASH) => {
-                self.i == 0 || self.b[self.i - 1].is_ascii_whitespace() || b";()".contains(&self.b[self.i - 1])
+                // zsh has `(#i)` and `${(M)#x}`.
+                let before = if self.i == 0 { b' ' } else { self.b[self.i - 1] };
+                before.is_ascii_whitespace() || b";()".contains(&before) && self.at(self.i + 1) == b' '
             }
             // MySQL
             "#" if self.lang.name == "SQL" => self.line_start() && self.at(self.i + 1) == b' ',
@@ -452,7 +470,7 @@ impl Lexer<'_> {
             }
             b'#' if lang.name == "Swift" => {
                 // `#"text"#`
-                let from = self.i + self.rest().iter().take_while(|c| **c == b'#').count();
+                let from = self.i + self.rest().iter().take(MOST_MARKS).take_while(|c| **c == b'#').count();
                 let quotes = self.b[from..self.end].iter().take_while(|c| **c == b'"').count().min(3);
                 let quotes = if quotes == 2 { 1 } else { quotes };
                 quotes > 0 && self.enclosed(from + quotes, &[&self.b[from..from + quotes], &self.b[self.i..from]].concat())
@@ -498,8 +516,8 @@ impl Lexer<'_> {
         if !self.lang.has(flag) || !self.rest().starts_with(&[c; 3]) {
             return false;
         }
-        // C# takes any number of quotes.
-        let more = self.rest()[3..].iter().take_while(|q| **q == c && self.lang.name == "C#").count();
+        // C# takes more, if the text has three of them.
+        let more = self.rest()[3..].iter().take(MOST_MARKS).take_while(|q| **q == c && self.lang.name == "C#").count();
         let marker = vec![c; 3 + more];
         let from = self.i + marker.len();
         let raw = matches!(self.lang.name, "Kotlin" | "Scala" | "C#" | "F#" | "Nim" | "Vala" | "Erlang")
@@ -644,6 +662,7 @@ impl Lexer<'_> {
                     }
                 }
                 b'"' | b'\'' => quote = c,
+                b'/' => i = self.regex_end(from, i).unwrap_or(i),
                 b'{' | b'(' | b'[' => depth += 1,
                 b'}' | b')' | b']' if depth == 0 => return Some(i),
                 b'}' | b')' | b']' => depth -= 1,
@@ -652,6 +671,28 @@ impl Lexer<'_> {
             i += 1;
         }
         self.wasted += i.saturating_sub(from);
+        None
+    }
+
+    /// In code that is embedded in a string: the end of the regex that starts at `at`, because it can hold quotes and braces.
+    fn regex_end(&self, from: usize, at: usize) -> Option<usize> {
+        let before = self.b[from..at].iter().rev().take(9).find(|c| **c != b' ').unwrap_or(&b'(');
+        if !self.lang.has(REGEX) || !b"(,=:[!&|?{};".contains(before) || matches!(self.at(at + 1), b'/' | b'*') {
+            return None;
+        }
+        let mut class = false;
+        let mut i = at + 1;
+        while i < self.end.min(at + 200) {
+            match self.b[i] {
+                b'\n' => return None,
+                b'\\' => i += 1,
+                b'[' => class = true,
+                b']' => class = false,
+                b'/' if !class => return Some(i),
+                _ => {}
+            }
+            i += 1;
+        }
         None
     }
 
@@ -727,6 +768,7 @@ impl Lexer<'_> {
                             i = j;
                         }
                     }
+                    b'/' => i = self.regex_end(from, i).unwrap_or(i),
                     _ => {}
                 },
             }
@@ -768,6 +810,10 @@ impl Lexer<'_> {
         let text = &self.b[last.start as usize..last.end as usize];
         match last.kind {
             // Perl's `//` operator reads as two slashes.
+            // In Ruby and CoffeeScript a line ends a statement.
+            Kind::Punct if matches!(text, b")" | b"]") && last.line < self.line && self.lang.blocks != crate::lang::Blocks::Braces => {
+                self.at(self.i + 1) != b' '
+            }
             Kind::Punct if text == b")" => self.after_condition,
             // A statement of its own, below a block.
             Kind::Punct if text == b"}" && last.line < self.line => self.at(self.i + 1) != b' ',
@@ -1572,6 +1618,18 @@ mod tests {
             ("Tcl", r#"if {$a==" "} { b }"#),
             ("Shell", "foo;# it's"),
             ("Shell", "(# it's\n)"),
+            ("Shell", "(( ${(M)#a:#b:*} != 0 ))"),
+            ("Shell", "[[ $x == (#i)it* ]]"),
+            ("Shell", "f $(pwd)#x"),
+            ("JavaScript", r"const x = `'${s.replace(/'/g, `'\\''`)}'`;"),
+            ("JavaScript", "const x = `${s.replace(/`/g, '')}`;"),
+            ("JavaScript", "const x = `${/[/`]/.test(s) || a / b + c / d}`;"),
+            ("Ruby", "x = \"#{s.gsub(/\"/, '')}\""),
+            ("Ruby", "def f(line)\n  /[\"']\\s*/.match?(line)\nend"),
+            ("Ruby", "f a[0]\n/[\"']/.match?(b)"),
+            ("SQL", r"SET x = '5\' tall';"),
+            ("SQL", r"SELECT 1 WHERE a LIKE '%\'AND y = 'it''s';"),
+            ("SQL", r"SELECT 1 WHERE a LIKE '%\' ESCAPE '\';"),
             ("SQL", "# it's MySQL"),
             ("PHP", "<?php $x = `ls 'a\"`;"),
             ("Julia", "c = `ls 'a\"' $x`"),
@@ -1704,6 +1762,8 @@ mod tests {
             "/a",
             "=/",
             "=/[",
+            "${(/[",
+            "#",
             "é\"ß'日`",
             "0x",
             "1e",

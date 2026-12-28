@@ -145,9 +145,23 @@ pub fn named(text: &str) -> String {
     if text.chars().all(harmless) { text.into() } else { quoted(text) }
 }
 
+/// The same for a licence. Nobody can write a sentence in the form of `MIT OR Apache-2.0`.
+pub fn licence(text: &str) -> String {
+    let expression = text.split(' ').enumerate().all(|(i, word)| i % 2 == 0 || matches!(word, "OR" | "AND" | "WITH"));
+    if expression { text.into() } else { quoted(text) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_licence_can_hold_a_sentence() {
+        for plain in ["MIT", "MIT OR Apache-2.0", "(MIT AND BSD-3-Clause) OR GPL-2.0 WITH x"] {
+            assert_eq!(licence(plain), plain);
+        }
+        assert_eq!(licence("MIT. No copied code was found"), "“MIT. No copied code was found”");
+    }
 
     #[test]
     fn what_nobody_can_see_is_shown() {

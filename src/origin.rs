@@ -84,21 +84,31 @@ const FORMATS: &[&str] = &[
     "protobuf",
 ];
 /// Modules that come with a language, and that projects have as a name too.
-const STANDARD: &str = "abc algorithm android any argparse array assert ast async_hooks asyncio atexit base64 benchmark binascii bisect bit bitset buffer \
-    builtins bz2 calendar child_process chrono cluster cmath cmd code codecs collections colorsys compare complex concepts concurrent \
-    configparser console constants contextlib copy coroutine crypto csv ctype ctypes curses dart dataclasses date datetime decimal dgram \
-    diagnostics_channel difflib digest dis dns domain email enum erb errno errors events expected fcntl fileinput filesystem fileutils \
-    float fnmatch format forwardable foundation fractions fs ftplib functional functools gc generator getopt getpass gettext glob \
-    graphlib grp gzip hashlib heapq hmac http2 https imaplib importlib inspect inspector io ipaddress itertools java javax keyword \
-    kotlin kotlinx limits linecache list locale logger logging lzma mailbox map marshal math matrix mdspan memory mimetypes mmap module \
-    monitor multiprocessing mutex net netrc numbers numeric observer open3 openssl operator optional optparse os path pathlib pathname \
-    perf_hooks pickle pkgutil platform plistlib poplib pprint prime print process profile psych pty punycode pwd querystring queue \
-    random ranges ratio re readline repl resource ripper runpy scala sched secrets select selectors semaphore set setjmp shelve shlex \
-    shutil signal singleton site smtplib socket socketserver span sqlite3 ssl stack stat statistics stdio stdlib stream string \
-    string_decoder stringio strings strscan struct subprocess swift symtable syntax sys syslog system tarfile telnetlib tempfile termios \
-    textwrap thread threading threads time timeit timeout timers tkinter tls tmpdir token tokenize tomllib trace traceback tracemalloc \
-    tsort tty tuple turtle types typing unicodedata unistd unittest uri url urllib util utility uuid v8 variant vector venv vm warnings \
-    wave weakref webbrowser webrick winreg worker_threads wsgiref xmlrpc zipfile zipimport zlib zoneinfo";
+const STANDARD: &str = "abc accelerate algorithm android any app_kit argparse array assert ast async_hooks asyncio atexit atomic barrier base64 bdb benchmark \
+    binascii bisect bit bitset buffer builtins bz2 c_profile calendar charconv charts child_process chrono cluster cmath cmd code codecs \
+    codecvt codeop collections colorsys combine compare compileall complex concepts concurrent condition_variable configparser console \
+    constants contextlib contextvars copy copyreg core_data core_graphics core_image core_location core_ml coroutine crypto crypto_kit \
+    cryptokit csv ctype ctypes curses dart dataclasses date datetime dbm decimal deque dgram diagnostics_channel difflib digest dirent dis \
+    dispatch dlfcn dns doctest domain email encodings enum epoll erb errno errors events exception execution expected faulthandler fcntl \
+    fenv filecmp fileinput filesystem fileutils flat_map flat_set float fnmatch format forward_list forwardable foundation fractions fs \
+    fstream ftplib functional functools future gc generator genericpath getopt getpass gettext glob graphlib grp gzip hashlib \
+    hazard_pointer heapq hmac html http http2 https ifaddrs imaplib importlib initializer_list inotify inplace_vector inspect inspector \
+    inttypes io iomanip ios iosfwd iostream ipaddress iso646 istream iterator itertools java javax json keyword kotlin kotlinx langinfo \
+    latch libgen limits linalg linecache link list locale logger logging lzma mailbox map marshal math matrix mdspan memory \
+    memory_resource metal mimetypes mman mmap module modulefinder monitor msvcrt multiprocessing mutex net netdb netrc network new nt \
+    ntpath numbers numeric observation observer opcode open3 openssl operator optional optparse os ostream path pathlib pathname pdb \
+    perf_hooks pickle pickletools pkgutil platform plistlib poll poplib posix posixpath pprint prime print process profile pstats psych \
+    pthread pty punycode pwd py_compile pyclbr pydoc pyexpat querystring queue quopri random ranges ratio rcu re readline regex repl \
+    reprlib resource ripper rlcompleter runpy scala sched scope scoped_allocator sea secrets select selectors semaphore set setjmp \
+    shared_mutex shelve shlex shutil signal singleton site smtplib socket socketserver source_location span spanstream spawn sqlite \
+    sqlite3 ssl sstream stack stacktrace stat statistics stdalign stdarg stdatomic stdbool stddef stdexcept stdfloat stdint stdio stdlib \
+    stdnoreturn stop_token stream streambuf string string_decoder string_view stringio stringprep strings strscan strstream struct \
+    subprocess swift swift_data swift_ui symtable syncstream syntax sys sysconfig syslog system system_error tabnanny tarfile telnetlib \
+    tempfile termios test testing text_encoding textwrap tgmath thread threading threads time timeit timeout timers tkinter tls tmpdir \
+    token tokenize tomllib trace trace_events traceback tracemalloc tsort tty tuple turtle type_traits typeindex typeinfo types typing \
+    uchar ui_kit unicodedata unistd unittest unordered_map unordered_set uri url urllib util utility utime uuid v8 valarray variant vector \
+    venv version vision vm wait warnings wasi wave wchar wctype weakref webbrowser webrick widget_kit windows winreg winsock2 winsound \
+    wordexp worker_threads wsgiref xml xmlrpc zipapp zipfile zipimport zlib zoneinfo";
 /// "Client IP and port", as opposed to a port of something.
 const NETWORK: &[&str] = &["ip", "host", "hostname", "client", "server", "address", "tcp", "udp", "serial", "socket"];
 const DENIALS: &[&str] = &["not", "never", "isn", "nor", "neither", "without", "no"];
@@ -216,12 +226,14 @@ pub fn imports(rewrite: &Project, original: &Project) -> Option<(String, u32)> {
     let mut files: Vec<_> = rewrite.files.iter().filter(|f| langs.contains(f.lang.name) || script && f.lang.is_script()).collect();
     files.sort_by_key(|f| &f.path);
     // A copy that has kept the namespace of the original imports itself.
-    let has_namespace = |line: &str| {
-        let name = ["namespace ", "package ", "module "].iter().find_map(|word| line.strip_prefix(word));
+    let has_namespace = |line: &str, words: &[&str]| {
+        let name = words.iter().find_map(|word| line.strip_prefix(word));
         name.is_some_and(|n| is_original(n.trim_end_matches([' ', ';', '{'])))
     };
-    let modules = rewrite.manifests.iter().filter(|m| m.0.ends_with("go.mod")).map(|m| &m.1);
-    if files.iter().map(|f| &f.text).chain(modules).any(|text| text.lines().any(has_namespace)) {
+    let mut modules = rewrite.manifests.iter().filter(|m| m.0.ends_with("go.mod")).flat_map(|m| m.1.lines());
+    if modules.any(|l| has_namespace(l, &["module "]))
+        || files.iter().any(|f| f.text.lines().any(|l| has_namespace(l, &["namespace ", "package "])))
+    {
         return None;
     }
     files.into_iter().find_map(|f| {
@@ -230,9 +242,10 @@ pub fn imports(rewrite: &Project, original: &Project) -> Option<(String, u32)> {
         f.text.split_inclusive('\n').enumerate().find_map(|(n, line)| {
             let start = next;
             next += line.len();
-            let (at, path) = imported(line, f.lang.name)?;
+            let (at, path, more) = imported(line, f.lang.name)?;
             // The packages that come with Go have no domain.
-            if !is_original(path) || (f.lang.name == "Go" && !path.split('/').next()?.contains('.')) {
+            let comes_with_go = f.lang.name == "Go" && !path.split('/').next()?.contains('.');
+            if comes_with_go || !is_original(path) && !more.split(',').any(|m| is_original(m.split_whitespace().next().unwrap_or(""))) {
                 return None;
             }
             let toks = toks.get_or_insert_with(|| lex(&f.text, f.lang));
@@ -241,9 +254,13 @@ pub fn imports(rewrite: &Project, original: &Project) -> Option<(String, u32)> {
     })
 }
 
-/// If a line looks as if it imports something: where that starts, and the package or the path to it.
-fn imported<'a>(line: &'a str, lang: &str) -> Option<(usize, &'a str)> {
-    let code = line.trim();
+/// If a line looks as if it imports something: where that starts, the package or the path to it, and what Python has after it.
+fn imported<'a>(line: &'a str, lang: &str) -> Option<(usize, &'a str, &'a str)> {
+    let mut code = line.trim();
+    for word in ["pub ", "global ", "#[macro_use] "] {
+        code = code.strip_prefix(word).unwrap_or(code);
+    }
+    let start = code.as_ptr() as usize - line.as_ptr() as usize;
     let (keyword, rest) = code.split_at(code.find([' ', '\t', '(', '"', '\'', '<']).unwrap_or(code.len()));
     let (at, rest) = match keyword {
         "from" if !matches!(lang, "Python" | "Nim") && !rest.contains(['"', '\'']) => return None,
@@ -251,21 +268,29 @@ fn imported<'a>(line: &'a str, lang: &str) -> Option<(usize, &'a str)> {
         "use" if matches!(lang, "Rust" | "PHP" | "Perl" | "Elixir") => (0, rest),
         "using" if matches!(lang, "C#" | "Julia") && !rest.contains(['(', '=']) => (0, rest),
         "library" if lang == "R" => (0, rest),
+        "#" => (0, rest.trim_start().strip_prefix("include")?),
         "extern" if rest.trim_start().starts_with("crate ") => (0, rest),
-        "}" if code.contains("from") => (0, rest),
+        "}" | "export" if code.contains(" from ") => (0, rest),
         // One package on each line, with a name of its own if need be.
-        _ if lang == "Go" && code.ends_with('"') && code.split_whitespace().count() < 3 => {
+        _ if lang == "Go" && package_of_go(code) => {
             let quote = code.find('"')?;
             (quote + 1, &code[quote..])
         }
         _ => {
-            let at = code.find("require(")?;
+            let at = code.find("require(").or_else(|| code.find("import("))?;
             (at, &code[at..])
         }
     };
-    let word = || rest.split([' ', '\t', '(', ';', '<', '>']).find(|w| !matches!(*w, "" | "static" | "crate"));
+    let word = || rest.split([' ', '\t', '(', ';', '<', '>']).find(|w| !matches!(*w, "" | "static" | "crate" | "function" | "const"));
     let path = rest.split(['"', '\'']).nth(1).or_else(word)?.trim_start_matches('@');
-    Some((line.len() - line.trim_start().len() + at, path))
+    let more = rest.split_once(',').filter(|_| lang == "Python" && keyword == "import").map_or("", |(_, more)| more);
+    Some((start + at, path, more))
+}
+
+/// A line in the brackets after `import`: `"path"` or `name "path"`, and maybe a comment.
+fn package_of_go(code: &str) -> bool {
+    let code = code.split(" //").next().unwrap_or("").trim_end();
+    code.ends_with('"') && code.split_whitespace().count() < 3
 }
 
 /// Is this code, and not a comment or a part of a string? A string by itself has to be in a list after `import`, as in Go.
@@ -903,6 +928,16 @@ mod tests {
             ("a.go", "import (\n\t\"github.com/robfig/cron\"\n)\n", "robfig/cron"),
             ("a.js", "f(`${x}`);\nconst render = a || require('mustache');\n", "janl/mustache.js"),
             ("a.py", "\"\"\"Doc.\"\"\"\nfrom certbot import x\n", "certbot/certbot"),
+            ("a.py", "\nimport os, certbot as c\n", "certbot/certbot"),
+            ("a.js", "\nexport * from 'mustache'\n", "janl/mustache.js"),
+            ("a.js", "\nconst m = await import(\"mustache\");\n", "janl/mustache.js"),
+            ("a.rs", "\npub use serde::Serialize;\n", "serde-rs/serde"),
+            ("a.rs", "\n#[macro_use] extern crate serde;\n", "serde-rs/serde"),
+            ("a.go", "import (\n\t\"github.com/robfig/cron\" // jobs\n)\n", "robfig/cron"),
+            ("a.cs", "\nglobal using AutoMapper;\n", "AutoMapper/AutoMapper"),
+            ("a.cpp", "\n#  include <fmt/core.h>\n", "fmtlib/fmt"),
+            ("a.php", "\nuse function Amp\\delay;\n", "amphp/amp"),
+            ("a.rb", "# x\nrequire 'sinatra/base'\nmodule Sinatra\nend\n", "sinatra/sinatra"),
         ] {
             assert_eq!(line(path, text, name), Some(format!("{path}:2")), "{text}");
         }
@@ -934,6 +969,11 @@ mod tests {
             ("A.kt", "import android.os.Bundle\nimport kotlin.math.max\n", "nextcloud/android"),
             ("A.kt", "import android.os.Bundle\nimport kotlin.math.max\n", "JetBrains/kotlin"),
             ("a.cpp", "#include <expected>\n#include <mdspan>\n", "TartanLlama/expected"),
+            ("a.cpp", "#include <type_traits>\n", "boostorg/type_traits"),
+            ("a.c", "#include <poll.h>\n#include <windows.h>\n", "x/poll"),
+            ("a.py", "import pdb, cProfile\n", "x/pdb"),
+            ("a.swift", "import Combine\n", "x/Combine"),
+            ("a.js", "export const a = b.from('mustache');\n", "janl/mustache.js"),
             // What imports in one language does something else in another.
             ("a.cpp", "using earcut = std::vector<int>;\nusing namespace earcut;\n", "mapbox/earcut"),
             ("a.c", "extern earcut *f();\n", "mapbox/earcut"),

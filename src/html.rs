@@ -4,7 +4,7 @@
 use crate::MADE_WITH;
 use crate::calibration::{OTHERS, PORTS};
 use crate::compare::Reason;
-use crate::excerpt::{Excerpt, quoted};
+use crate::excerpt::{self, Excerpt, quoted};
 use crate::origin::Credit;
 use crate::picture::{self, escape};
 use crate::report::{CodeLine, Exhibit, Item, LEFT_OUT, Party, Report, SideBySide, Spot, Topic};
@@ -90,7 +90,7 @@ fn describe(p: &Party) -> String {
         let _ = write!(out, " Not compared: {left_out}.");
     }
     if let Some(licence) = &p.licence {
-        let _ = write!(out, " Licence: {}.", escape(licence));
+        let _ = write!(out, " Licence: {}.", escape(&excerpt::licence(licence)));
     }
     if let Some(commit) = &p.commit {
         let _ = write!(out, " Commit {}.", escape(&commit.chars().take(12).collect::<String>()));
@@ -415,7 +415,11 @@ fn sayings(out: &mut String, r: &Report) {
     if related && (!d.copyrights.is_empty() || r.parties.iter().any(|p| p.licence.is_some())) {
         out.push_str("<section>\n<h2>Licences</h2>\n<ul>\n");
         for (p, name) in r.parties.iter().zip(&names) {
-            let _ = writeln!(out, "<li>{name}: {}</li>", p.licence.as_deref().map_or("no licence recognised".to_string(), escape));
+            let _ = writeln!(
+                out,
+                "<li>{name}: {}</li>",
+                p.licence.as_deref().map_or("no licence recognised".to_string(), |l| escape(&excerpt::licence(l)))
+            );
         }
         for (line, kept) in &d.copyrights {
             let _ = writeln!(out, "<li>{} is {} in {}.</li>", escape(&quoted(line)), if *kept { "also" } else { "not found" }, names[1]);
