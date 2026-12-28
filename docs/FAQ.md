@@ -41,6 +41,9 @@ shows what to look for.
 Look at the files that the report names. These are the usual reasons:
 
 - Both contain the same template or component library, for example the components of shadcn/ui. Add it with `--control shadcn-ui/ui`.
+- One is a plugin or a client of the other. It uses the names of the hooks that it fills in. If its code imports the original, the report
+  says so.
+- Both have copied the same library or framework into their own code. Add that library with `--control`.
 - Both follow the same specification and use its words. Add the text with `--spec`.
 - An AI wrote a part of your project, and it remembers the other one.
 

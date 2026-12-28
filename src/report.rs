@@ -153,6 +153,8 @@ pub struct Defence {
     pub credits: [Vec<Credit>; 2],
     /// Where the rewrite names the original without saying what for, as `path:line`.
     pub named: Option<String>,
+    /// Where the rewrite imports the original, as `path:line`.
+    pub imported: Option<String>,
     /// Claims of independence in the documentation of the rewrite.
     pub claims: Vec<Credit>,
     /// Copyright lines of the original, and whether the rewrite has them too.
@@ -254,12 +256,16 @@ impl Report {
             Verdict::TooSmall => "There is too little distinctive code to tell.".into(),
         };
         let credited = self.defence.credits[1].iter().any(|c| !c.denied);
-        let but = if credited && self.score.verdict != Verdict::Match {
-            " But the rewrite mentions the original, so read what it says about it."
-        } else {
-            ""
+        let but = match &self.defence.imported {
+            Some(place) if !matches!(self.score.verdict, Verdict::NoMatch | Verdict::TooSmall) => {
+                format!(" But the rewrite imports the original ({place}). A plugin or a client shares names with it without being a copy.")
+            }
+            _ if credited && self.score.verdict != Verdict::Match => {
+                " But the rewrite mentions the original, so read what it says about it.".into()
+            }
+            _ => String::new(),
         };
-        meaning + &same + but
+        meaning + &same + &but
     }
 
     /// Order of the neighbouring twins: how many keep it, of how many.
@@ -685,10 +691,12 @@ fn defence(projects: [&Project; 2], c: &Comparison) -> Defence {
         |credits: Vec<Credit>| credits.into_iter().map(|c| Credit { path: clean(&c.path), text: clean(&c.text), ..c }).collect::<Vec<_>>();
     let copyrights = origin::copyrights(projects[0]).into_iter().map(|line| (clean(&line), origin::keeps(projects[1], &line)));
     let (credits, named) = origin::credits(projects[1], &projects[0].name);
+    let place = |(path, line): (String, u32)| format!("{}:{line}", clean(&path));
     Defence {
         aside,
         credits: [shown(origin::credits(projects[0], &projects[1].name).0), shown(credits)],
-        named: named.map(|(path, line)| format!("{}:{line}", clean(&path))),
+        named: named.map(place),
+        imported: origin::imports(projects[1], projects[0]).map(place),
         claims: shown(origin::claims(projects[1])),
         copyrights: copyrights.collect(),
     }
@@ -879,6 +887,27 @@ pub(crate) mod tests {
         assert!(says("# hoop\n\nA Python port of ring.\n"));
         assert!(!says("# hoop\n\nA small library.\n"));
         assert!(!says("# hoop\n\nWritten from scratch, not a port of ring.\n"));
+    }
+
+    #[test]
+    fn says_when_the_rewrite_is_built_on_the_original() {
+        let says = |of: &str, first: &str| {
+            let r = report(&project("x/ring", &[("ring.py", of)]), &project("y/hoop", &[("hoop.py", &format!("{first}\n{REWRITE}"))]));
+            let but = " But the rewrite imports the original (hoop.py:1). A plugin or a client shares names with it without being a copy.";
+            let all = [
+                r.headline(),
+                crate::term::render(&r, crate::term::Style { color: false, width: 400, full: false }),
+                crate::markdown::render(&r),
+                crate::html::render(&r),
+            ];
+            let found = all.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ").contains(but.trim()));
+            assert_eq!(found, [found[0]; 4]);
+            (r.score.verdict == Verdict::Match, found[0])
+        };
+        assert_eq!(says(REWRITE, "from ring import seal"), (true, true));
+        assert_eq!(says(REWRITE, "from rings import seal"), (true, false));
+        // Without a match there is nothing to explain.
+        assert_eq!(says(&own("alpha", 60), "from ring import seal"), (false, false));
     }
 
     #[test]

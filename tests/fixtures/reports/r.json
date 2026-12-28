@@ -453,6 +453,7 @@
       }
     ],
     "rewrite_names_original_at": "hole.py:15",
+    "rewrite_imports_original_at": null,
     "original_about_rewrite": [],
     "rewrite_about_itself": [
       {

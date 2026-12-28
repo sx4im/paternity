@@ -55,6 +55,7 @@ And these are in `defence`:
 | `not_counted` | what both have and what was set aside, as a `reason`, a `count` and some `examples`. The reason is `common`, `documented`, `specified`, `control`, `library`, `data` (only in strings, as in a list of keywords) or `series` (like another one except for a number) |
 | `rewrite_about_original`, `original_about_rewrite` | what one says about the other: the `text`, the place (`at`), and whether it says that there is no connection (`denied`) |
 | `rewrite_names_original_at` | a place where the rewrite names the original without saying what for |
+| `rewrite_imports_original_at` | the first line of code in the rewrite that imports the original. If there is one, the rewrite may be a plugin or a client, which shares names with the original without being a copy |
 | `rewrite_about_itself` | claims of independence, such as "clean-room" |
 | `copyright_lines_of_original` | each with its `text` and whether it was `kept_in_rewrite` |
 

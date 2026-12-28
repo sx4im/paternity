@@ -233,6 +233,7 @@ fn defence(r: &Report) -> Value {
         ("not_counted", list(&d.aside, aside)),
         ("rewrite_about_original", list(&d.credits[1], quote)),
         ("rewrite_names_original_at", d.named.as_deref().map_or(Value::Null, text)),
+        ("rewrite_imports_original_at", d.imported.as_deref().map_or(Value::Null, text)),
         ("original_about_rewrite", list(&d.credits[0], quote)),
         ("rewrite_about_itself", list(&d.claims, quote)),
         (

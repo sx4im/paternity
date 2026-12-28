@@ -116,8 +116,10 @@ or both hold the same code, one is unexplained, and two are mistakes.
 - It can't judge a tiny library. With fewer than 30 rare names, comments and functions it says that there is too little to compare.
 - Two projects that follow the same standard share its words, which can be enough for a match. With the text of the standard as `--spec`,
   two unrelated HTML parsers went from 99 to 32, and a real port stayed at 99.
-- Two apps made with the same generator, or with the same copied components, can match. Of 1,331 pairs of unrelated small apps with the same
-  framework, 16 did, most of them Rails apps. A fresh app from the same version of the generator helps as `--control`.
+- Two apps made with the same generator, or with the same library copied into them, can match. Of 1,053 pairs of unrelated small projects
+  of the same kind, 15 did. A fresh app from the same version of the generator helps as `--control`.
+- A plugin or a client shares names with the program that it is made for, which can be enough for a match. The report says so if the code
+  imports the original.
 - It can't say whether a licence was broken. Most ports are welcome, and many are better than the original.
 
 If a report goes against you, look at "For the defence" at its end. It lists what was left out and why, what the projects say about
@@ -145,8 +147,8 @@ asks how likely a match is by chance. This does the same:
 
 1. Read both projects. Tests, bundled libraries, generated files and files that both have copied are left out.
 2. Collect names, messages, comments and the steps inside functions. `parseLinkLabel` and `parse_link_label` are the same name.
-3. Drop what is common. A table made from 2,965 popular packages and 7,876 small apps says how many of them have a name. What the original's own documentation
-   contains is dropped too, because anybody could have it from there.
+3. Drop what is common. A table made from 2,965 popular packages and 17,607 small apps says how many of them have a name. What the
+   original's own documentation contains is dropped too, because anybody could have it from there.
 4. Pair up the functions that share rare things, and look whether they come in the same order.
 5. Ask how likely the counts are for a port and for an independent project. The ratio becomes the score.
 

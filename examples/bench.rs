@@ -136,7 +136,8 @@ fn main() {
             let first = credits.first().map_or(String::new(), |c| format!("{}:{}  {}", c.path, c.line, c.text));
             let kept = origin::copyrights(a).first().map(|c| (c.clone(), origin::keeps(b, c)));
             let licences = (origin::licence(a), origin::licence(b));
-            format!("{}\t{}\t{}\t{}\t{licences:?}\t{kept:?}\t{first}\n", r[0], r[1], r[2], credits.len())
+            let imports = origin::imports(b, a).map_or(String::new(), |(path, line)| format!("{path}:{line}"));
+            format!("{}\t{}\t{}\t{}\t{licences:?}\t{kept:?}\t{first}\t{imports}\n", r[0], r[1], r[2], credits.len())
         }),
         // Every project against every other. Nearly all of these have nothing to do with each other.
         _ => {

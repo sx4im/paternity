@@ -10,6 +10,7 @@
 | `matches.tsv` | what matches among 394 other projects, and why |
 | `others.tsv` | these 394 projects with their commits |
 | `versions.tsv` | 23 statements of ports about the version that they follow |
+| `apps.txt`, `templates.txt`, `held-out.txt` | what the table of common names counts besides popular packages, and what it must not contain |
 | `cleanroom/` | nine libraries that an AI wrote again from their documentation only |
 
 ## Labels
@@ -65,29 +66,58 @@ each of these shares real code. three.js ships a copy of earcut, for example, an
 
 `matches.tsv` has the reason for each. `--spec` helps with the second mistake: with the text of the HTML standard, the two parsers go from
 99 to 32, while justjshtml and its port to Swift stay at 99. Most of these pairs don't even do the same job, so this is easier than telling rivals apart. It
-was done before the last three changes below.
+was done before most of the changes below.
 
 The 18,502 pairs served for a second rule. Two unrelated projects can share one file, and the report then says PARTIAL. A pair of
 files counts if it shares 20 markers and a quarter of those of the smaller file, and if these include 5 comments, or 10
 functions with the same steps and 3 other markers, or 60 functions with the same steps. Names alone never do: files that
 implement one standard share a hundred of them.
 
+## Pairs from other researchers
+
+[Launder-Bench](https://arxiv.org/abs/2611.01966) lists 1,244 pairs of a project and a neighbour from the same field, which it takes for
+independent because little of their text is the same. 1,218 of them could be fetched, and 1,162 are large enough for a score:
+
+| | 80 or more | 50 to 79 | 20 to 49 | below 20 |
+|---|---|---|---|---|
+| 1,162 pairs | 54 | 25 | 32 | 1,051 |
+
+Judged by the reports and by what the projects say about themselves, the 54 are:
+
+| | |
+|---|---|
+| 28 | One is a copy, a fork or a port of the other, or both contain code from the same place. |
+| 9 | Both come from the same team. |
+| 17 | The second one is a plugin or client of the first, or is built on it. |
+
+The last group is a real limit. A plugin has to use the names of the hooks that it fills in, and it needn't contain a line of the program itself.
+For 12 of the 17, the report says that the code imports the original, which a rewrite hardly ever does: among the 88 ports in the two lists
+above, only one does. Another plugin of the same program as `--control` helped in 3 of 7 tries.
+
 ## Small apps with the same framework
 
-448 small apps from GitHub, 28 for each of 16 frameworks, were compared with each other. They have nothing to do with one another, so no
-pair should match. The first half showed the problem, and the last three changes below are the answer to it. The second half was compared
-once, at the end.
+Small apps from GitHub have nothing to do with one another, but many start from the same generator. Four groups of them were compared, always
+each app with each other one. None of these apps is in the table of common names, and neither is anything else by their owners.
 
 | | Pairs | 80 or more |
 |---|---|---|
-| First half, the same framework, before the changes | 1,421 | 78 |
-| First half, the same framework, after them | 1,328 | 6 |
-| Second half, the same framework | 1,331 | 16 |
-| Second half, different frameworks | 21,402 | 2 |
+| Group 1, the same framework, before anything was done about it | 1,421 | 78 |
+| Group 1, the same framework, now | 1,287 | 0 |
+| Group 2, the same framework, now | 1,267 | 3 |
+| Group 2, different frameworks, now | 20,438 | 1 |
+| Group 3, the same topic, first and only try | 1,742 | 30 |
+| Group 3, different topics, first and only try | 287,190 | 3 |
+| Group 4, the same topic, now | 1,053 | 15 |
+| Group 4, different topics, now | 101,576 | 3 |
 
-11 of the 16 are pairs of Rails apps. They contain a `config/puma.rb` and other files from a version of the generator that the table doesn't
-know well. The others share copied components or a tutorial. A fresh app as `--control` helps if it comes from the same version of the generator.
-One pair then went from 99 to 9. For two others the version was another one, and they stayed above 90.
+Groups 1 and 2 are 448 apps with 16 frameworks. Group 1 showed the problem and served to solve it. Groups 3 and 4 hold 833 and 498 projects
+from 139 and 83 other topics on GitHub, chosen before anybody looked at them. What group 3 showed was fixed afterwards. Group 4 came last, so
+its numbers are the ones to expect. It had 13 matches when it was compared for the first time. The table was made once more after that, for
+another reason, and now it has 15.
+
+What the matches of groups 3 and 4 have in common is mostly a library that both have copied into their own folders, such as Dear ImGui, or an app
+that JHipster has written. Plugins for the same program come next. `--control` can help, with the library or with a fresh app from the same
+version of the generator.
 
 ## Translations by an AI
 
@@ -97,7 +127,7 @@ coding agent that was given the original and asked to translate it. The others a
 | Original | Rewrite | Score |
 |---|---|---|
 | robfig/cron | Python * | 99 |
-| TinyColor | Go * | 92 |
+| TinyColor | Go * | 79 |
 | MiniJinja | Go, `minijinja-go` | 99 |
 | Pokémon Showdown | Rust, `vjeux/pokemon-showdown-rs` | 99 |
 | mustache.js | Rust * | 91 |
@@ -137,11 +167,15 @@ The numbers above are those of the frozen score. Its constants are still the sam
 | Ties between functions are broken the same way on every computer | One came out differently in the native program and in WebAssembly |
 | Files and folders whose names start with a dot are left out, and more kinds of files that tools have written | Unrelated projects that were made with the same tool shared them |
 | Two functions are twins only if they share something rare | Template and library functions that many projects contain were paired |
-| The table of common names counts small apps too | Unrelated apps built with the same framework got a match, see [below](#small-apps-with-the-same-framework) |
+| The table of common names counts small apps and what generators write | Unrelated apps built with the same framework got a match, see [above](#small-apps-with-the-same-framework) |
+| Libraries for web pages, CMSIS and the drivers of ST are bundled code wherever they lie | Unrelated pages and firmware contain copies of them |
+| A name that the rewrite only calls doesn't count | It belongs to a library that both use, or to the original itself |
+| Ten more kinds of strings and comments are read correctly, such as text blocks in PowerShell and regexes in Haxe, and Puppet and Lisp files are no longer taken for Pascal and OpenCL | A comparison with Pygments on 7,800 files showed the mistakes |
 
-One of the 64 pairs has another verdict since: the two MP4 libraries went from 61 to 8. Five ports moved too: from 90 to 93, 68 to 70, 60 to 54,
-45 to 43 and 14 to 17. Among the 180 pairs, no port and no independent pair has another verdict. The ports that moved the most are comrak, from
-93 to 99, and geojson-vt-cpp, from 97 to 92.
+Of the 64 pairs, only the two MP4 libraries have another verdict since. They went from 61 to 9. Five ports moved within theirs: from 90 to 93,
+68 to 73, 60 to 44, 45 to 42 and 14 to 17. Among the 180 pairs, no port and no independent pair has another verdict. The ports that moved the
+most are jieba, from 13 to 19, geojson-vt-cpp, from 97 to 91, and comrak, from 93 to 98. The Go version of TinyColor that an AI wrote fell
+from 92 to 79, just below a match.
 
 Both lists were known when these changes were made, so that second result proves less than the first.
 
@@ -153,9 +187,11 @@ names begin with the same word count as one family, so that 40 `@babel` packages
 appears in `pairs.tsv` was left out (`held-out.txt`), which leaves 1,961 families.
 
 Popular packages say little about what a generator writes into every app, or which components everybody copies. So the table also counts
-7,876 small apps from GitHub, at most one for each owner. `apps.txt` lists them, and 37 more that had no code to count. An app can only make a name more common.
+17,607 small apps from GitHub, at most one for each owner. `apps.txt` lists them, and 14 more that had no code to count. What 71 generators and
+boilerplates write counts as eight apps each, because it is in every app that was started with them. `templates.txt` lists them. Files of more
+than 400 lines are left out of both, since they are often copies of libraries. All this can only make a name more common.
 
-The table has 855,056 entries for whatever occurs in four families or apps or more. An entry is 28 bits of a hash and a rough count.
+The table has 808,745 entries: whatever occurs in four families of packages, or in six apps. An entry is 28 bits of a hash and a rough count.
 There is no source code in it.
 
 ## Run it again

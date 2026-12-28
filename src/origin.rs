@@ -1,5 +1,6 @@
 //! What a project says about where it comes from: credits, licence and copyright lines.
 
+use crate::lang::Lang;
 use crate::project::Project;
 use crate::roles::{self, Role};
 use std::collections::HashSet;
@@ -161,6 +162,60 @@ pub fn credits(project: &Project, name: &str) -> (Vec<Credit>, Option<(String, u
     }
     found.sort_by(|a, b| (a.0, &a.1.path, a.1.line).cmp(&(b.0, &b.1.path, b.1.line)));
     (found.into_iter().take(MOST).map(|f| f.1).collect(), named.map(|(_, _, path, line)| (path.to_string(), line)))
+}
+
+/// The first place where the code of `rewrite` imports `original`. A plugin or a client does that, a rewrite hardly ever.
+pub fn imports(rewrite: &Project, original: &Project) -> Option<(String, u32)> {
+    let mut name = name_words(&original.name);
+    if name.len() > 1 && name.last().is_some_and(|n| SUFFIXES.contains(&n.as_str())) {
+        name.pop();
+    }
+    if name.is_empty() || matches!(name.as_slice(), [only] if FORMATS.contains(&only.as_str())) {
+        return None;
+    }
+    let is_name = |parts: &[&str]| {
+        let mut words = Vec::new();
+        parts.iter().take(name.len()).any(|part| {
+            words.extend(name_words(part));
+            words == name
+        })
+    };
+    // A rewrite often has a module of the same name.
+    let has_name = |path: &str| {
+        let parts: Vec<&str> = path.split(['/', '.']).collect();
+        (0..parts.len()).any(|i| is_name(&parts[i..]))
+    };
+    if rewrite.files.iter().any(|f| has_name(&f.path)) {
+        return None;
+    }
+    let owner = owner(&original.name);
+    let is_original = |path: &str| {
+        let parts: Vec<&str> = path.split(['/', '.', ':', '\\']).filter(|p| !p.is_empty()).collect();
+        let starts = |i: usize| i == 0 || matches!(parts[..i], ["com" | "org" | "io" | "net"]) || owner == Some(name_words(parts[i - 1]));
+        !path.starts_with('.') && (0..parts.len()).any(|i| starts(i) && is_name(&parts[i..]))
+    };
+    let known = |lang: &Lang| original.files.iter().any(|f| f.lang.name == lang.name || f.lang.is_script() && lang.is_script());
+    let mut files: Vec<_> = rewrite.files.iter().filter(|f| known(f.lang)).collect();
+    files.sort_by_key(|f| &f.path);
+    files.into_iter().find_map(|f| {
+        let line = f.text.lines().position(|l| imported(l, f.lang.name == "Go").is_some_and(is_original))?;
+        Some((f.path.clone(), line as u32 + 1))
+    })
+}
+
+/// The package that a line of code imports, or the path to it.
+fn imported(line: &str, go: bool) -> Option<&str> {
+    let line = line.trim();
+    let (keyword, rest) = line.split_at(line.find([' ', '\t', '(', '"', '\'', '<']).unwrap_or(line.len()));
+    let rest = match keyword {
+        "import" | "from" | "use" | "using" | "require" | "#include" | "extern" | "library" => rest,
+        "}" if line.contains("from") => rest,
+        // One package on each line, with a name of its own if need be.
+        _ if go && line.ends_with('"') && line.split_whitespace().count() < 3 => line,
+        _ => &line[line.find("require(")?..],
+    };
+    let word = || rest.split([' ', '\t', '(', ';', '<', '>']).find(|w| !matches!(*w, "" | "static" | "crate"));
+    Some(rest.split(['"', '\'']).nth(1).or_else(word)?.trim_start_matches('@'))
 }
 
 /// Where a reader looks first.
@@ -736,6 +791,55 @@ mod tests {
         assert!(!credited("The examples were ported to earcut.", "mapbox/earcut"));
         assert!(!credited("Shapes are converted by earcut.", "mapbox/earcut"));
         assert!(!credited("We ported the benchmark of earcut.", "mapbox/earcut"));
+    }
+
+    #[test]
+    fn knows_what_is_built_on_the_original() {
+        let line = |path: &str, text: &str, name: &str| {
+            let mut original = Project::new(name);
+            original.add(path, b"x = 1\n");
+            imports(&project(&[(path, text)]), &original).map(|(at, line)| format!("{at}:{line}"))
+        };
+        for (path, text, name) in [
+            ("a.py", "import os\nfrom certbot.plugins import dns_common\n", "certbot/certbot"),
+            ("a.py", "\nimport certbot as c\n", "certbot"),
+            ("a.py", "\nfrom plone.restapi.services import Service\n", "plone/plone.restapi"),
+            ("a.py", "\nfrom django_celery_beat import models\n", "celery/django-celery-beat"),
+            ("A.java", "\nimport org.apache.commons.configuration.XMLReader;\n", "apache/commons-configuration"),
+            ("A.java", "\nimport static com.google.gson.Gson.fromJson;\n", "google/gson"),
+            ("a.js", "\nconst render = require('mustache');\n", "janl/mustache.js"),
+            ("a.js", "import {\n} from \"@vue/core\";\n", "vue/core"),
+            ("a.go", "import (\n\tcron \"github.com/robfig/cron/v3\"\n)\n", "robfig/cron"),
+            ("a.rs", "\nuse pulldown_cmark::Parser;\n", "x/pulldown-cmark"),
+            ("a.rb", "\nrequire \"zxing/decode\"\n", "zxing/zxing"),
+            ("a.php", "\nuse Monolog\\Logger;\n", "Seldaek/monolog"),
+            ("a.cpp", "\n#include <zxing/qrcode/QRCode.h>\n", "zxing/zxing"),
+            ("a.cs", "\nusing Newtonsoft.Json;\n", "x/Newtonsoft.Json"),
+        ] {
+            assert_eq!(line(path, text, name), Some(format!("{path}:2")), "{text}");
+        }
+        for (path, text, name) in [
+            // Another package, or a part of one.
+            ("a.py", "import certbot_dns\nfrom certbots import x\n", "certbot/certbot"),
+            ("a.py", "from app.core import x\n", "x/core"),
+            ("a.py", "from .certbot import x\nfrom . import certbot\n", "certbot/certbot"),
+            ("a.js", "import x from './mustache';\nconst y = \"from mustache\";\n", "janl/mustache.js"),
+            // The name of a format can be that of any package.
+            ("a.py", "import json\n", "x/json"),
+            ("a.py", "# import certbot\nx = 'import certbot'\n", "certbot/certbot"),
+            ("a.py", "import x\n", ""),
+        ] {
+            assert_eq!(line(path, text, name), None, "{text}");
+        }
+        // A rewrite often has a module with the name of the original, and it can't import another language.
+        let mut original = Project::new("mapbox/earcut");
+        original.add("src/earcut.js", b"var x = 1;\n");
+        let using = ("app.js", "import earcut from 'earcut';\n");
+        assert!(imports(&project(&[using]), &original).is_some());
+        assert!(imports(&project(&[("app.ts", using.1)]), &original).is_some());
+        assert_eq!(imports(&project(&[using, ("lib/earcut.js", "var y = 1;\n")]), &original), None);
+        assert_eq!(imports(&project(&[using, ("earcut/lib.js", "var y = 1;\n")]), &original), None);
+        assert_eq!(imports(&project(&[("a.py", "import earcut\n")]), &original), None);
     }
 
     #[test]
