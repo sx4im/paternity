@@ -373,7 +373,7 @@ pub async fn load<H: Host>(host: &mut H, source: &Source) -> Result<Project, Str
         project.left_out.add(Why::Unreadable, &opened.files[i].0);
     }
     if project.files.is_empty() {
-        let left_out = project.left_out.shown().words(&str::to_string);
+        let left_out = project.left_out.shown().words(&crate::excerpt::named);
         let left_out = if left_out.is_empty() { left_out } else { format!(" It left out {left_out}.") };
         return Err(format!("There is no source code in {} that paternity compares.{left_out}", clean(&source.text)));
     }

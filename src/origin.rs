@@ -83,18 +83,19 @@ const FORMATS: &[&str] = &[
     "csv",
     "protobuf",
 ];
-/// Modules that come with Node, Python, Ruby or C, and that projects have as a name too.
-const STANDARD: &str = "abc algorithm any argparse array assert ast async_hooks asyncio atexit base64 benchmark binascii bisect bitset \
-    buffer builtins bz2 calendar child_process chrono cluster cmath cmd code codecs collections colorsys complex concurrent configparser \
-    console constants contextlib copy crypto csv ctype ctypes curses dataclasses date datetime decimal dgram diagnostics_channel difflib \
-    digest dis dns domain email enum erb errno errors events fcntl fileinput filesystem fileutils float fnmatch format forwardable \
-    fractions fs ftplib functional functools gc getopt getpass gettext glob graphlib grp gzip hashlib heapq hmac http2 https imaplib \
-    importlib inspect inspector io ipaddress itertools keyword limits linecache list locale logger logging lzma mailbox map marshal math \
-    matrix memory mimetypes mmap module monitor multiprocessing mutex net netrc numbers numeric observer open3 openssl operator optional \
-    optparse os path pathlib pathname perf_hooks pickle pkgutil platform plistlib poplib pprint prime process profile psych pty punycode \
-    pwd querystring queue random ratio re readline repl resource ripper runpy sched secrets select selectors semaphore set setjmp shelve \
-    shlex shutil signal singleton site smtplib socket socketserver span sqlite3 ssl stack stat statistics stdio stdlib stream string \
-    string_decoder strings stringio strscan struct subprocess symtable syntax sys syslog system tarfile telnetlib tempfile termios \
+/// Modules that come with a language, and that projects have as a name too.
+const STANDARD: &str = "abc algorithm android any argparse array assert ast async_hooks asyncio atexit base64 benchmark binascii bisect bit bitset buffer \
+    builtins bz2 calendar child_process chrono cluster cmath cmd code codecs collections colorsys compare complex concepts concurrent \
+    configparser console constants contextlib copy coroutine crypto csv ctype ctypes curses dart dataclasses date datetime decimal dgram \
+    diagnostics_channel difflib digest dis dns domain email enum erb errno errors events expected fcntl fileinput filesystem fileutils \
+    float fnmatch format forwardable foundation fractions fs ftplib functional functools gc generator getopt getpass gettext glob \
+    graphlib grp gzip hashlib heapq hmac http2 https imaplib importlib inspect inspector io ipaddress itertools java javax keyword \
+    kotlin kotlinx limits linecache list locale logger logging lzma mailbox map marshal math matrix mdspan memory mimetypes mmap module \
+    monitor multiprocessing mutex net netrc numbers numeric observer open3 openssl operator optional optparse os path pathlib pathname \
+    perf_hooks pickle pkgutil platform plistlib poplib pprint prime print process profile psych pty punycode pwd querystring queue \
+    random ranges ratio re readline repl resource ripper runpy scala sched secrets select selectors semaphore set setjmp shelve shlex \
+    shutil signal singleton site smtplib socket socketserver span sqlite3 ssl stack stat statistics stdio stdlib stream string \
+    string_decoder stringio strings strscan struct subprocess swift symtable syntax sys syslog system tarfile telnetlib tempfile termios \
     textwrap thread threading threads time timeit timeout timers tkinter tls tmpdir token tokenize tomllib trace traceback tracemalloc \
     tsort tty tuple turtle types typing unicodedata unistd unittest uri url urllib util utility uuid v8 variant vector venv vm warnings \
     wave weakref webbrowser webrick winreg worker_threads wsgiref xmlrpc zipfile zipimport zlib zoneinfo";
@@ -125,7 +126,8 @@ const CLAIMS: &[&str] = &[
 ];
 /// Endings of project names that people leave out.
 const SUFFIXES: &[&str] = &[
-    "js", "ts", "py", "rs", "go", "c", "cc", "cpp", "h", "hpp", "java", "lua", "rb", "php", "net", "cs", "swift", "python", "rust", "lib",
+    "js", "ts", "py", "rs", "go", "c", "cc", "cpp", "h", "hpp", "java", "lua", "rb", "php", "net", "cs", "jl", "swift", "python", "rust",
+    "lib",
 ];
 
 /// Sentences in `project` that say it comes from, or is modelled on, a project called `name`, and the
@@ -215,10 +217,11 @@ pub fn imports(rewrite: &Project, original: &Project) -> Option<(String, u32)> {
     files.sort_by_key(|f| &f.path);
     // A copy that has kept the namespace of the original imports itself.
     let has_namespace = |line: &str| {
-        let name = line.strip_prefix("namespace ").or_else(|| line.strip_prefix("package "));
+        let name = ["namespace ", "package ", "module "].iter().find_map(|word| line.strip_prefix(word));
         name.is_some_and(|n| is_original(n.trim_end_matches([' ', ';', '{'])))
     };
-    if files.iter().any(|f| f.text.lines().any(has_namespace)) {
+    let modules = rewrite.manifests.iter().filter(|m| m.0.ends_with("go.mod")).map(|m| &m.1);
+    if files.iter().map(|f| &f.text).chain(modules).any(|text| text.lines().any(has_namespace)) {
         return None;
     }
     files.into_iter().find_map(|f| {
@@ -243,8 +246,12 @@ fn imported<'a>(line: &'a str, lang: &str) -> Option<(usize, &'a str)> {
     let code = line.trim();
     let (keyword, rest) = code.split_at(code.find([' ', '\t', '(', '"', '\'', '<']).unwrap_or(code.len()));
     let (at, rest) = match keyword {
-        "from" if lang != "Python" && !rest.contains(['"', '\'']) => return None,
-        "import" | "from" | "use" | "using" | "require" | "#include" | "extern" | "library" => (0, rest),
+        "from" if !matches!(lang, "Python" | "Nim") && !rest.contains(['"', '\'']) => return None,
+        "import" | "from" | "require" | "#include" => (0, rest),
+        "use" if matches!(lang, "Rust" | "PHP" | "Perl" | "Elixir") => (0, rest),
+        "using" if matches!(lang, "C#" | "Julia") && !rest.contains(['(', '=']) => (0, rest),
+        "library" if lang == "R" => (0, rest),
+        "extern" if rest.trim_start().starts_with("crate ") => (0, rest),
         "}" if code.contains("from") => (0, rest),
         // One package on each line, with a name of its own if need be.
         _ if lang == "Go" && code.ends_with('"') && code.split_whitespace().count() < 3 => {
@@ -865,8 +872,12 @@ mod tests {
     fn knows_what_is_built_on_the_original() {
         let line = |path: &str, text: &str, name: &str| {
             let mut original = Project::new(name);
-            original.add(path, b"x = 1\n");
-            imports(&project(&[(path, text)]), &original).map(|(at, line)| format!("{at}:{line}"))
+            original.add(if path == "go.mod" { "a.go" } else { path }, b"x = 1\n");
+            let mut files = vec![(path, text)];
+            if path == "go.mod" {
+                files.push(("b.go", "import (\n\t\"github.com/robfig/cron\"\n)\n"));
+            }
+            imports(&project(&files), &original).map(|(at, line)| format!("{at}:{line}"))
         };
         for (path, text, name) in [
             ("a.py", "import os\nfrom certbot.plugins import dns_common\n", "certbot/certbot"),
@@ -883,6 +894,11 @@ mod tests {
             ("a.php", "\nuse Monolog\\Logger;\n", "Seldaek/monolog"),
             ("a.cpp", "\n#include <zxing/qrcode/QRCode.h>\n", "zxing/zxing"),
             ("a.cs", "\nusing Newtonsoft.Json;\n", "x/Newtonsoft.Json"),
+            ("a.rs", "\nextern crate serde;\n", "serde-rs/serde"),
+            ("a.jl", "\nusing Flux\n", "FluxML/Flux.jl"),
+            ("a.r", "\nlibrary(jsonlite)\n", "jeroen/jsonlite"),
+            ("a.pm", "\nuse Moose::Util;\n", "moose/Moose"),
+            ("a.nim", "\nfrom karax import x\n", "karaxnim/karax"),
             ("a.go", "\nimport \"github.com/robfig/cron\"\n", "robfig/cron"),
             ("a.go", "import (\n\t\"github.com/robfig/cron\"\n)\n", "robfig/cron"),
             ("a.js", "f(`${x}`);\nconst render = a || require('mustache');\n", "janl/mustache.js"),
@@ -915,8 +931,18 @@ mod tests {
             ("a.js", "const e = require('events');\n", "browserify/events"),
             ("a.py", "import logging\n", "x/logging"),
             ("a.c", "#include <string.h>\n", "x/string"),
+            ("A.kt", "import android.os.Bundle\nimport kotlin.math.max\n", "nextcloud/android"),
+            ("A.kt", "import android.os.Bundle\nimport kotlin.math.max\n", "JetBrains/kotlin"),
+            ("a.cpp", "#include <expected>\n#include <mdspan>\n", "TartanLlama/expected"),
+            // What imports in one language does something else in another.
+            ("a.cpp", "using earcut = std::vector<int>;\nusing namespace earcut;\n", "mapbox/earcut"),
+            ("a.c", "extern earcut *f();\n", "mapbox/earcut"),
+            ("a.cs", "using (Earcut e = f()) {}\nusing Earcut = A.B;\n", "mapbox/earcut"),
+            ("a.js", "use(earcut);\n", "mapbox/earcut"),
+            ("a.dart", "library mustache;\n", "xxgreg/mustache"),
             // It has kept the namespace of the original.
             ("a.php", "namespace Monolog;\nuse Monolog\\Logger;\n", "Seldaek/monolog"),
+            ("go.mod", "module github.com/robfig/cron/v3\n", "robfig/cron"),
             ("A.java", "package com.google.gson;\nimport com.google.gson.Gson;\n", "google/gson"),
         ] {
             assert_eq!(line(path, text, name), None, "{text}");

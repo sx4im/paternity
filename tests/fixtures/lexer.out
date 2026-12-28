@@ -52,14 +52,20 @@
 2: $a = Str‹it\'s› ; $b = Str‹x {$c}› ; Comment‹ one›
 3: # [ Route ( Str‹/› ) ]
 4: Comment‹ two › = $d
-5: $e = Str‹it's "text"⏎›
-8: $f = Str‹  $g⏎›
+5: $e =
+6: Str‹it's "text"⏎›
+7: ;
+8: $f =
+9: Str‹  $g⏎›
+10: ;
 ==> strings.rb: Ruby
 1: a = Str‹x #{b["y"]} z› b [ Str‹y› ] ; c = Str‹no #{d}› ; e = ; f = ; g = : h ; i . empty? && j!
 2: k = Str‹it's fine› + Str‹a {nested} b› + Str‹plain "x"› + Regex‹/x"/› + Str‹a b› Comment‹ note›
 3: l % ( m ) ; n % w ; o = Num‹5› % ( Num‹2› ) ; p = Str‹bars› ; q = split Regex‹r"› ; s = t / Num‹2› / u ; % - x
-4: v = Str‹  it's # text⏎›
-7: w << X ; y = z Str‹  body⏎›
+4: v = + Str‹after›
+5: Str‹  it's # text⏎›
+7: w << X ; y = z
+8: Str‹  body⏎›
 10: Comment‹⏎it's a comment⏎›
 13: x = Str‹ls #{y}› y
 ==> strings.ex: Elixir
@@ -68,14 +74,17 @@
 ==> quotes.pl: Perl
 1: my $a = Str‹it's {nested}› ; my @ b = Str‹c d› ; $e = ~ Regex‹f"› Str‹g'› ; $h = ~ Regex‹i"› ; $j = ~ Str‹a-z› Str‹A-Z› ;
 2: $k { s } ; $l -> y ( Str‹m› ) ; sub q { Num‹1› } $n = qq Str‹o› ; $p = ~ Regex‹q'› Str‹r"› ; $s = t / Num‹2› / u ; Comment‹ note›
-3: my % y = ( s => Num‹1› , y => Num‹2› ) ; print Str‹it's text⏎›
+3: my % y = ( s => Num‹1› , y => Num‹2› ) ; print , Str‹after› ; @ v = split Regex‹,'› , $w ; $x = $z / / Num‹1› ;
+4: Str‹it's text⏎›
 6: if ( $a ) { Regex‹b"› } $c = ~ Str‹a› Str‹b› ;
 7: Comment‹pod⏎it's text⏎›
 10: $d = Str‹ls 'x'› ; $e = ; $f = Str‹g\"› ;
 ==> quotes.sh: Shell
-1: a = Str‹it\› ; b = Str‹x \" ${c}› Comment‹ note›
-2: echo $ # $ { # d } e # f g $ Str‹it\'s› ; cat Str‹it's text⏎›
-5: cat Str‹	it's "raw"⏎›
+1: a = Str‹it\› ; b = Str‹x \" ${c}› c Comment‹ note›
+2: echo $ # $ { # d } e # f g $ Str‹it\'s› ; cat
+3: Str‹it's text⏎›
+5: cat | h
+6: Str‹	it's "raw"⏎›
 8: i = $ ( ( Num‹1› << Num‹2› ) ) ; Comment‹ two›
 ==> quotes.ps1: PowerShell
 1: $a = Str‹C:\› ; $b = Str‹x `" y› ; $c = ; Comment‹ it's⏎a block ›
@@ -142,7 +151,7 @@
 2: c < - Str‹d\"e› ; f$g ; Num‹1e5L›
 ==> percent.m: MATLAB
 1: Comment‹ one›
-2: a = b * c ; d = it s ; Comment‹⏎›
+2: a = b * c ; d = Str‹it''s› ; Comment‹⏎›
 ==> ids.v: Verilog
 1: module a ; wire [ Num‹7› : Num‹0› ] b = Num‹8› hFF ; Comment‹ one›
 2: Comment‹ two › endmodule

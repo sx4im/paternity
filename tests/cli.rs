@@ -305,7 +305,9 @@ fn a_real_terminal_gets_colors_and_its_width() {
         let command = format!("stty cols 70 rows 24; '{}' '{ORIGINAL}' '{REWRITE}'", env!("CARGO_BIN_EXE_paternity"));
         let mut script = Command::new("script");
         script.args(["-qec", &command, "/dev/null"]).env("TERM", term).env("SHELL", "/bin/sh").stdin(std::process::Stdio::null());
-        ["NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE", "COLUMNS"].iter().for_each(|name| drop(script.env_remove(name)));
+        for name in ["NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE", "COLUMNS"] {
+            script.env_remove(name);
+        }
         script.output().ok().map(|o| o.stdout)
     };
     let Some(out) = run("xterm") else { return eprintln!("script is not installed") };

@@ -945,7 +945,7 @@ pub(crate) mod tests {
             let terminal = crate::term::render(&r, crate::term::Style { color: false, width: 160, full: false });
             assert!(terminal.contains("Not compared in a: 2 test files (test)\n"), "{terminal}");
             assert!(
-                terminal.contains("Not compared in b: 3 bundled files (lib/<b>/venv, vendor), 1 generated file (dist)\n"),
+                terminal.contains("Not compared in b: 3 bundled files (“lib/<b>/venv”, vendor), 1 generated file (dist)\n"),
                 "{terminal}"
             );
             let markdown = crate::markdown::render(&r);
@@ -954,7 +954,7 @@ pub(crate) mod tests {
                 "{markdown}"
             );
             let page = crate::html::render(&r);
-            assert!(page.contains("Not compared: 3 bundled files (lib/&lt;b&gt;/venv, vendor), 1 generated file (dist)."), "{page}");
+            assert!(page.contains("Not compared: 3 bundled files (<code>lib/&lt;b&gt;/venv</code>, <code>vendor</code>), 1 generated file (<code>dist</code>)."), "{page}");
             let json = crate::json::render(&r);
             let place = "\"places\": [\n          {\n            \"name\": \"lib/\\u003cb>/venv\",\n            \"files\": 2\n          }";
             assert!(json.contains(place), "{json}");

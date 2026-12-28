@@ -1,6 +1,7 @@
 //! The versions of one project next to each other: which one was a rewrite made from?
 
 use crate::DISCLAIMER;
+use crate::excerpt::quoted;
 use crate::json::{NOTE, SCHEMA, Value, verdict_id};
 use crate::left_out::LeftOut;
 use crate::lineup::{Mark, Seen};
@@ -205,7 +206,7 @@ impl History {
         if !tried.is_empty() {
             say(&mut out, &tried, 2);
         }
-        let left_out = self.left_out(&str::to_string);
+        let left_out = self.left_out(&crate::excerpt::named);
         left_out.iter().for_each(|line| say(&mut out, line, 2));
         if !left_out.is_empty() {
             out.push('\n');
@@ -287,7 +288,7 @@ fn lower(text: &str) -> String {
 /// Names first, and then a few words of comments and messages.
 fn examples(marks: &[&Mark]) -> Vec<String> {
     let name = |m: &&&Mark| matches!(m.kind, Kind::Name | Kind::Title);
-    let quote = |m: &Mark| if matches!(m.kind, Kind::Name | Kind::Title) { m.text.clone() } else { format!("“{}”", m.text) };
+    let quote = |m: &Mark| if matches!(m.kind, Kind::Name | Kind::Title) { m.text.clone() } else { quoted(&m.text) };
     let mut out: Vec<String> = Vec::new();
     let mut words = 0;
     for m in marks.iter().filter(name).chain(marks.iter().filter(|m| !name(m))) {

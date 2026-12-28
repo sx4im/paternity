@@ -134,6 +134,17 @@ pub fn clean(text: &str) -> String {
     text.chars().map(visible).collect()
 }
 
+/// Foreign text inside of a sentence of ours. It can't close the quotes itself.
+pub fn quoted(text: &str) -> String {
+    format!("“{}”", text.replace(['“', '”'], "\""))
+}
+
+/// The same for a path or a name, which needs quotes only if it could pass for a part of the sentence.
+pub fn named(text: &str) -> String {
+    let harmless = |c: char| c.is_alphanumeric() || "_-./@+:$#~*\u{FFFD}".contains(c);
+    if text.chars().all(harmless) { text.into() } else { quoted(text) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

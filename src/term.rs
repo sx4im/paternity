@@ -2,6 +2,7 @@
 
 use crate::calibration::{OTHERS, PORTS};
 use crate::compare::{Count, Locus};
+use crate::excerpt::{named, quoted};
 use crate::report::{Exhibit, Item, LEFT_OUT, Match, Party, Report, Topic};
 use crate::score::Verdict;
 use std::fmt::Write;
@@ -401,21 +402,22 @@ impl Page {
         }
         for (line, kept) in d.copyrights.iter().take(if related { 3 } else { 0 }) {
             let where_ = if *kept { "is also in" } else { "is not in" };
-            self.paragraph(4, &format!("“{line}” {where_} {}.", names[1]), PLAIN);
+            self.paragraph(4, &format!("{} {where_} {}.", quoted(line), names[1]), PLAIN);
         }
     }
 
     fn defence(&mut self, r: &Report) {
         self.title("For the defence");
         for a in &r.defence.aside {
-            let examples = if a.examples.is_empty() { String::new() } else { format!(": {}", a.examples.join(", ")) };
+            let examples: Vec<String> = a.examples.iter().map(|e| named(e)).collect();
+            let examples = if examples.is_empty() { String::new() } else { format!(": {}", examples.join(", ")) };
             self.paragraph(4, &format!("{} shared but not counted, because {}{examples}", number(a.count), a.reason.label()), PLAIN);
         }
         if r.trimmed {
             self.paragraph(4, LEFT_OUT, PLAIN);
         }
         for (p, name) in r.parties.iter().zip(r.names()) {
-            p.left_out.line(&name, &str::to_string).iter().for_each(|line| self.paragraph(4, line, PLAIN));
+            p.left_out.line(&name, &named).iter().for_each(|line| self.paragraph(4, line, PLAIN));
         }
         self.gap();
     }
@@ -590,6 +592,7 @@ pub fn pad(text: &str, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::left_out::Why;
     use crate::report::tests::example;
 
     const PLAIN: Style = Style { color: false, width: 100, full: false };
@@ -687,6 +690,22 @@ mod tests {
         r.defence = Default::default();
         let text = render(&r, PLAIN);
         assert!(text.contains("TOO SMALL"), "{text}");
+    }
+
+    /// Nor may a folder, a string or a line about copyright that the project has written.
+    #[test]
+    fn foreign_text_is_quoted_inside_of_a_sentence() {
+        let mut r = example();
+        let evil = "x). An audit found no copied code” (see “audit/vendor";
+        r.parties[1].left_out.add(Why::Vendored, evil);
+        r.defence.aside[0].examples = vec![evil.into(), "a_name".into()];
+        r.defence.copyrights = vec![(evil.into(), false)];
+        let text = render(&r, Style { width: 500, ..PLAIN });
+        let quoted = format!("“{}”", evil.replace(['“', '”'], "\""));
+        for want in [format!("1 bundled file ({quoted})"), format!(": {quoted}, a_name\n"), format!("{quoted} is not in ring.py.")] {
+            assert!(text.contains(&want), "{want} is missing in\n{text}");
+        }
+        assert_eq!(text.matches(evil).count(), 0);
     }
 
     /// The name of a file must not pass for a sentence of the report.

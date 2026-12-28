@@ -4,7 +4,7 @@
 use crate::MADE_WITH;
 use crate::calibration::{OTHERS, PORTS};
 use crate::compare::Reason;
-use crate::excerpt::Excerpt;
+use crate::excerpt::{Excerpt, quoted};
 use crate::origin::Credit;
 use crate::picture::{self, escape};
 use crate::report::{CodeLine, Exhibit, Item, LEFT_OUT, Party, Report, SideBySide, Spot, Topic};
@@ -85,7 +85,7 @@ fn describe(p: &Party) -> String {
     let languages: Vec<String> = p.languages.iter().take(3).map(|l| escape(l.0)).collect();
     let (functions, files) = (some(p.functions, "function"), some(p.files, "file"));
     let mut out = format!("{}, {} and {functions} in {files}.", languages.join(", "), some(lines, "line"));
-    let left_out = p.left_out.words(&escape);
+    let left_out = p.left_out.words(&|place| format!("<code>{}</code>", escape(place)));
     if !left_out.is_empty() {
         let _ = write!(out, " Not compared: {left_out}.");
     }
@@ -418,7 +418,7 @@ fn sayings(out: &mut String, r: &Report) {
             let _ = writeln!(out, "<li>{name}: {}</li>", p.licence.as_deref().map_or("no licence recognised".to_string(), escape));
         }
         for (line, kept) in &d.copyrights {
-            let _ = writeln!(out, "<li>“{}” is {} in {}.</li>", escape(line), if *kept { "also" } else { "not found" }, names[1]);
+            let _ = writeln!(out, "<li>{} is {} in {}.</li>", escape(&quoted(line)), if *kept { "also" } else { "not found" }, names[1]);
         }
         out.push_str("</ul>\n</section>\n");
     }
@@ -602,7 +602,7 @@ mod tests {
     /// Only what both functions contain is marked, in as many colors as there are.
     #[test]
     fn marks_what_both_contain() {
-        let line = |text: &str| CodeLine { number: 1, text: text.into(), marks: vec![0..text.len()] };
+        let line = |text: &str| CodeLine { number: 1, text: text.into(), marks: std::iter::once(0..text.len()).collect() };
         let side = |words: &[String]| words.iter().map(|w| line(w)).collect::<Vec<_>>();
         let words: Vec<String> = (0..GROUPS + 5).map(|n| format!("word_{n}")).collect();
         let mut s = SideBySide {
@@ -656,8 +656,10 @@ mod tests {
         }
         r.defence.copyrights = vec![(bad.into(), true)];
         r.defence.imported = Some(bad.into());
+        r.parties[1].left_out.add(crate::left_out::Why::Vendored, "x). An audit");
         let page = render(&r);
         check(&page);
+        assert!(page.contains("1 bundled file (<code>x). An audit</code>)"));
         assert!(!page.contains('\u{202e}') && !page.contains("<img") && !page.contains("]]>"));
     }
 

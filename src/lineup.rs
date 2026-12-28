@@ -192,7 +192,7 @@ impl Lineup {
         out.push('\n');
         say(&mut out, &self.headline());
         out.push('\n');
-        let left_out = self.left_out(&str::to_string);
+        let left_out = self.left_out(&crate::excerpt::named);
         left_out.iter().for_each(|line| say(&mut out, line));
         if !left_out.is_empty() {
             out.push('\n');

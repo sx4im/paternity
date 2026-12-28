@@ -1072,11 +1072,21 @@ impl<'a> Scan<'a> {
             if !apart {
                 continue;
             }
-            let first = (from..k.min(from + 12)).find(|&i| self.is_name(i) && !SKIP.contains(&self.text(i)));
-            let opening = (from..k.min(from + 2)).any(|i| NOT_CODE.contains(&self.text(i)));
-            if let Some(name) = first
+            // MATLAB: `function [y, z] = f(x)`
+            let results = (from..k.min(from + 60)).take_while(|&i| self.text(i) != "(" && self.line(i) == self.line(from));
+            let start = results.filter(|&i| self.lang.name == "MATLAB" && self.text(from) == "function" && self.text(i) == "=").last();
+            let start = start.unwrap_or(from);
+            let first = (start..k.min(start + 12)).find(|&i| self.is_name(i) && !SKIP.contains(&self.text(i)));
+            // A module of Verilog holds the code itself.
+            let opens = |word: &str| NOT_CODE.contains(&word) && !(word == "module" && self.lang.name == "Verilog");
+            let opening = (from..k.min(from + 2)).any(|i| opens(self.text(i)));
+            if let Some(mut name) = first
                 && !opening
             {
+                // Pascal: `function TPool.Swap`
+                while name + 2 < k && self.text(name + 1) == "." && self.is_name(name + 2) {
+                    name += 2;
+                }
                 found.push(self.func(self.text(name), from, from, k - 1));
             }
             from = k;
@@ -1311,6 +1321,24 @@ mod tests {
         assert_eq!(f.iter().map(|f| (f.name.as_str(), f.end_line)).collect::<Vec<_>>(), [("a", 1), ("b", 4)]);
         let f = funcs("Elixir", "def a(x \\\\ 1)\ndef a(x), do: x\n\ndef b(x) when x > 1 do\n  if x do\n    1\n  end\nend\n");
         assert_eq!(f.iter().map(|f| (f.name.as_str(), f.line, f.end_line)).collect::<Vec<_>>(), [("a", 2, 2), ("b", 4, 8)]);
+    }
+
+    /// The word after `function` is not always the name.
+    #[test]
+    fn finds_the_name_in_a_declaration() {
+        for (lang, src, name) in [
+            ("Verilog", "module ring_buffer #(parameter N = 8) (input clk);\n  assign a = b;\nendmodule\n", "ring_buffer"),
+            ("MATLAB", "function y = swap(x)\n  y = x + 1;\nend\n", "swap"),
+            ("MATLAB", "function [y, z] = swap(x)\n  y = x + 1;\nend\n", "swap"),
+            ("MATLAB", "function swap(x)\n  y = x + 1;\nend\n", "swap"),
+            ("Pascal", "function TPool.Swap(x: integer): integer;\nbegin\n  Swap := x + 1;\nend;\n", "Swap"),
+            ("Pascal", "procedure Swap(x: integer);\nbegin\n  x := x + 1;\nend;\n", "Swap"),
+            ("Pascal", "constructor TPool.Make.Inner;\nbegin\n  x := x + 1;\nend;\n", "Inner"),
+            ("SQL", "CREATE FUNCTION public.swap(x int) RETURNS int AS $$\n  SELECT x + 1\n$$;\n", "swap"),
+        ] {
+            assert_eq!(names(lang, src), [name], "{lang}: {src}");
+        }
+        assert!(names("Haskell", "module Data.Ring where\n").is_empty());
     }
 
     #[test]

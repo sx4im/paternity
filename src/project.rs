@@ -365,7 +365,15 @@ pub(crate) fn is_manifest(path: &str) -> bool {
     let file = path.rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
     matches!(
         file.as_str(),
-        "package.json" | "cargo.toml" | "pyproject.toml" | "setup.py" | "setup.cfg" | "composer.json" | "pom.xml" | "pubspec.yaml"
+        "package.json"
+            | "cargo.toml"
+            | "pyproject.toml"
+            | "setup.py"
+            | "setup.cfg"
+            | "composer.json"
+            | "pom.xml"
+            | "pubspec.yaml"
+            | "go.mod"
     ) || [".gemspec", ".nuspec", ".csproj", ".podspec", ".cabal", ".opam"].iter().any(|e| file.ends_with(e))
         || ["license.", "licence.", "copying.", "notice."].iter().any(|s| file.starts_with(s))
 }

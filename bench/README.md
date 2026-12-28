@@ -170,8 +170,8 @@ The numbers above are those of the frozen score. Its constants are still the sam
 | The table of common names counts small apps and what generators write | Unrelated apps built with the same framework got a match, see [above](#small-apps-with-the-same-framework) |
 | Libraries for web pages, CMSIS and the drivers of ST are bundled code wherever they lie | Unrelated pages and firmware contain copies of them |
 | A name that the rewrite only calls doesn't count | It belongs to a library that both use, or to the original itself |
-| More kinds of strings and comments are read correctly, such as text blocks in PowerShell and regexes in Haxe, and Puppet and Lisp files are no longer taken for Pascal and OpenCL | A comparison with Pygments on 7,800 files and a review showed the mistakes |
-| Methods in Pascal, short functions in Julia and functions in variables with a type have their own names | They had none, or that of the type |
+| More kinds of strings and comments are read correctly, such as here-documents in shell scripts, text blocks in PowerShell and regexes in Haxe, and Puppet and Lisp files are no longer taken for Pascal and OpenCL | A comparison with Pygments on 7,800 files and a review showed the mistakes |
+| Functions in MATLAB, methods in Pascal, modules in Verilog, short functions in Julia and functions in variables with a type have their own names | They had none, or that of the type |
 
 Of the 64 pairs, only the two MP4 libraries have another verdict since. They went from 61 to 9. Five ports moved within theirs: from 90 to 93,
 68 to 73, 60 to 44, 45 to 42 and 14 to 17. Among the 180 pairs, no port and no independent pair has another verdict. The ports that moved the

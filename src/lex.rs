@@ -47,6 +47,10 @@ pub fn lex(src: &str, lang: &Lang) -> Vec<Tok> {
         conditions: Vec::new(),
         after_condition: false,
         wasted: 0,
+        texts: Vec::new(),
+        ended: false,
+        // MySQL writes `'it\'s'`, and others `'C:\'`.
+        escapes: lang.name == "SQL" && src.as_bytes().windows(3).any(|w| w[..2] == *b"\\'" && w[2].is_ascii_alphabetic()),
         out: Vec::new(),
     };
     lexer.run();
@@ -68,6 +72,12 @@ struct Lexer<'a> {
     after_condition: bool,
     /// Bytes scanned while looking for a closing mark that was not there. See [`Lexer::gave_up`].
     wasted: usize,
+    /// What begins below this line, as in `cat <<EOF`: start and end of the text, and where the code goes on.
+    texts: Vec<(usize, usize, usize)>,
+    /// Is this below `__END__`?
+    ended: bool,
+    /// Does a backslash escape a quote where one usually doubles it?
+    escapes: bool,
     out: Vec<Tok>,
 }
 
@@ -130,13 +140,22 @@ impl Lexer<'_> {
         if c == b'\n' {
             self.line += 1;
             self.i += 1;
+            for (from, to, next) in std::mem::take(&mut self.texts) {
+                // A string that goes on below the line can get in the way.
+                if from < self.i {
+                    self.wasted += to - from;
+                    continue;
+                }
+                self.advance(from);
+                self.push(Kind::Str, from, to, next);
+            }
             return;
         }
         if c.is_ascii_whitespace() || c == 0 {
             self.i += 1;
             return;
         }
-        if self.markup() || self.comment() || self.character() || self.string(c) || self.number(c) || self.ident(c) {
+        if self.data() || self.markup() || self.comment() || self.character() || self.string(c) || self.number(c) || self.ident(c) {
             return;
         }
         self.punct(c);
@@ -199,7 +218,8 @@ impl Lexer<'_> {
             return true;
         }
         for (open, close) in lang.block {
-            if self.rest().starts_with(open.as_bytes()) {
+            // F#: `List.fold (*) 1`
+            if self.rest().starts_with(open.as_bytes()) && !(lang.name == "F#" && self.rest().starts_with(b"(*)")) {
                 let from = self.i + open.len();
                 // In D, only this kind can be nested.
                 let nested = lang.nested || *open == "/+";
@@ -235,7 +255,11 @@ impl Lexer<'_> {
                     Some(_) => false,
                 }
             }
-            "#" if self.lang.has(SPACED_HASH) => self.i == 0 || self.b[self.i - 1].is_ascii_whitespace(),
+            "#" if self.lang.has(SPACED_HASH) => {
+                self.i == 0 || self.b[self.i - 1].is_ascii_whitespace() || b";()".contains(&self.b[self.i - 1])
+            }
+            // MySQL
+            "#" if self.lang.name == "SQL" => self.line_start() && self.at(self.i + 1) == b' ',
             // PHP attributes: `#[Route]`
             "#" if self.lang.name == "PHP" => self.at(self.i + 1) != b'[',
             // Assembly immediates: `mov r0, #4`
@@ -290,6 +314,24 @@ impl Lexer<'_> {
 
     // ---- strings ----
 
+    /// What a script holds for itself below `__END__`. Perl keeps its documentation there.
+    fn data(&mut self) -> bool {
+        let perl = self.lang.name == "Perl";
+        if !(perl || self.lang.name == "Ruby") || !(self.ended || self.line_start() && self.at(self.i) == b'_') {
+            return false;
+        }
+        let word = self.b[self.i..self.line_end(self.i)].trim_ascii_end();
+        self.ended |= word == b"__END__" || perl && word == b"__DATA__";
+        if !self.ended {
+            return false;
+        }
+        if !(perl && self.at(self.i) == b'=' && self.comment()) {
+            let next = if perl { self.find(self.i, b"\n=").map(|at| at + 1) } else { None };
+            self.advance(next.unwrap_or(self.end));
+        }
+        true
+    }
+
     /// The part of a PHP file that is outside of `<?php … ?>`.
     fn markup(&mut self) -> bool {
         if self.lang.name != "PHP" || !(self.i == 0 || self.rest().starts_with(b"?>")) {
@@ -306,9 +348,10 @@ impl Lexer<'_> {
     }
 
     /// A single character that could be taken for the start of a string:
-    /// `\'` in a shell script, `?"` in Ruby, `$"` in Erlang, `#\"` in Scheme.
+    /// `\'` in a shell script, `{"}` in Tcl, `?"` in Ruby, `$"` in Erlang, `#\"` in Scheme.
     fn character(&mut self) -> bool {
         let lead: &[u8] = match self.lang.name {
+            "Tcl" if self.rest().starts_with(b"{\"}") => b"{",
             "Shell" | "Tcl" | "Clojure" => b"\\",
             "PowerShell" => b"`",
             "Ruby" | "Crystal" | "Elixir" if !self.after_value() && self.at(self.i) == b'?' => b"?",
@@ -334,6 +377,14 @@ impl Lexer<'_> {
         let lang = self.lang;
         match c {
             b'"' | b'\'' if self.triple(c) => true,
+            // Tcl: in `{^"([^"]*)"$}` the quotes are ordinary characters.
+            b'"' if lang.name == "Tcl"
+                && self.i > 0
+                && (self.b[self.i - 1].is_ascii_alphanumeric() || b"[^)]*+?.'_".contains(&self.b[self.i - 1])) =>
+            {
+                self.i += 1;
+                true
+            }
             b'"' => {
                 self.quoted(self.i + 1, b'"', lang.has(MULTILINE), true);
                 true
@@ -345,6 +396,13 @@ impl Lexer<'_> {
                 }
                 Single::Char => {
                     self.char_literal();
+                    true
+                }
+                // `x'` and `x{1}'` turn a matrix around.
+                Single::Nothing
+                    if lang.name == "MATLAB" && !self.after_value() && !(self.i > 0 && b"}'.".contains(&self.b[self.i - 1])) =>
+                {
+                    self.quoted(self.i + 1, b'\'', false, false);
                     true
                 }
                 Single::Nothing => {
@@ -365,7 +423,7 @@ impl Lexer<'_> {
                 true
             }
             // A command: `ls #{path}`. In `def `(command)` it is a name.
-            b'`' if (lang.has(PERCENT) || lang.has(PERL_QUOTES)) && !self.after_def() => {
+            b'`' if matches!(lang.name, "Ruby" | "Crystal" | "Perl" | "PHP" | "Julia" | "CoffeeScript") && !self.after_def() => {
                 self.quoted(self.i + 1, b'`', true, true);
                 true
             }
@@ -386,6 +444,25 @@ impl Lexer<'_> {
                 true
             }
             b'@' if lang.name == "PowerShell" && matches!(self.at(self.i + 1), b'"' | b'\'') => self.here_string(),
+            b'{' if lang.name == "OCaml" => {
+                // `{|text|}` and `{id|text|id}`
+                let size = self.rest()[1..].iter().take_while(|c| c.is_ascii_lowercase() || **c == b'_').count();
+                let bar = self.i + 1 + size;
+                self.at(bar) == b'|' && self.enclosed(bar + 1, &[b"|", &self.b[self.i + 1..bar], b"}"].concat())
+            }
+            b'#' if lang.name == "Swift" => {
+                // `#"text"#`
+                let from = self.i + self.rest().iter().take_while(|c| **c == b'#').count();
+                let quotes = self.b[from..self.end].iter().take_while(|c| **c == b'"').count().min(3);
+                let quotes = if quotes == 2 { 1 } else { quotes };
+                quotes > 0 && self.enclosed(from + quotes, &[&self.b[from..from + quotes], &self.b[self.i..from]].concat())
+            }
+            b'/' if lang.name == "CoffeeScript" && self.rest().starts_with(b"///") => {
+                let from = self.i + 3;
+                let to = self.find(from, b"///").unwrap_or(self.end);
+                self.push(Kind::Regex, from, to, self.letters_from(to + 3));
+                true
+            }
             b'/' if lang.has(REGEX) && self.regex_allowed() => self.regex(),
             b'/' if lang.name == "Haxe" && self.i > 0 && self.b[self.i - 1] == b'~' => self.regex(),
             b'<' if lang.has(HEREDOC) && self.at(self.i + 1) == b'<' => self.heredoc(),
@@ -397,17 +474,35 @@ impl Lexer<'_> {
 
     /// Is this the name of a method, as in `def +`, `:+` and `x.+`?
     fn after_def(&self) -> bool {
-        self.i > 0 && matches!(self.b[self.i - 1], b':' | b'.') || self.b[..self.i].trim_ascii_end().ends_with(b"def")
+        match self.b[..self.i] {
+            _ if !matches!(self.lang.name, "Ruby" | "Crystal") => false,
+            [.., b'.'] | [b':'] => true,
+            // `{a:`ls`}` has a key and a command.
+            [.., before, b':'] => !before.is_ascii_alphanumeric() && !b"_\"')]}".contains(&before),
+            _ => self.b[..self.i].trim_ascii_end().ends_with(b"def"),
+        }
+    }
+
+    /// A string without escapes, if it ends somewhere.
+    fn enclosed(&mut self, from: usize, close: &[u8]) -> bool {
+        let to = if self.gave_up() { None } else { self.find(from, close) };
+        match to {
+            Some(to) => self.push(Kind::Str, from, to, to + close.len()),
+            None => self.wasted += self.end.saturating_sub(from),
+        }
+        to.is_some()
     }
 
     fn triple(&mut self, c: u8) -> bool {
         let flag = if c == b'"' { TRIPLE_DQ } else { TRIPLE_SQ };
-        let marker = [c, c, c];
-        if !self.lang.has(flag) || !self.rest().starts_with(&marker) {
+        if !self.lang.has(flag) || !self.rest().starts_with(&[c; 3]) {
             return false;
         }
-        let from = self.i + 3;
-        let raw = matches!(self.lang.name, "Kotlin" | "Scala" | "C#" | "F#" | "Nim" | "Vala")
+        // C# takes any number of quotes.
+        let more = self.rest()[3..].iter().take_while(|q| **q == c && self.lang.name == "C#").count();
+        let marker = vec![c; 3 + more];
+        let from = self.i + marker.len();
+        let raw = matches!(self.lang.name, "Kotlin" | "Scala" | "C#" | "F#" | "Nim" | "Vala" | "Erlang")
             || (self.lang.name == "Dart" && self.i > 0 && self.b[self.i - 1] == b'r');
         let mut to = from;
         loop {
@@ -424,11 +519,11 @@ impl Lexer<'_> {
             }
         }
         // `"""say "hi""""`: the last three close it.
-        while self.at(to + 3) == c {
+        while self.at(to + marker.len()) == c {
             to += 1;
         }
         let kind = if self.lang.has(DOCSTRING) && self.starts_statement() { Kind::Comment } else { Kind::Str };
-        self.push(kind, from, to, to + 3);
+        self.push(kind, from, to, to + marker.len());
         true
     }
 
@@ -448,12 +543,13 @@ impl Lexer<'_> {
             self.push(Kind::Str, from, to, to + 1);
             return;
         }
-        let opener: &[u8] = match () {
-            () if !interpolate => b"",
-            () if self.lang.has(INTERP_HASH) => b"#{",
-            () if self.lang.has(INTERP_DOLLAR) => b"${",
-            () if self.lang.has(INTERP_SWIFT) => b"\\(",
-            () => b"",
+        let openers: &[&[u8]] = match () {
+            () if !interpolate => &[],
+            () if self.lang.has(INTERP_HASH) => &[b"#{"],
+            () if self.lang.has(INTERP_DOLLAR) => &[b"${"],
+            () if self.lang.has(INTERP_SWIFT) => &[b"\\("],
+            () if matches!(self.lang.name, "Shell" | "PowerShell") => &[b"${", b"$("],
+            () => &[],
         };
         let escape = match self.lang.name {
             "PowerShell" if interpolate => Some(b'`'),
@@ -474,7 +570,7 @@ impl Lexer<'_> {
             if c == b'\n' && !multiline {
                 break;
             }
-            if !opener.is_empty() && self.b[i..self.end].starts_with(opener) {
+            if openers.iter().any(|o| self.b[i..self.end].starts_with(o)) {
                 let inner = i + 2;
                 if let Some(close) = self.code_end(inner, multiline) {
                     code.push((inner, close));
@@ -485,9 +581,9 @@ impl Lexer<'_> {
             // An escaped line break continues the string, also in a file from Windows.
             i += match () {
                 () if Some(c) != escape => 1,
-                () if self.at(i + 1) == b'\r' && self.at(i + 2) == b'\n' => 3,
                 // Haskell goes on after a second backslash.
                 () if self.lang.name == "Haskell" => 2 + self.b[i + 1..self.end].iter().take_while(|c| c.is_ascii_whitespace()).count(),
+                () if self.at(i + 1) == b'\r' && self.at(i + 2) == b'\n' => 3,
                 () => 2,
             };
         }
@@ -516,6 +612,8 @@ impl Lexer<'_> {
                 if self.at(i + 1) != quote {
                     return i;
                 }
+                i += 1;
+            } else if self.escapes && self.b[i] == b'\\' {
                 i += 1;
             } else if self.b[i] == b'\n' && !multiline {
                 return i;
@@ -671,6 +769,8 @@ impl Lexer<'_> {
         match last.kind {
             // Perl's `//` operator reads as two slashes.
             Kind::Punct if text == b")" => self.after_condition,
+            // A statement of its own, below a block.
+            Kind::Punct if text == b"}" && last.line < self.line => self.at(self.i + 1) != b' ',
             Kind::Punct => !matches!(text, b"]" | b"}" | b"<" | b"++" | b"--" | b"/"),
             Kind::Ident if BEFORE_REGEX.contains(&text) => true,
             Kind::Ident if self.lang.has(PERL_QUOTES) => matches!(text, b"split" | b"grep" | b"map"),
@@ -716,43 +816,48 @@ impl Lexer<'_> {
         true
     }
 
-    /// `<<EOF`, `<<-EOF`, `<<~EOF`, `<<"EOF"`, PHP `<<<EOF`.
+    /// `<<EOF`, `<<-EOF`, `<<~EOF`, `<<"EOF"`, PHP `<<<EOF`. The text starts on the next line.
     fn heredoc(&mut self) -> bool {
         if self.gave_up() {
             return false;
         }
         let mut i = self.i + 2;
-        let php = self.at(i) == b'<';
-        if (self.lang.name == "PHP") != php {
+        let (php, shell) = (self.lang.name == "PHP", self.lang.name == "Shell");
+        if (self.at(i) == b'<') != php {
             return false;
         }
         i += usize::from(php);
         let indented = matches!(self.at(i), b'-' | b'~');
         i += usize::from(indented);
-        while php && self.at(i) == b' ' {
-            i += 1;
+        let blank = self.b[i.min(self.end)..self.end].iter().take_while(|c| **c == b' ').count();
+        if php || shell || self.lang.name == "Perl" && matches!(self.at(i + blank), b'"' | b'\'') {
+            i += blank;
         }
         let quote = matches!(self.at(i), b'"' | b'\'').then(|| self.at(i));
-        i += usize::from(quote.is_some());
-        let tag_start = i;
-        while self.at(i).is_ascii_alphanumeric() || self.at(i) == b'_' {
-            i += 1;
-        }
-        let tag = &self.b[tag_start.min(self.end)..i.min(self.end)];
-        // `c << D` is a shift. A tag is quoted, marked with - or ~, or in capitals and glued on.
+        i += usize::from(quote.is_some() || shell && self.at(i) == b'\\');
+        let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || shell && !c.is_ascii_whitespace() && !b"|&;()<>".contains(&c);
+        let size = self.b[i.min(self.end)..self.end].iter().take_while(|c| quote.map_or(word(**c), |q| **c != q && **c != b'\n')).count();
+        let tag = &self.b[i.min(self.end)..][..size];
+        // `c << D` is a shift, except in a shell script. A tag is quoted, marked with - or ~, or in capitals and glued on.
         let plausible = !tag.is_empty()
             && !tag[0].is_ascii_digit()
-            && (quote.is_some() || indented || php || tag.iter().all(|c| c.is_ascii_uppercase() || *c == b'_'));
+            && (quote.is_some() || indented || php || shell || tag.iter().all(|c| c.is_ascii_uppercase() || *c == b'_'));
         if !plausible {
             return false;
         }
-        let from = self.line_end(i) + 1;
+        i += size + usize::from(quote.is_some());
+        let from = self.line_end(self.texts.last().map_or(i, |t| t.2)) + 1;
         let mut at = from;
         while at < self.end {
             let to = self.line_end(at);
-            let line = self.b[at..to].trim_ascii();
-            if line == tag || line.strip_suffix(b";") == Some(tag) {
-                self.push(Kind::Str, from, at, at + (to - at));
+            let line = self.b[at..to].trim_ascii_start();
+            let after = line.strip_prefix(tag);
+            // In PHP, code can follow: `EOT);`
+            let closes =
+                |rest: &[u8]| if php { !rest.first().is_some_and(|c| word(*c)) } else { matches!(rest.trim_ascii_end(), b"" | b";") };
+            if let Some(rest) = after.filter(|rest| closes(rest)) {
+                self.texts.push((from, at, to - rest.len()));
+                self.advance(i);
                 return true;
             }
             at = to + 1;
@@ -1002,6 +1107,20 @@ impl Lexer<'_> {
         }
         if quote == b'#' {
             return false;
+        }
+        if lang.name == "R" && matches!(prefix, b"r" | b"R") {
+            let dashes = self.b[at + 1..self.end].iter().take_while(|c| **c == b'-').count();
+            let open = at + 1 + dashes;
+            let close = match self.at(open) {
+                b'(' => b')',
+                b'[' => b']',
+                b'{' => b'}',
+                _ => return false,
+            };
+            let close = [&[close], &self.b[at + 1..open], &[quote]].concat();
+            let to = self.find(open + 1, &close).unwrap_or(self.end);
+            self.push(Kind::Str, open + 1, to, to + close.len());
+            return true;
         }
         if lang.has(CPP) && quote == b'"' && matches!(prefix, b"R" | b"LR" | b"uR" | b"UR" | b"u8R") {
             let start = at + 1;
@@ -1259,6 +1378,33 @@ mod tests {
         let src = "x = <<~SQL\n  select 1\n  SQL\ny = 2\n";
         assert_eq!(only("Ruby", src, Kind::Str), ["  select 1\n"]);
         assert_eq!(only("Ruby", "a << b\nc << D\nputs 'z'", Kind::Str), ["z"]);
+        assert_eq!(only("Shell", "x=$((1 << n)); f 'z'", Kind::Str), ["z"]);
+        assert_eq!(only("PHP", "<?php $a <<b; f('z');", Kind::Str), ["z"]);
+    }
+
+    /// The text starts on the next line, and what follows the mark is still code.
+    #[test]
+    fn heredocs_leave_the_rest_of_the_line() {
+        for (lang, src, strings, names) in [
+            ("Shell", "cat << 'EOF' | f \"$x\"\nit's\nEOF\ng", &["$x", "it's\n"][..], &["cat", "f", "g"][..]),
+            ("Shell", "cat <<eof >&2\nit's\neof\ng", &["it's\n"], &["cat", "g"]),
+            ("Shell", "cat <<\\EOF\nit's\nEOF\ng", &["it's\n"], &["cat", "g"]),
+            ("Shell", "cat <<- \"EOF\"\n\tit's\n\tEOF\ng", &["\tit's\n"], &["cat", "g"]),
+            ("Shell", "cat <<A - <<B\nit's\nA\nshe's\nB\ng", &["it's\n", "she's\n"], &["cat", "g"]),
+            ("Ruby", "f(<<~A, x) do |y|\n  it's\nA\nend", &["  it's\n"], &["f", "x", "do", "y", "end"]),
+            ("Ruby", "f(<<~A, <<~B)\n  it's\nA\n  she's\nB\ng", &["  it's\n", "  she's\n"], &["f", "g"]),
+            ("Ruby", "f <<~A, 'a\nb'\nit's\nA\n", &["a\nb", "s\nA\n"], &["f", "it"]),
+            ("Perl", "f(<< 'A', $x);\nit's\nA\ng;", &["it's\n"], &["f", "$x", "g"]),
+            ("Perl", "f(<<\"END OF IT\", $x);\nit's\nEND OF IT\ng;", &["it's\n"], &["f", "$x", "g"]),
+            ("PHP", "<?php f(<<<EOT\n  it's\n  EOT, $x); g();", &["  it's\n"], &["f", "$x", "g"]),
+            ("PHP", "<?php f(<<<'EOT'\nEOTS don't\nEOT);\ng();", &["EOTS don't\n"], &["f", "g"]),
+        ] {
+            assert_eq!(only(lang, src, Kind::Str), strings, "{lang}: {src}");
+            assert_eq!(only(lang, src, Kind::Ident), names, "{lang}: {src}");
+        }
+        let toks = lex("f(<<~A, <<~B)\na\nA\nb\nB\ng", by_name("Ruby").unwrap());
+        let lines: Vec<(Kind, u32)> = toks.iter().filter(|t| t.kind != Kind::Punct).map(|t| (t.kind, t.line)).collect();
+        assert_eq!(lines, [(Kind::Ident, 1), (Kind::Str, 2), (Kind::Str, 4), (Kind::Ident, 6)]);
     }
 
     #[test]
@@ -1410,6 +1556,45 @@ mod tests {
             ("Lisp", r#"(setq q ?\")"#),
             ("JavaScript", "if (a) /[`]/.test(a);"),
             ("JavaScript", "while (f(a)) /[`]/.test(a);"),
+            ("Perl", "print \"Date: \".`date`;"),
+            ("Perl", "$x ? 1 :`ls`;"),
+            ("Ruby", "{sha:`git rev-parse HEAD`}"),
+            ("Crystal", "{\"sha\":`git rev-parse HEAD`}"),
+            ("Shell", "cat <<!\nit's\n!"),
+            ("Shell", "cat <<END-OF-FILE;\nit's\nEND-OF-FILE"),
+            ("Shell", r#"x="$(grep '"' f)""#),
+            ("Shell", r#"x="${y:-"a"}""#),
+            ("PowerShell", r#"$x = "$(Get-X "it's")""#),
+            ("F#", "let mul = List.fold (*) 1"),
+            ("Tcl", r#"regsub -all {"} $s {}"#),
+            ("Tcl", r#"regexp {["']} $s"#),
+            ("Tcl", r#"set re {^"([^"]*)"$}"#),
+            ("Tcl", r#"if {$a==" "} { b }"#),
+            ("Shell", "foo;# it's"),
+            ("Shell", "(# it's\n)"),
+            ("SQL", "# it's MySQL"),
+            ("PHP", "<?php $x = `ls 'a\"`;"),
+            ("Julia", "c = `ls 'a\"' $x`"),
+            ("CoffeeScript", "x = `a \"b' c`"),
+            ("Elixir", "x = '''\n it's\n'''"),
+            ("Groovy", r#"def r = /["']/"#),
+            ("Groovy", "if (a =~ /it's/) {}"),
+            ("Vala", r#"var r = /["`]\/*x/;"#),
+            ("C#", "var s = \"\"\"\"\n  a \"\"\" c\n  \"\"\"\";"),
+            ("Swift", "let s = #\"\"\"\n a \"\"\" b\n \"\"\"#"),
+            ("Swift", r###"let s = ##"a "# b"##"###),
+            ("OCaml", r#"let a = {|don't "x|}"#),
+            ("OCaml", r#"let a = {sql|don't "x|}|sql}"#),
+            ("R", r##"x <- r"(["'])""##),
+            ("R", r##"x <- R'--[a]-' "]--'"##),
+            ("SQL", r"insert into a values ('it\'s');"),
+            ("SQL", r"select 'C:\', 'b';"),
+            ("JavaScript", "if (a) {\n}\n/`/.test(s);"),
+            ("CoffeeScript", "x = /// ^ (\"|') # it's\n ///g"),
+            ("Erlang", "-doc \"\"\"\n  one \" two\n  \"\"\"."),
+            ("Haskell", "x = \"a\\\r\n   \\b\""),
+            ("MATLAB", "y = x' * [a', b.', c{1}'];"),
+            ("MATLAB", "disp('it''s \" 5%'), z = 1"),
             ("PHP", "<p>Don't</p>\n<?php"),
             ("PHP", "<?php\nf(); ?>\n<p>Don't</p>\n<?php"),
             ("PHP", "<?php\n// f() ?>\n<p>Don't</p>\n<?php"),
@@ -1429,6 +1614,11 @@ mod tests {
             ("C", "x = a %(b[\"c\"]) % d;", &["c"]),
             ("Haskell", "x = a \\\\ b \"c\"", &["c"]),
             ("Haskell", "x = a `div` b", &[]),
+            ("MATLAB", "x = a' + ['%d ' 'it''s' b']; % c", &["%d ", "it''s"]),
+            ("OCaml", "f {|a \"|} { b with c = \"d\" } {x|e|}|x}", &["a \"", "d", "e|}"]),
+            ("R", "f(r'(a)b)', R\"--{c}-\"}--\", r\"d\")", &["a)b", "c}-\"", "d"]),
+            ("JavaScript", "x = {\n}\n/ 'a' / 2", &["a"]),
+            ("PowerShell", "\"a $(f 'b') c\"", &["a $(f 'b') c", "b"]),
             ("Haxe", "x = a / b[\"c\"] / d;", &["c"]),
             ("Python", r#"x = "\(a)""#, &["\\(a)"]),
             ("PowerShell", "x 'a`' 'b'", &["a`", "b"]),
@@ -1453,6 +1643,17 @@ mod tests {
         assert!(only("Python", r#""\(a)""#, Kind::Ident).is_empty(), "that is Swift");
         // However often there is code in a string, it is read.
         assert_eq!(only("Ruby", &"\"#{a}\"\n".repeat(100), Kind::Ident).len(), 100);
+    }
+
+    #[test]
+    fn nothing_below_the_end_is_code() {
+        let ruby = "a = 1\n__END__\nit's \"data\"\n=begin\nb\n=end\n";
+        assert_eq!(all("Ruby", ruby), all("Ruby", "a = 1\n"));
+        let perl = "$a = 1;\n__DATA__\nit's\n====\n# data\n\n=head1 Doc\n\nIt's text.\n\n=cut\n\nit's\n";
+        assert_eq!(only("Perl", perl, Kind::Comment), ["head1 Doc\n\nIt's text.\n\n"]);
+        assert_eq!((only("Perl", perl, Kind::Ident), only("Perl", perl, Kind::Str)), (vec!["$a".to_string()], vec![]));
+        assert_eq!(only("Python", "x = 1\n__END__\ny = 2", Kind::Ident), ["x", "__END__", "y"]);
+        assert_eq!(only("Ruby", "x = [__END__,\n__END__x]", Kind::Ident).len(), 3);
     }
 
     #[test]
