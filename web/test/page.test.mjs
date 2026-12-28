@@ -216,7 +216,9 @@ test("compares folders without a word to anybody", async (t) => {
   for (const [role, folder] of [["original", "one"], ["rewrite", "two"]]) {
     const picker = page.waitForEvent("filechooser");
     await page.click(`[data-folder=${role}]`);
-    await (await picker).setFiles(join(place, folder));
+    const chooser = await picker;
+    assert.ok(await chooser.element().evaluate((input) => input.isConnected), "the browser may drop an input that is not on the page");
+    await chooser.setFiles(join(place, folder));
     await page.waitForFunction(([r, f]) => document.getElementById(r).value === `./${f}`, [role, folder]);
   }
   await page.click("#go");

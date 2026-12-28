@@ -162,19 +162,23 @@ form.addEventListener("submit", (event) => {
 });
 
 for (const button of document.querySelectorAll("[data-folder]")) {
+  // On the page, because browsers may drop an input that isn't, and then the click does nothing.
+  const picker = Object.assign(document.createElement("input"), { type: "file", webkitdirectory: true, multiple: true, hidden: true });
+  document.body.append(picker);
+  picker.addEventListener("change", () => {
+    const files = [...picker.files];
+    if (files.length === 0) return;
+    const text = `./${files[0].webkitRelativePath.split("/")[0]}`;
+    const other = button.dataset.folder === "original" ? "rewrite" : "original";
+    // Two folders can have the same name.
+    const mine = $(other).value === text ? `${text}/` : text;
+    folders.set(mine, files);
+    $(button.dataset.folder).value = mine;
+    say(`${PLACES[Number(button.dataset.folder === "rewrite")]} is the folder ${text.slice(2)}, with ${files.length} files.`);
+  });
   button.addEventListener("click", () => {
-    const picker = Object.assign(document.createElement("input"), { type: "file", webkitdirectory: true, multiple: true });
-    picker.addEventListener("change", () => {
-      const files = [...picker.files];
-      if (files.length === 0) return;
-      const text = `./${files[0].webkitRelativePath.split("/")[0]}`;
-      const other = button.dataset.folder === "original" ? "rewrite" : "original";
-      // Two folders can have the same name.
-      const mine = $(other).value === text ? `${text}/` : text;
-      folders.set(mine, files);
-      $(button.dataset.folder).value = mine;
-      say(`${PLACES[Number(button.dataset.folder === "rewrite")]} is the folder ${text.slice(2)}, with ${files.length} files.`);
-    });
+    // Otherwise the same folder can't be chosen again after its files have changed.
+    picker.value = "";
     picker.click();
   });
 }
