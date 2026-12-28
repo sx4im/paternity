@@ -1047,7 +1047,7 @@ impl<'a> Scan<'a> {
         if self.text(k) == "@" {
             k += 2;
         }
-        while self.is_name(k) && self.text(k + 1) == "." {
+        while self.is_name(k) && self.text(k + 1) == "." && !self.fresh(k + 2) {
             k += 2;
         }
         let open = if self.text(k + 1) == "{" { self.close(k + 1)? + 1 } else { k + 1 };
@@ -1657,6 +1657,7 @@ mod tests {
             ("F#", "let ``a "),
             ("Fortran", "interface\nend "),
             ("Julia", "@a f("),
+            ("Julia", "a.\n"),
             ("Lisp", "(\n"),
         ] {
             let lang = by_name(lang).unwrap();

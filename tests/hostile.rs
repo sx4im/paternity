@@ -177,6 +177,8 @@ fn reports_hold_no_control_characters_and_no_markup_of_strangers() {
 const ENDINGS: &[&str] = &[
     "c", "py", "js", "ts", "rs", "go", "rb", "java", "cs", "php", "swift", "kt", "lua", "pl", "ex", "hs", "sh", "scala", "dart", "zig",
     "ml", "md", "json", "d.ts", "sql", "r", "jl", "clj", "erl", "f90", "pas", "vue", "html", "css", "yaml", "toml", "lock", "nim", "m",
+    "cc", "mm", "groovy", "gd", "coffee", "cr", "ps1", "tcl", "d", "hx", "as", "vala", "sol", "glsl", "v", "vhd", "proto", "elm", "fs",
+    "lisp", "s",
 ];
 
 /// Files are made of these. One of them again and again is the shape of most attacks on parsers.
@@ -189,6 +191,8 @@ const ATOMS: &[&str] = &[
     "\n#if ", "\n#if a\n#else\n", "\n#endif", "<<A\n", "<<~A\n", "<<<A\n", "0", "0x", "1 ", "1,", "1e", "\t", "\r", "\r\n", "\0", "é", "🎉",
     "if ", "if (", "else ", "for ", "while ", "do ", "do\n", "end\n", "begin ", "function ", "function a() ", "function a() {\n", "def a", "def a:\n",
     " def a\n", "fn a", "fn a() {\n", "class A ", "class A {\n", "struct ", "template<", "return ", "case ", "switch ", "var a = ", "let a = ", "import ",
+    "sub a", "proc a {", "let a x =\n", "let rec ", "member ", "module ", "interface\n", "end a\n", "(defn a", "(define (", "-spec a", "a(b) ->\n", "a x = ",
+    "a :: ", "a <- ", "where ", "@", "operator ", "create function a", "delimiter $$\n", "[a]", "a<b>", "a.b(c)", ";;", ";#", ")#",
     "<script>", "</script>", "<a>", "ported from a. ", "from a ", "a port of ",
 ];
 
