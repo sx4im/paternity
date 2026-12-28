@@ -954,6 +954,9 @@ mod tests {
             ("a.py", "import json\n", "x/json"),
             ("a.py", "# import certbot\nx = 'import certbot'\n", "certbot/certbot"),
             ("a.py", "import x\n", ""),
+            ("a.py", "import yaml\n", "x/yaml"),
+            ("a.py", "from x import a, certbot\n", "certbot/certbot"),
+            ("a.go", "var a = f(\n\t\"github.com/robfig/cron\"\n)\n", "robfig/cron"),
             // Prose and strings.
             ("a.py", "\"\"\"Ported by hand\nfrom certbot by its authors.\n\"\"\"\n", "certbot/certbot"),
             ("a.c", "/* Ported\nfrom zxing by hand. */\n", "zxing/zxing"),

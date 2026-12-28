@@ -460,6 +460,31 @@ mod tests {
         r.marks.iter().filter(|m| m.kind == kind).map(|m| src[m.start as usize..m.end as usize].to_string()).collect()
     }
 
+    #[test]
+    fn tells_a_call_from_a_definition() {
+        for (lang, src, call) in [
+            ("C", "  copy_row(a);", true),
+            ("C", "x = copy_row(a);", true),
+            ("C", "return copy_row(a);", true),
+            ("C", "int copy_row(a);", false),
+            ("C", "copy_row = 1;", false),
+            ("C", "x(copy_row);", false),
+            ("Python", "class copy_row(a):", false),
+            ("Pascal", "function TPool.copy_row(a);", false),
+            ("Pascal", "PROCEDURE TPool.copy_row(a);", false),
+            ("Pascal", "x := f(procedure(a) z.copy_row(b));", true),
+            ("MATLAB", "function y = copy_row(a)", false),
+            ("TypeScript", "copy_row(x: A, y: (z) => B): C;", false),
+            ("TypeScript", "copy_row(x, y(z));", true),
+            ("TypeScript", "x ? copy_row(y) : z", true),
+            ("JavaScript", "copy_row(x): y", true),
+        ] {
+            let r = reading(lang, src);
+            let marks: Vec<_> = r.marks.iter().filter(|m| m.kind == Kind::Name && src[m.start as usize..].starts_with("copy")).collect();
+            assert_eq!(marks.iter().map(|m| m.called).collect::<Vec<_>>(), [call], "{lang}: {src}");
+        }
+    }
+
     const PINNED_NAME: u64 = 5_703_721_206_463_144_126;
     const PINNED_SHAPE: u64 = 7239703709713400244;
 

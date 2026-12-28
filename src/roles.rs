@@ -504,6 +504,7 @@ mod tests {
             ("src/moment.js", Role::Code),
             ("js/jquery.cycle.js", Role::Code),
             ("js/app.js", Role::Code),
+            ("js/a-1.2.js", Role::Code),
             ("migrations/1.2.0.js", Role::Code),
             ("src/tls1.2.py", Role::Code),
             // The licence of a library says whether its author is named. A package that a tool installed says nothing.
