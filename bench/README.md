@@ -173,9 +173,11 @@ The numbers above are those of the frozen score. Its constants are still the sam
 | More kinds of strings and comments are read correctly, such as here-documents in shell scripts, text blocks in PowerShell and regexes in Haxe, and Puppet and Lisp files are no longer taken for Pascal and OpenCL | A comparison with Pygments on 7,800 files and a review showed the mistakes |
 | Functions in MATLAB, methods in Pascal, modules in Verilog, short functions in Julia and functions in variables with a type have their own names | They had none, or that of the type |
 | Functions in Fortran and inside the modules of OCaml and F#, functions of TypeScript that return a list, and short definitions in Lisp, Clojure and Haskell are found | A comparison with ctags on the same files showed that they were missing |
+| Functions in Erlang, Elm, F#, Clojure and SQL have their own names, and what a Fortran interface declares is no function | Every function of Erlang with a type was called `spec`, and the `view` of every program in Elm had the name of its type |
+| Functions after a variable of a class in Cython are found, and so are functions called `map`, `lock` or `when` | The same comparison with ctags |
 
 Of the 64 pairs, two have another verdict since. The two MP4 libraries went from 61 to 9, and the Elixir port of just-bash from 14 to 21,
-which is inconclusive. Four other ports moved within theirs: from 90 to 93, 68 to 77, 60 to 44 and 45 to 22. Among the 180 pairs, no port
+which is inconclusive. Four other ports moved within theirs: from 90 to 93, 68 to 77, 60 to 44 and 45 to 25. Among the 180 pairs, no port
 and no independent pair has another verdict. The ports that moved the most are jieba, from 13 to 19, geojson-vt-cpp, from 97 to 91, and
 comrak, from 93 to 98. The Go version of TinyColor that an AI wrote fell from 92 to 79, just below a match.
 

@@ -43,48 +43,37 @@ const MAX_TAIL: usize = 160;
 const MAX_BACK: usize = 48;
 
 /// Words that look like `name(…) {` but are not functions.
-const CONTROL: &[&str] = &[
-    "if",
-    "for",
-    "while",
-    "switch",
-    "catch",
-    "with",
-    "return",
-    "foreach",
-    "using",
-    "lock",
-    "fixed",
-    "synchronized",
-    "try",
-    "when",
-    "sizeof",
-    "typeof",
-    "alignof",
-    "decltype",
-    "defined",
-    "await",
-    "throw",
-    "new",
-    "else",
-    "do",
-    "elseif",
-    "elsif",
-    "foreach_reverse",
-    "case",
-    "super",
-    "function",
-    "noexcept",
-    "requires",
-    "alignas",
-    "__attribute__",
-    "__declspec",
-    "_Generic",
-    "static_assert",
-];
+fn is_control(lang: &str, word: &str) -> bool {
+    let of_the_language: &[&str] = match lang {
+        "C" | "C++" | "Objective-C" | "Shader" => &[
+            "foreach",
+            "synchronized",
+            "alignof",
+            "alignas",
+            "decltype",
+            "defined",
+            "noexcept",
+            "requires",
+            "static_assert",
+            "_Generic",
+            "__attribute__",
+            "__declspec",
+        ],
+        "C#" => &["using", "lock", "fixed", "foreach", "when"],
+        "D" | "Vala" => &["foreach", "foreach_reverse", "with", "synchronized", "lock", "version", "scope", "debug"],
+        "Java" | "Groovy" => &["synchronized"],
+        "JavaScript" | "Flow" | "TypeScript" => &["with"],
+        _ => &[],
+    };
+    const ALL: &[&str] = &[
+        "if", "for", "while", "switch", "catch", "return", "try", "sizeof", "typeof", "await", "throw", "new", "else", "do", "case",
+        "super", "function",
+    ];
+    ALL.contains(&word) || of_the_language.contains(&word)
+}
 
-/// After `func`, these start a type instead of a name.
-const TYPES: &[&str] = &["func", "fun", "fn", "function", "interface", "struct", "map", "chan"];
+/// After Go's `func(…)`, these start a type instead of a name.
+const TYPES: &[&str] = &["func", "interface", "struct", "map", "chan"];
 
 /// A line that starts with one of these is a new statement, not the rest of a signature.
 const STATEMENT: &[&str] = &[
@@ -464,10 +453,7 @@ impl<'a> Scan<'a> {
             p -= 2;
         }
         let before = p.checked_sub(1).map_or("", |b| self.text(b));
-        if CONTROL.contains(&self.text(last)) || matches!(before, "new" | "record" | "class" | "struct" | "enum" | "interface") {
-            return None;
-        }
-        if self.lang.name == "D" && matches!(self.text(last), "version" | "scope" | "debug") {
+        if is_control(self.lang.name, self.text(last)) || matches!(before, "new" | "record" | "class" | "struct" | "enum" | "interface") {
             return None;
         }
         // Gradle scripts are full of `name(…) { … }` calls.
@@ -526,7 +512,7 @@ impl<'a> Scan<'a> {
             return None;
         }
         let name = match name {
-            Some(n) if TYPES.contains(&self.text(n)) => return None,
+            Some(n) if lang == "Go" && TYPES.contains(&self.text(n)) => return None,
             Some(n) => n,
             None if matches!(self.text(k), "init" | "constructor") => k,
             None if matches!(lang, "Go" | "Rust" | "Zig" | "Swift") => return None,
@@ -835,6 +821,10 @@ impl<'a> Scan<'a> {
         let mut i = k + 1;
         let mut name = None;
         for _ in 0..MAX_TAIL {
+            // Cython: `cdef vector[int] x` declares a variable, and a line below can start a function.
+            if self.text(i) == "class" || self.fresh(i) && self.indent[i] <= self.indent[k] {
+                return None;
+            }
             match self.text(i) {
                 "(" | "[" | "{" => {
                     if self.text(i) == "(" && name.is_none() {
@@ -1388,6 +1378,41 @@ mod tests {
             names("SQL", "CREATE OR REPLACE FUNCTION process(x int) AS\n\ncreate view a as\n\nCREATE TEMP TABLE IF NOT EXISTS b\n"),
             ["process", "a", "b"]
         );
+    }
+
+    /// What is a keyword in one language is a name in another.
+    #[test]
+    fn functions_with_the_names_of_keywords() {
+        for (lang, src, want) in [
+            ("Rust", "fn map<U>(self, mut f: impl FnMut(T) -> U) -> A<U> { }", &["map"][..]),
+            ("JavaScript", "function map(a) { }\nclass A { lock() { } when(b) { with (c) { } } }", &["map", "lock", "when"]),
+            ("Kotlin", "fun map(a: Int) { }\nfun interface A { fun b() { } }", &["map", "b"]),
+            ("Go", "func a() func(int) map[string]int { }\nvar b map[string]func(int) = c", &["a"]),
+            (
+                "Java",
+                "class A { void lock() { synchronized (b) { } } A with(int c) { } void using(int d) { } }",
+                &["lock", "with", "using"],
+            ),
+            ("C++", "void A::lock() { foreach (a, b) { } }\nint fixed(int a) requires (b) { }\n", &["lock", "fixed"]),
+            ("Objective-C", "void lock(void) { @synchronized(self) { } }", &["lock"]),
+            (
+                "C#",
+                "class A { void B() { lock (c) { } using (d) { } fixed (e) { } foreach (f) { } try { } catch (G) when (h) { } } }",
+                &["B"],
+            ),
+            ("D", "void a() { with (b) { } foreach_reverse (c; d) { } version (E) { } scope (exit) { } }", &["a"]),
+            ("Vala", "void a() { lock (b) { } foreach (var c in d) { } }", &["a"]),
+        ] {
+            assert_eq!(names(lang, src), want, "{lang}: {src}");
+        }
+    }
+
+    #[test]
+    fn a_declaration_of_cython_is_no_header() {
+        let src = "cdef vector[int] a\ndef b(x):\n    cdef vector[int] y\n    cdef int z\n    return y\n\ncpdef c(x,\n  y\n):\n    z\ncdef int d(int x) \\\n    except -1:\n    z\ncdef class E(F):\n  pass\n";
+        let found: Vec<_> = funcs("Python", src).into_iter().map(|f| (f.name, f.line, f.end_line)).collect();
+        assert_eq!(found, [("b".into(), 2, 5), ("c".into(), 7, 10), ("d".into(), 11, 13)]);
+        assert_eq!(names("Nim", "proc a(x: int): int\n  {.inline.} =\n  x\nproc b(x: int)\nproc c() =\n  y\n"), ["a", "c"]);
     }
 
     #[test]
