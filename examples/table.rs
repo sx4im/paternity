@@ -28,6 +28,6 @@ fn main() -> std::io::Result<()> {
     }
     let packed = Table::encode(families, &merged);
     let table = Table::parse(&packed).expect("the table reads back");
-    println!("{} markers seen, {} kept, {} bytes", merged.len(), table.len(), packed.len());
+    println!("{} markers seen, {} kept, {} bytes", merged.len(), table.markers(), packed.len());
     std::fs::write(out, packed)
 }

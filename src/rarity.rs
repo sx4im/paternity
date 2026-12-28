@@ -102,12 +102,8 @@ impl Table {
     }
 
     /// How many markers are common enough to be listed.
-    pub fn len(&self) -> usize {
+    pub fn markers(&self) -> usize {
         self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
     }
 
     /// How surprising it is to meet this marker, in bits: 10 means one family in a thousand has it.
