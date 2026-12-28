@@ -431,6 +431,11 @@ mod tests {
             assert!(p.public_names.contains(&hash(Kind::Name, name)), "{name}");
         }
         assert!(!p.public_names.contains(&hash(Kind::Name, "hidden_helper")));
+        // Only headers are published, and only those in this folder.
+        let p =
+            project(&[("include/api.c", "int from_source;"), ("src/api.h", "int from_inside;"), ("include/x/api.hpp", "int from_header;")]);
+        let known = |name: &str| p.public_names.contains(&hash(Kind::Name, name));
+        assert_eq!([known("from_source"), known("from_inside"), known("from_header")], [false, false, true]);
     }
 
     #[test]
@@ -455,6 +460,12 @@ mod tests {
         // So do those that stand alone.
         let alone: Vec<_> = files.iter().filter(|f| f.0.ends_with(".d.ts")).cloned().collect();
         assert_eq!(public(&alone, "parser_step_inside"), (true, 7, 0));
+        // Half of all is enough, and less is not.
+        for (more, left) in [(5, 6), (6, 0)] {
+            let others = (0..more).map(|n| (format!("types/other{n}.d.ts"), format!("export function other{n}Entry(): void;")));
+            let all: Vec<_> = files.iter().cloned().chain(others).collect();
+            assert_eq!(public(&all, "parser_step_inside").2, left, "{more}");
+        }
     }
 
     #[test]
@@ -470,6 +481,12 @@ mod tests {
         assert!(!known("ring/doc.go", go, "keep_spare"));
         let block = "/*\nPackage ring has PruneChain.\n*/\npackage ring\n\nvar a = 1\n";
         assert!(known("ring/ring.go", block, "prune_chain"));
+        let long = "/*\nPackage ring has PruneChain.\n\nThere is more.\n*/\npackage ring\n";
+        assert!(known("ring/ring.go", long, "prune_chain"));
+        let both = "/* Licence of paperHolder. */\n\n// Package ring has PruneChain.\npackage ring\n";
+        assert!(known("ring/ring.go", both, "prune_chain") && !known("ring/ring.go", both, "paper_holder"));
+        let java = "/** Start with {@code PruneChain}. */\npackage org.ring;\n";
+        assert!(known("org/ring/package-info.java", java, "prune_chain") && !known("org/ring/Ring.java", java, "prune_chain"));
         let rust = "//! Call `prune_chain` first.\n\n// But keep_spare is inside.\nfn keep_spare() {}\n";
         assert!(known("src/lib.rs", rust, "prune_chain") && !known("src/lib.rs", rust, "keep_spare"));
         assert!(!known("src/inside.rs", rust, "prune_chain"));
@@ -577,6 +594,7 @@ mod tests {
             assert!(!wants(path, 100), "{path}");
         }
         assert!(!wants("src/table.c", MAX_FILE as u64 + 1));
+        assert!(is_manifest("a/LICENSE.MIT") && is_manifest("x.gemspec") && !is_manifest("licences.c") && !is_manifest("a.json"));
         // The project notes what it does not read.
         let mut p = project(&[]);
         for (path, size) in [("a.png", 9), ("node_modules/a.js", 9), ("x.min.js", 9), ("src/big.c", MAX_FILE as u64 + 1)] {
@@ -591,9 +609,11 @@ mod tests {
         p.add_spec("rfc.html", b"<p>The <code>sealed_frame_header</code> must be<br>sent before any other frame.</p>");
         p.add_spec("grammar.ebnf", b"rule = window_update_size ;");
         p.add_spec("logo.png", b"\x89PNG\0\0\0");
-        assert_eq!(p.prose.len(), 2);
+        p.add_spec("rules.html", b"<p>If count < lower_bound_words and size > upper_bound_words, stop.</p>");
+        assert_eq!(p.prose.len(), 3);
         let has = |n: &str| p.public_names.contains(&marks::hash(Kind::Name, &words::canonical(n).unwrap()));
         assert!(has("sealedFrameHeader") && has("window_update_size") && !has("code"));
+        assert!(has("lower_bound_words") && has("upper_bound_words"));
         assert!(p.public_words.contains("must be sent before any other frame"), "{}", p.public_words);
     }
 }
