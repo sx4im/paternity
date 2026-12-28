@@ -281,8 +281,14 @@ impl Lexer<'_> {
             "#" if self.lang.has(SPACED_HASH) => {
                 let before = if self.i == 0 { b' ' } else { self.b[self.i - 1] };
                 // zsh has `(#i)` and `${(M)#x}`, and `case` has `a)# comment`.
-                let word = || self.b[..self.i].iter().rev().take(40).take_while(|c| !c.is_ascii_whitespace());
-                let alone = self.at(self.i + 1) == b' ' || before == b';' || before == b')' && !word().any(|c| *c == b'(');
+                let paired = || {
+                    let mut depth = 0;
+                    self.b[..self.i].iter().rev().take(200).take_while(|c| **c != b'\n').any(|c| {
+                        depth += i32::from(*c == b')') - i32::from(*c == b'(');
+                        depth == 0
+                    })
+                };
+                let alone = self.at(self.i + 1) == b' ' || before == b';' || before == b')' && !paired();
                 before.is_ascii_whitespace() || b";()".contains(&before) && alone
             }
             // MySQL
@@ -1687,6 +1693,20 @@ mod tests {
             ("C++", "[[nodiscard]] int f(); g(\"a\");", &["a"][..]),
             ("C", "x = 1 <<N;\nf(\"a\");\nN\n", &["a"]),
             ("C", "x = a %(b[\"c\"]) % d;", &["c"]),
+            ("Ruby", "a { |b| c }\nd {|e| \"f\" }\ng {|h|}", &["f"]),
+            ("JavaScript", "@\"a\"\nx = {|y: 'b'|}", &["a", "b"]),
+            ("Kotlin", "#\"a\" + \"b\"#", &["a", "b"]),
+            ("Rust", "x!{#\"a\" + \"b\"#}", &["a", "b"]),
+            ("Rust", "x?\"a\" $\"b\"", &["a", "b"]),
+            ("PHP", "<?php f($\"a\");", &["a"]),
+            ("Perl", "print \"a\";\n__END__\n\"b\"\n=pod\n\n\"c\"\n\n=cut\n\"d\"\n", &["a"]),
+            ("Perl", "print \"a\";\n__DATA__\n\"b\"\n", &["a"]),
+            ("Ruby", "puts \"a\"\n__END__\n\"b\"\n", &["a"]),
+            ("Ruby", "x = __END__ + \"b\"\n__END__x\n\"c\"", &["b", "c"]),
+            ("Python", "print(\"a\")\n__END__\n\"b\"\n", &["a", "b"]),
+            ("Shell", "echo $(a b)#\"c\" (d)# \"e\"", &["c"]),
+            ("Shell", "a(b(c))#\"d\"\n e f(g) \\\nh)#\"i\"\necho $( \\\n j)#\"k", &["d"]),
+            ("Lua", "x = [==[a]=]b]==] .. [[c]] .. d[e[1]] .. [=f .. 'g'", &["a]=]b", "c", "g"]),
             ("Haskell", "x = a \\\\ b \"c\"", &["c"]),
             ("Haskell", "x = a `div` b", &[]),
             ("MATLAB", "x = a' + ['%d ' 'it''s' b']; % c", &["%d ", "it''s"]),
