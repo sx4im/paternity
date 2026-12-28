@@ -28,6 +28,8 @@ pub fn functions(src: &str, toks: &[Tok], lang: &Lang) -> Vec<Func> {
         Blocks::Indent => scan.indented(),
         Blocks::End if lang.name == "Lua" => scan.lua(),
         Blocks::End => scan.ended(),
+        Blocks::Paragraphs if lang.name == "Fortran" => scan.fortran(),
+        Blocks::Paragraphs if matches!(lang.name, "OCaml" | "F#") => scan.indented(),
         Blocks::Paragraphs => scan.paragraphs(),
     };
     found.sort_by_key(|f| f.start);
@@ -369,7 +371,7 @@ impl<'a> Scan<'a> {
     /// The function introduced at `k`: its name, where it starts, and its body.
     fn introduced(&self, k: usize, style: &Style, ends: &[usize]) -> Option<(&'a str, usize, usize, usize)> {
         let word = self.text(k);
-        if style.words.contains(&word) {
+        if style.words.iter().any(|w| *w == word || self.lang.name == "PowerShell" && w.eq_ignore_ascii_case(word)) {
             return self.by_word(k, style, ends);
         }
         let script = self.lang.is_script();
@@ -385,9 +387,15 @@ impl<'a> Scan<'a> {
                     let name = self.assigned(k, self.text(from) == "{")?;
                     return arrow.then_some((self.text(name), name, from, to));
                 }
-                let (name, last) = named?;
-                if self.lang.name == "Shell" && !(close == k + 1 && self.fresh(name)) {
-                    return None;
+                let (mut name, last) = named?;
+                if self.lang.name == "Shell" {
+                    // `my-app()` is several tokens.
+                    while name > 0 && self.touches(name - 1) && self.text(name - 1) != ")" {
+                        name -= 1;
+                    }
+                    if close > k + 1 || !self.fresh(name) {
+                        return None;
+                    }
                 }
                 let (from, to) = self.body(close + 1, style, ends)?;
                 if script && self.text(from.checked_sub(1)?) == "=>" {
@@ -427,6 +435,11 @@ impl<'a> Scan<'a> {
     fn span(&self, a: usize, b: usize) -> &'a str {
         let (from, to) = (self.toks[self.code[a]].start, self.toks[self.code[b]].end);
         self.src.get(from as usize..to as usize).unwrap_or("")
+    }
+
+    /// Whether there is nothing between the code token `k` and the next one.
+    fn touches(&self, k: usize) -> bool {
+        self.toks[self.code[k]].end == self.toks[self.code[k + 1]].start
     }
 
     /// The name before a parameter list that starts after `p`, as its first and last
@@ -474,7 +487,7 @@ impl<'a> Scan<'a> {
             let body = if self.text(close + 1) == "{" && !self.fresh(close + 1) { close + 1 } else { open };
             // `::ns::name` is one word.
             let mut name = k + 1;
-            while name + 1 < open && self.toks[self.code[name]].end == self.toks[self.code[name + 1]].start {
+            while name + 1 < open && self.touches(name) {
                 name += 1;
             }
             return self.is_name(name).then_some((self.text(name), k, body, self.close(body)?));
@@ -496,7 +509,10 @@ impl<'a> Scan<'a> {
                 if !(self.is_name(i) && matches!(self.text(i + 1), "(" | "[")) {
                     return None;
                 }
-            } else if matches!(t, "." | "*" | "&" | "?" | "::" | ":" | "!" | "-" | "$" | "'") && lang != "Rust" {
+            } else if matches!(t, "." | "*" | "&" | "?" | "::" | ":" | "!" | "-" | "$" | "'")
+                && lang != "Rust"
+                && !(lang == "Scala" && t == ":")
+            {
                 i += 1;
             } else {
                 break;
@@ -517,7 +533,7 @@ impl<'a> Scan<'a> {
             i = self.close(i)? + 1;
         }
         let (from, to) = self.body(i, style, ends)?;
-        if lang == "PowerShell" && name > k {
+        if matches!(lang, "PowerShell" | "Shell") && name > k {
             // `Get-Thing` is three tokens.
             return Some((self.span(k + 1, name), k, from, to));
         }
@@ -771,7 +787,8 @@ impl<'a> Scan<'a> {
         // Lines before this token are inside brackets, so they continue the line above.
         let mut inside = 0;
         while k < self.len() {
-            if self.fresh(k) && k >= inside {
+            // OCaml: `| A -> …` may stand below the `let` that it belongs to.
+            if self.fresh(k) && k >= inside && self.text(k) != "|" {
                 indent = self.indent[k];
                 while let Some(f) = open.pop_if(|f| f.indent >= indent) {
                     if k > f.from {
@@ -783,7 +800,11 @@ impl<'a> Scan<'a> {
                 inside = self.close(k).map_or(k, |c| c + 1);
             }
             if k >= skip {
-                let header = if self.lang.name == "CoffeeScript" { self.arrow_header(k) } else { self.header(k, words) };
+                let header = match self.lang.name {
+                    "CoffeeScript" => self.arrow_header(k),
+                    "OCaml" | "F#" => self.binding(k),
+                    _ => self.header(k, words),
+                };
                 if let Some((name, start, from)) = header {
                     open.push(Open { name, start, from, indent });
                     skip = from;
@@ -829,6 +850,31 @@ impl<'a> Scan<'a> {
             name -= 1;
         }
         (name > k && matches!(self.text(i), ":" | "=")).then(|| (self.text(name), k, i + 1))
+    }
+
+    /// OCaml and F#: `let f x = …`, `let f = function …` and `member this.F(x) = …`.
+    fn binding(&self, k: usize) -> Option<(&'a str, usize, usize)> {
+        let mut i = k + usize::from(self.text(k) == "static");
+        if !self.fresh(k) || !matches!(self.text(i), "let" | "and" | "member" | "override" | "default" | "method") {
+            return None;
+        }
+        i += 1;
+        while matches!(self.text(i), "rec" | "inline" | "private" | "internal" | "mutable") || self.text(i + 1) == "." {
+            i += if self.text(i + 1) == "." { 2 } else { 1 };
+        }
+        let mut equals = i + 1;
+        for _ in 0..MAX_TAIL {
+            match self.text(equals) {
+                "(" | "[" | "{" => equals = self.close(equals)?,
+                "=" => break,
+                "in" | "" => return None,
+                _ => {}
+            }
+            equals += 1;
+        }
+        // `let x = 1` is no function.
+        let value = matches!(self.text(i + 1), "=" | ":" | ",") && !matches!(self.text(equals + 1), "fun" | "function");
+        (self.is_name(i) && self.text(equals) == "=" && !value).then(|| (self.text(i), k, equals + 1))
     }
 
     /// CoffeeScript: `name = (x) -> …`.
@@ -979,12 +1025,16 @@ impl<'a> Scan<'a> {
         found
     }
 
-    /// Julia: `f(x) = x + 1` and `Base.show(io, x::T) where T = …`. Gives the name and the `=`.
+    /// Julia: `f(x) = x + 1`, `@inline f(x) = …` and `Base.show(io, x::T) where T = …`. Gives the name and the `=`.
     fn short_form(&self, mut k: usize) -> Option<(usize, usize)> {
+        if self.text(k) == "@" {
+            k += 2;
+        }
         while self.is_name(k) && self.text(k + 1) == "." {
             k += 2;
         }
-        let after = self.close(k + 1).filter(|_| self.is_name(k) && self.text(k + 1) == "(")? + 1;
+        let open = if self.text(k + 1) == "{" { self.close(k + 1)? + 1 } else { k + 1 };
+        let after = self.close(open).filter(|_| self.is_name(k) && self.text(open) == "(")? + 1;
         if !matches!(self.text(after), "=" | "::" | "where") {
             return None;
         }
@@ -994,7 +1044,27 @@ impl<'a> Scan<'a> {
 
     // ---- everything else ----
 
-    /// One "function" per definition at the left margin, as split by blank lines.
+    /// Fortran: from `subroutine f` to its `end`. Capital letters make no difference.
+    fn fortran(&self) -> Vec<Func> {
+        let unit = |k: usize| ["subroutine", "function"].iter().any(|w| self.text(k).eq_ignore_ascii_case(w));
+        let end = |k: usize| self.text(k).eq_ignore_ascii_case("end");
+        let mut found = Vec::new();
+        let mut open = Vec::new();
+        for k in 0..self.len() {
+            if unit(k) && self.is_name(k + 1) && !self.fresh(k + 1) && !(k > 0 && end(k - 1)) {
+                open.push(k);
+            } else if end(k)
+                && self.fresh(k)
+                && (k + 1 == self.len() || self.fresh(k + 1) || unit(k + 1))
+                && let Some(start) = open.pop()
+            {
+                found.push(self.func(self.text(start + 1), start, start + 2, k));
+            }
+        }
+        found
+    }
+
+    /// One "function" per definition at the left margin, as split by blank lines or by the way a definition starts.
     fn paragraphs(&self) -> Vec<Func> {
         const SKIP: &[&str] = &[
             "defun",
@@ -1049,35 +1119,54 @@ impl<'a> Scan<'a> {
             "module",
             "entity",
             "architecture",
+            "package",
             "process",
             "define*",
-            "CREATE",
-            "OR",
-            "REPLACE",
-            "FUNCTION",
-            "PROCEDURE",
-            "TABLE",
-            "VIEW",
             "globl",
             "global",
             "text",
             "align",
             "section",
         ];
-        const NOT_CODE: &[&str] =
-            &["import", "open", "module", "use", "using", "uses", "include", "ns", "require", "in-package", "program", "unit"];
+        const NOT_CODE: &[&str] = &[
+            "import",
+            "open",
+            "module",
+            "use",
+            "using",
+            "uses",
+            "include",
+            "ns",
+            "require",
+            "in-package",
+            "program",
+            "unit",
+            "library",
+            "timescale",
+            "end",
+            "endmodule",
+        ];
+        let capitals = matches!(self.lang.name, "SQL" | "VHDL" | "Pascal");
+        let skip = |word: &str| SKIP.iter().any(|w| *w == word || capitals && w.eq_ignore_ascii_case(word));
         let mut found = Vec::new();
         let mut from = 0;
         for k in 1..=self.len() {
-            let apart = k == self.len() || (self.indent[k] == 0 && self.line(k) > self.last_line[k - 1] + 1);
-            if !apart {
+            let defines = || match self.lang.name {
+                "Verilog" => self.text(k) == "module",
+                "VHDL" => ["entity", "architecture", "package"].iter().any(|w| w.eq_ignore_ascii_case(self.text(k))),
+                "Lisp" | "Clojure" => self.text(k) == "(",
+                "Haskell" => self.text(k + 1) == "::",
+                "Elm" => self.text(k + 1) == ":",
+                _ => false,
+            };
+            if k < self.len() && !(self.indent[k] == 0 && (self.line(k) > self.last_line[k - 1] + 1 || defines())) {
                 continue;
             }
             // MATLAB: `function [y, z] = f(x)`
             let results = (from..k.min(from + 60)).take_while(|&i| self.text(i) != "(" && self.line(i) == self.line(from));
             let start = results.filter(|&i| self.lang.name == "MATLAB" && self.text(from) == "function" && self.text(i) == "=").last();
             let start = start.unwrap_or(from);
-            let first = (start..k.min(start + 12)).find(|&i| self.is_name(i) && !SKIP.contains(&self.text(i)));
+            let first = (start..k.min(start + 12)).find(|&i| self.is_name(i) && !skip(self.text(i)));
             // A module of Verilog holds the code itself.
             let opens = |word: &str| NOT_CODE.contains(&word) && !(word == "module" && self.lang.name == "Verilog");
             let opening = (from..k.min(from + 2)).any(|i| opens(self.text(i)));
@@ -1227,11 +1316,13 @@ mod tests {
         assert_eq!(names("Julia", "function f(x)\n  x\nend\n"), ["f"]);
         let src = "f(x) = x + 1\ng(x)::Int = begin\n  x\nend\nBase.show(io, x::T) where T = print(io, x)\nh(x)\ni(x) == 3\nj = k(x)\n";
         assert_eq!(names("Julia", src), ["f", "g", "show"]);
+        assert_eq!(names("Julia", "@inline f(x) = x + 1\nV{T}(x) where {T} = new(x)\n@test g(x) == 1\n"), ["f", "V"]);
     }
 
     #[test]
     fn shell_perl_and_r() {
         assert_eq!(names("Shell", "foo() {\n  echo\n}\nfunction bar {\n  echo\n}\n"), ["foo", "bar"]);
+        assert_eq!(names("Shell", "x a-b() { c; }\na-b.c() {\n  echo\n}\nfunction d-e {\n  echo\n}\n"), ["a-b.c", "d-e"]);
         assert_eq!(names("Perl", "sub foo { my $x = shift; }\nsub bar($x) { }\n"), ["foo", "bar"]);
         assert_eq!(names("R", "foo <- function(x, y = 2) {\n  x\n}\nbar = function(x) { x }\n"), ["foo", "bar"]);
     }
@@ -1242,6 +1333,30 @@ mod tests {
         assert_eq!(names("Haskell", src), ["foo", "bar"]);
         let src = "(defun parse-label (x)\n  (car x))\n\n(define (other y) y)\n";
         assert_eq!(names("Lisp", src), ["parse-label", "other"]);
+        // Short definitions often follow each other without a blank line.
+        assert_eq!(names("Lisp", "(define (a x) x)\n(define (b x)\n  (c x))\n"), ["a", "b"]);
+        assert_eq!(names("Clojure", "(defn a [x] x)\n(defn- b [x]\n (c x))\n"), ["a", "b"]);
+        assert_eq!(names("Haskell", "a :: Int\na = 1\nb :: Int -> Int\nb x = c x\n  where c = a\n"), ["a", "b"]);
+        assert_eq!(names("Elm", "a : Int\na = 1\nb : Int -> Int\nb x = x\n"), ["a", "b"]);
+    }
+
+    #[test]
+    fn ocaml_and_fsharp_by_indentation() {
+        let src = "let a x = x\nlet rec b = function\n| 1 -> 2\n| x ->\n  let c = x in\n  let go ~y:z = z in\n  d c\nand e (x : t) : t = b x\n\nlet table = [1; 2]\nlet f, g = h i\nlet j : t -> t = fun x -> x\nmodule M = struct\n  type t = int\n  let k ?(l = 1) () =\n    l\n  class m = object\n    method n o = o\n  end\nend\nlet () = a 1\n";
+        assert_eq!(names("OCaml", src), ["a", "b", "go", "e", "j", "k", "n"]);
+        assert_eq!(funcs("OCaml", src)[1].end_line, 7);
+        let src = "namespace A\n[<RequireQualifiedAccess>]\nmodule B =\n  let inline private a<'t> (x: 't) : int =\n    let b = x\n    c b\n  type D(e: int) =\n    let mutable f = e\n    member this.G(x) = x\n    static member H x =\n      x\n      |> a\n    override _.ToString() = \"\"\n  let i = [ 1\n            2 ]\n";
+        assert_eq!(names("F#", src), ["a", "G", "H", "ToString"]);
+        assert_eq!(funcs("F#", src)[2].end_line, 12);
+    }
+
+    #[test]
+    fn fortran_with_and_without_modules() {
+        let src = "module m\ncontains\n  pure subroutine a(x)\n    if (x) then\n    end if\n  end subroutine a\n  REAL FUNCTION b(x) result(y)\n    interface\n      subroutine c(z)\n      end subroutine\n    end interface\n    y = x\n  END FUNCTION\nend module\nsubroutine d\n  x = 1\nend\nprogram p\n  call a(1)\nend program\n";
+        assert_eq!(names("Fortran", src), ["a", "b", "c", "d"]);
+        let lines: Vec<_> = funcs("Fortran", src).iter().map(|f| (f.line, f.end_line)).collect();
+        assert_eq!(lines, [(3, 6), (7, 13), (9, 10), (15, 17)]);
+        assert!(names("Fortran", "end function\nend\nfunction\nend\nfunction").is_empty());
     }
 
     #[test]
@@ -1306,7 +1421,7 @@ mod tests {
             ),
             ["constructor", "b", "c"]
         );
-        assert_eq!(names("PowerShell", "function Get-Thing {\n  param($x)\n}\nfunction Foo($y) { }\n"), ["Get-Thing", "Foo"]);
+        assert_eq!(names("PowerShell", "function Get-Thing {\n  param($x)\n}\nFunction Foo($y) { }\n"), ["Get-Thing", "Foo"]);
         assert_eq!(names("Tcl", "proc greet {name} {\n  puts $name\n}\nproc noargs args {\n  x\n}\n"), ["greet", "noargs"]);
         assert_eq!(names("Groovy", "def a(x) { b(x) { y() } }\ntask c(type: Copy) { from 'x' }\nvoid d() { }\n"), ["a", "c", "d"]);
         assert_eq!(names("Haxe", "class A { public function new() { } static function b(x:Int):Map<String,Int> { } }"), ["new", "b"]);
@@ -1346,6 +1461,9 @@ mod tests {
             assert_eq!(names(lang, src), [name], "{lang}: {src}");
         }
         assert!(names("Haskell", "module Data.Ring where\n").is_empty());
+        assert_eq!(names("Verilog", "`timescale 1ns/1ps\nmodule a(b);\n  c;\n\nendmodule\n"), ["a"]);
+        assert_eq!(names("VHDL", "library ieee;\nuse ieee.b;\nENTITY a is\n  b;\nend a;\n\nend;\n"), ["a"]);
+        assert_eq!(names("Scala", "override def a: String = b\ndef c[T](d: T): List[T] = { d }\n"), ["a", "c"]);
     }
 
     #[test]
@@ -1435,6 +1553,15 @@ mod tests {
             ("Lua", "function f("),
             ("R", "f<-function("),
             ("Swift", "func f()->"),
+            ("Shell", "a()"),
+            ("Shell", "function a-"),
+            ("PowerShell", "function a-"),
+            ("Fortran", "function a\n"),
+            ("OCaml", "let f x=\n"),
+            ("F#", "let f("),
+            ("F#", "a.b."),
+            ("Julia", "@a f("),
+            ("Lisp", "(\n"),
         ] {
             let lang = by_name(lang).unwrap();
             let src = piece.repeat(200_000 / piece.len());

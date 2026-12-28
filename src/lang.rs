@@ -105,11 +105,23 @@ pub fn detect(path: &str, src: &str) -> Option<&'static Lang> {
         let objc = ["#import", "#include", "@interface", "@implementation", "@import"];
         return by_name(if objc.iter().any(|w| head.contains(w)) { "Objective-C" } else { "MATLAB" });
     }
-    // Puppet has the same ending as Free Pascal, where every file ends with `end.`. Of a mere path nobody can tell.
-    if ext == "pp" && !src.is_empty() && !src.lines().any(|l| l.trim_start().get(..4).is_some_and(|w| w.eq_ignore_ascii_case("end."))) {
+    let other = match ext.as_str() {
+        // Puppet has the same ending as Free Pascal, where every file ends with `end.`.
+        "pp" => !src.lines().any(|l| l.trim_start().get(..4).is_some_and(|w| w.eq_ignore_ascii_case("end."))),
+        // Translations of Qt.
+        "ts" => src.trim_start().starts_with("<?xml") || src.trim_start().starts_with("<!DOCTYPE"),
+        // Coq.
+        "v" => src.contains("Qed.") || src.contains("Require "),
+        _ => false,
+    };
+    // Of a mere path nobody can tell.
+    if other && !src.is_empty() {
         return None;
     }
-    if ext == "cl" && src.trim_start().starts_with(['(', ';']) {
+    if ext == "fs" && src.contains("void main") {
+        return by_name("Shader");
+    }
+    if ext == "cl" && ["(", ";", "#|"].iter().any(|start| src.trim_start().starts_with(start)) {
         return by_name("Lisp");
     }
     let lang = LANGS.iter().find(|l| l.exts.contains(&ext.as_str()))?;
@@ -294,6 +306,14 @@ mod tests {
         assert_eq!(name("a.cl", "\n;;; int2e\n(defun f (x) x)\n"), Some("Lisp"));
         assert_eq!(name("a.cl", "(load \"utility.cl\")\n"), Some("Lisp"));
         assert_eq!(name("a.cl", "__kernel void f(__global int *a) {}\n"), Some("Shader"));
+        assert_eq!(name("a.cl", "#|\nParser\n|#\n"), Some("Lisp"));
+        assert_eq!(name("a.cl", "#ifdef A\n"), Some("Shader"));
+        assert_eq!(name("a.fs", "#version 330\nvoid main()\n{ }\n"), Some("Shader"));
+        assert_eq!(name("a.fs", "let main x = x\n"), Some("F#"));
+        assert_eq!(name("a_fr.ts", "<?xml version=\"1.0\"?>\n<!DOCTYPE TS>\n"), None);
+        assert_eq!(name("a_fr.ts", "<!DOCTYPE TS><TS>\n"), None);
+        assert_eq!(name("a.v", "Lemma a : b.\nProof. auto. Qed.\n"), None);
+        assert_eq!(name("a.v", "module a;\nendmodule\n"), Some("Verilog"));
     }
 
     #[test]
