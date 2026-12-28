@@ -110,15 +110,14 @@ pub fn detect(path: &str, src: &str) -> Option<&'static Lang> {
         "pp" => !src.lines().any(|l| l.trim_start().get(..4).is_some_and(|w| w.eq_ignore_ascii_case("end."))),
         // Translations of Qt.
         "ts" => src.trim_start().starts_with("<?xml") || src.trim_start().starts_with("<!DOCTYPE"),
-        // Coq.
-        "v" => src.contains("Qed.") || src.contains("Require "),
+        "v" => is_coq(src),
         _ => false,
     };
     // Of a mere path nobody can tell.
     if other && !src.is_empty() {
         return None;
     }
-    if ext == "fs" && src.contains("void main") {
+    if ext == "fs" && src.contains("void main") && !starts_a_line(src, &["let ", "module ", "namespace ", "open ", "type "]) {
         return by_name("Shader");
     }
     if ext == "cl" && ["(", ";", "#|"].iter().any(|start| src.trim_start().starts_with(start)) {
@@ -126,6 +125,16 @@ pub fn detect(path: &str, src: &str) -> Option<&'static Lang> {
     }
     let lang = LANGS.iter().find(|l| l.exts.contains(&ext.as_str()))?;
     if lang.name == "JavaScript" && has_flow_types(src) { by_name("Flow") } else { Some(lang) }
+}
+
+/// Whether a line begins with one of these.
+fn starts_a_line(src: &str, starts: &[&str]) -> bool {
+    src.lines().any(|line| starts.iter().any(|start| line.trim_start().starts_with(start)))
+}
+
+/// Coq has the same ending as Verilog. A comment must not hide a file.
+fn is_coq(src: &str) -> bool {
+    (src.contains("Qed.") || src.contains("Require ")) && !starts_a_line(src, &["module ", "endmodule", "`"])
 }
 
 /// Whether a JavaScript file has type annotations. Some files say so in one of their first comments.
@@ -310,10 +319,15 @@ mod tests {
         assert_eq!(name("a.cl", "#ifdef A\n"), Some("Shader"));
         assert_eq!(name("a.fs", "#version 330\nvoid main()\n{ }\n"), Some("Shader"));
         assert_eq!(name("a.fs", "let main x = x\n"), Some("F#"));
+        assert_eq!(name("a.fs", "module A\nlet v = \"\"\"\nvoid main() { }\"\"\"\n"), Some("F#"));
         assert_eq!(name("a_fr.ts", "<?xml version=\"1.0\"?>\n<!DOCTYPE TS>\n"), None);
         assert_eq!(name("a_fr.ts", "<!DOCTYPE TS><TS>\n"), None);
         assert_eq!(name("a.v", "Lemma a : b.\nProof. auto. Qed.\n"), None);
+        assert_eq!(name("a.v", "Require Import List.\n"), None);
         assert_eq!(name("a.v", "module a;\nendmodule\n"), Some("Verilog"));
+        // A comment must not hide a file.
+        assert_eq!(name("a.v", "// Require reset. Qed.\nmodule a;\nendmodule\n"), Some("Verilog"));
+        assert_eq!(name("a.v", "/*\nQed.\n*/\n`define A 1\n"), Some("Verilog"));
     }
 
     #[test]

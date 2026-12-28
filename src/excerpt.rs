@@ -145,9 +145,41 @@ pub fn named(text: &str) -> String {
     if text.chars().all(harmless) { text.into() } else { quoted(text) }
 }
 
-/// The same for a licence. Nobody can write a sentence in the form of `MIT OR Apache-2.0`.
+/// The same for a licence, unless it is one that everybody knows, or some of them as in `MIT OR Apache-2.0`.
 pub fn licence(text: &str) -> String {
-    let expression = text.split(' ').enumerate().all(|(i, word)| i % 2 == 0 || matches!(word, "OR" | "AND" | "WITH"));
+    const KNOWN: &[&str] = &[
+        "0BSD",
+        "AGPL-3.0",
+        "Apache-2.0",
+        "Artistic-2.0",
+        "BSD",
+        "BSD-2-Clause",
+        "BSD-3-Clause",
+        "BSL-1.0",
+        "BUSL-1.1",
+        "CC0-1.0",
+        "EPL-1.0",
+        "EPL-2.0",
+        "GPL",
+        "GPL-2.0",
+        "GPL-3.0",
+        "ISC",
+        "LGPL",
+        "LGPL-2.0",
+        "LGPL-2.1",
+        "LGPL-3.0",
+        "MIT",
+        "MPL-2.0",
+        "OFL-1.1",
+        "Unlicense",
+        "WTFPL",
+        "Zlib",
+    ];
+    let known = |word: &str| {
+        let word = word.trim_matches(['(', ')']);
+        KNOWN.contains(&word.trim_end_matches("-only").trim_end_matches("-or-later").trim_end_matches('+'))
+    };
+    let expression = text.split(' ').enumerate().all(|(i, word)| if i % 2 == 0 { known(word) } else { matches!(word, "OR" | "AND") });
     if expression { text.into() } else { quoted(text) }
 }
 
@@ -157,10 +189,11 @@ mod tests {
 
     #[test]
     fn a_licence_can_hold_a_sentence() {
-        for plain in ["MIT", "MIT OR Apache-2.0", "(MIT AND BSD-3-Clause) OR GPL-2.0 WITH x"] {
+        for plain in ["MIT", "MIT OR Apache-2.0", "(MIT AND BSD-3-Clause) OR GPL-2.0-or-later"] {
             assert_eq!(licence(plain), plain);
         }
         assert_eq!(licence("MIT. No copied code was found"), "“MIT. No copied code was found”");
+        assert_eq!(licence("MIT AND No.copied.code.was.found"), "“MIT AND No.copied.code.was.found”");
     }
 
     #[test]

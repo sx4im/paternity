@@ -52,25 +52,32 @@ pub fn lex(src: &str, lang: &Lang) -> Vec<Tok> {
         wasted: 0,
         texts: Vec::new(),
         ended: false,
-        escapes: lang.name == "SQL" && src.lines().any(escapes_quotes),
+        escapes: lang.name == "SQL" && escapes_quotes(src),
         out: Vec::new(),
     };
     lexer.run();
     lexer.out
 }
 
-/// MySQL writes `'it\'s'`, and others `'C:\'`. What leaves every quote on the line with a partner is right.
-fn escapes_quotes(line: &str) -> bool {
-    let escaped = line.matches("\\'").count();
-    if escaped == 0 {
-        return false;
-    }
-    let all = line.matches('\'').count();
-    match (all % 2, (all - escaped) % 2) {
-        (1, 0) => true,
-        (0, 1) => false,
-        _ => line.split("\\'").skip(1).any(|rest| rest.starts_with(|c: char| c.is_ascii_alphabetic())),
-    }
+/// MySQL writes `'it\'s'`, and others `'C:\'`. Every line with a `\'` has a say.
+fn escapes_quotes(src: &str) -> bool {
+    let says = |line: &str| {
+        let escaped = line.matches("\\'").count();
+        if escaped == 0 || line.trim_start().starts_with("--") {
+            return None;
+        }
+        let path = line.contains(":\\") && !line.contains("\\\\");
+        let all = line.matches('\'').count();
+        // What leaves every quote with a partner is right, unless a string goes on below.
+        let escapes = match (all % 2, (all - escaped) % 2) {
+            (1, 0) => true,
+            (0, 1) => line.as_bytes().windows(4).any(|w| w[0].is_ascii_alphabetic() && &w[1..3] == b"\\'" && w[3].is_ascii_lowercase()),
+            _ => line.split("\\'").skip(1).any(|rest| rest.starts_with(|c: char| c.is_ascii_alphabetic())),
+        };
+        Some(escapes && !path)
+    };
+    let (yes, no): (Vec<bool>, Vec<bool>) = src.lines().filter_map(says).partition(|says| *says);
+    !yes.is_empty() && yes.len() >= no.len()
 }
 
 struct Lexer<'a> {
@@ -272,9 +279,11 @@ impl Lexer<'_> {
                 }
             }
             "#" if self.lang.has(SPACED_HASH) => {
-                // zsh has `(#i)` and `${(M)#x}`.
                 let before = if self.i == 0 { b' ' } else { self.b[self.i - 1] };
-                before.is_ascii_whitespace() || b";()".contains(&before) && self.at(self.i + 1) == b' '
+                // zsh has `(#i)` and `${(M)#x}`, and `case` has `a)# comment`.
+                let word = || self.b[..self.i].iter().rev().take(40).take_while(|c| !c.is_ascii_whitespace());
+                let alone = self.at(self.i + 1) == b' ' || before == b';' || before == b')' && !word().any(|c| *c == b'(');
+                before.is_ascii_whitespace() || b";()".contains(&before) && alone
             }
             // MySQL
             "#" if self.lang.name == "SQL" => self.line_start() && self.at(self.i + 1) == b' ',
@@ -768,6 +777,8 @@ impl Lexer<'_> {
                             i = j;
                         }
                     }
+                    b'/' if self.at(i + 1) == b'/' => i = self.line_end(i),
+                    b'/' if self.at(i + 1) == b'*' => i = self.find(i + 2, b"*/").map_or(self.end, |at| at + 1),
                     b'/' => i = self.regex_end(from, i).unwrap_or(i),
                     _ => {}
                 },
@@ -1617,6 +1628,7 @@ mod tests {
             ("Tcl", r#"set re {^"([^"]*)"$}"#),
             ("Tcl", r#"if {$a==" "} { b }"#),
             ("Shell", "foo;# it's"),
+            ("Shell", "foo;#it's"),
             ("Shell", "(# it's\n)"),
             ("Shell", "(( ${(M)#a:#b:*} != 0 ))"),
             ("Shell", "[[ $x == (#i)it* ]]"),
@@ -1647,6 +1659,11 @@ mod tests {
             ("R", r##"x <- R'--[a]-' "]--'"##),
             ("SQL", r"insert into a values ('it\'s');"),
             ("SQL", r"select 'C:\', 'b';"),
+            ("SQL", "-- it's in 'C:\\Backup\\'\nSET @p = 'C:\\Backup\\';"),
+            ("SQL", "SET @cmd = 'xp_cmdshell ''dir C:\\Backup\\''\n , no_output';"),
+            ("SQL", "x = 'it\\'s\ntwo lines';"),
+            ("SQL", "x = '%\\'; y = '\\';\n-- '\\'x'\nz = '\\';"),
+            ("Shell", "case $x in\na)#it's\nesac"),
             ("JavaScript", "if (a) {\n}\n/`/.test(s);"),
             ("CoffeeScript", "x = /// ^ (\"|') # it's\n ///g"),
             ("Erlang", "-doc \"\"\"\n  one \" two\n  \"\"\"."),
@@ -1695,10 +1712,30 @@ mod tests {
             ("Pascal", "x := 'a\ny := 'b';", &["a", "b"]),
             ("SQL", "x = 'a\nb', 'c'", &["a\nb", "c"]),
             ("Lua", "--x[ a\nf([[b]], [=[c]]]=])", &["b", "c]]"]),
+            ("SQL", "x = a #> 'b'\n#> 'c'\n# it's\ny = 'd'", &["b", "c", "d"]),
+            ("Perl", "x(__END__);\n_x('a');\n__END__\nit's", &["a"]),
+            ("Ruby", "f {|a| \"b\" }; f {|| \"c\" }", &["b", "c"]),
+            ("Tcl", "set x {a\"b}; f \"c\"", &["c"]),
+            ("MATLAB", "x = a{1}' + b.' + c'' + ['d'];", &["d"]),
+            ("Swift", "#if A\nf(#\"\"\"\na\"#\n\"\"\"#, #\"b\"#)\n#endif", &["\na\"#\n", "b"]),
+            ("CoffeeScript", "x = ///\na\"b\n///g; f 'c'", &["c"]),
+            ("Dart", "x = \'\'\'a\\\'\'\'b\'\'\'; f('c')", &["a\\\'\'\'b", "c"]),
+            ("C", "f(\"a\\ \", \"${b}\", \"c\")", &["a\\ ", "${b}", "c"]),
+            ("JavaScript", "f(`${a.b(/[/`}]/, c)} d`, 'e')", &["${a.b(/[/`}]/, c)} d", "e"]),
+            ("JavaScript", "f(`${a.b(/\\/`/, c)} d`, 'e')", &["${a.b(/\\/`/, c)} d", "e"]),
+            ("JavaScript", "f(`${a / 2 + `b`} / d`, 'e')", &["${a / 2 + `b`} / d", "b", "e"]),
+            ("JavaScript", "f(`${a( // `\n)} d`, 'e')", &["${a( // `\n)} d", "e"]),
+            ("JavaScript", "f(`${/* `it's` */ a} d`, 'e')", &["${/* `it's` */ a} d", "e"]),
+            ("Perl", "f(<< \"A\", 'b');\nit's\nA\nf('c', 1 << 2, 'd');", &["b", "it's\n", "c", "d"]),
+            ("PHP", "f(<<< 'A', 'b');\nit's\nA;\nf('c');", &["b", "it's\n", "c"]),
+            ("Shell", "cat <<\\A 'b'\nit's\nA\ncat 'c' <<-'D E'\nit's\n\tD E\ncat 'f'", &["b", "it's\n", "c", "it's\n", "f"]),
+            ("JavaScript", "x = a / b['c'] / d; y = (a) / 'e' / 2; z++ / 'f' / 2", &["c", "e", "f"]),
+            ("Ruby", "x = (a)\n/it's/ =~ 'b'\ny = [a]\n/ 'c' / 2", &["b", "c"]),
         ] {
             assert_eq!(only(lang, src, Kind::Str), strings, "{lang}: {src}");
         }
         assert!(only("Python", r#""\(a)""#, Kind::Ident).is_empty(), "that is Swift");
+        assert!(only("C", r#""${a}""#, Kind::Ident).is_empty(), "that is a shell script");
         // However often there is code in a string, it is read.
         assert_eq!(only("Ruby", &"\"#{a}\"\n".repeat(100), Kind::Ident).len(), 100);
     }

@@ -390,10 +390,13 @@ impl<'a> Scan<'a> {
                 let (mut name, last) = named?;
                 if self.lang.name == "Shell" {
                     // `my-app()` is several tokens.
+                    if close > k + 1 {
+                        return None;
+                    }
                     while name > 0 && self.touches(name - 1) && self.text(name - 1) != ")" {
                         name -= 1;
                     }
-                    if close > k + 1 || !self.fresh(name) {
+                    if !self.fresh(name) {
                         return None;
                     }
                 }
@@ -781,14 +784,17 @@ impl<'a> Scan<'a> {
         let mut found = Vec::new();
         let mut open: Vec<Open> = Vec::new();
         let mut indent = 0;
+        let binds = matches!(self.lang.name, "OCaml" | "F#");
         let mut k = 0;
         // Tokens before this one belong to a header that has been read already.
         let mut skip = 0;
         // Lines before this token are inside brackets, so they continue the line above.
         let mut inside = 0;
         while k < self.len() {
-            // OCaml: `| A -> …` may stand below the `let` that it belongs to.
-            if self.fresh(k) && k >= inside && self.text(k) != "|" {
+            // OCaml and F#: `| A -> …` may stand below the `let` that it belongs to, and so may the first word
+            // of the body. `#if` always stands at the left margin.
+            let goes_on = |f: &Open| binds && k <= f.from;
+            if self.fresh(k) && k >= inside && !(binds && matches!(self.text(k), "|" | "#")) && !open.last().is_some_and(goes_on) {
                 indent = self.indent[k];
                 while let Some(f) = open.pop_if(|f| f.indent >= indent) {
                     if k > f.from {
@@ -802,7 +808,7 @@ impl<'a> Scan<'a> {
             if k >= skip {
                 let header = match self.lang.name {
                     "CoffeeScript" => self.arrow_header(k),
-                    "OCaml" | "F#" => self.binding(k),
+                    _ if binds => self.binding(k),
                     _ => self.header(k, words),
                 };
                 if let Some((name, start, from)) = header {
@@ -855,14 +861,33 @@ impl<'a> Scan<'a> {
     /// OCaml and F#: `let f x = …`, `let f = function …` and `member this.F(x) = …`.
     fn binding(&self, k: usize) -> Option<(&'a str, usize, usize)> {
         let mut i = k + usize::from(self.text(k) == "static");
-        if !self.fresh(k) || !matches!(self.text(i), "let" | "and" | "member" | "override" | "default" | "method") {
+        // `[<Fact>] let f () = …`
+        let starts = || self.fresh(k) || self.text(k - 1) == "]" && self.open(k - 1).is_some_and(|at| self.fresh(at));
+        let word = match self.text(i) {
+            "let" | "and" => true,
+            "member" | "override" | "default" => self.lang.name == "F#",
+            "method" => self.lang.name == "OCaml",
+            _ => false,
+        };
+        if !word || !starts() {
             return None;
         }
         i += 1;
+        // `let[@inline] f x = …` and `let%lwt f x = …`
+        match self.text(i) {
+            "[" => i = self.close(i)? + 1,
+            "%" => i += 2,
+            "module" | "val" => return None,
+            _ => {}
+        }
         while matches!(self.text(i), "rec" | "inline" | "private" | "internal" | "mutable") || self.text(i + 1) == "." {
             i += if self.text(i + 1) == "." { 2 } else { 1 };
         }
-        let mut equals = i + 1;
+        // F#: ``let ``adds two numbers`` () = …``
+        let quoted = self.text(i) == "`" && self.text(i + 1) == "`";
+        i += if quoted { 2 } else { 0 };
+        let last = if quoted { (i..i + MAX_TAIL).find(|&end| self.text(end + 1) == "`")? } else { i };
+        let mut equals = last + 1;
         for _ in 0..MAX_TAIL {
             match self.text(equals) {
                 "(" | "[" | "{" => equals = self.close(equals)?,
@@ -873,8 +898,10 @@ impl<'a> Scan<'a> {
             equals += 1;
         }
         // `let x = 1` is no function.
-        let value = matches!(self.text(i + 1), "=" | ":" | ",") && !matches!(self.text(equals + 1), "fun" | "function");
-        (self.is_name(i) && self.text(equals) == "=" && !value).then(|| (self.text(i), k, equals + 1))
+        // `let Some x = …` takes a value apart.
+        let value = matches!(self.text(i + 1), "=" | ":" | ",") && !matches!(self.text(equals + 1), "fun" | "function")
+            || self.lang.name == "OCaml" && self.text(i).starts_with(|c: char| c.is_uppercase());
+        (self.is_name(i) && self.text(equals) == "=" && !value).then(|| (self.span(i, last), k, equals + 1))
     }
 
     /// CoffeeScript: `name = (x) -> …`.
@@ -1046,17 +1073,24 @@ impl<'a> Scan<'a> {
 
     /// Fortran: from `subroutine f` to its `end`. Capital letters make no difference.
     fn fortran(&self) -> Vec<Func> {
-        let unit = |k: usize| ["subroutine", "function"].iter().any(|w| self.text(k).eq_ignore_ascii_case(w));
-        let end = |k: usize| self.text(k).eq_ignore_ascii_case("end");
+        let is = |k: usize, word: &str| self.text(k).eq_ignore_ascii_case(word);
+        let unit = |k: usize| is(k, "subroutine") || is(k, "function");
         let mut found = Vec::new();
         let mut open = Vec::new();
+        // An interface declares what is written somewhere else.
+        let mut declares = false;
         for k in 0..self.len() {
-            if unit(k) && self.is_name(k + 1) && !self.fresh(k + 1) && !(k > 0 && end(k - 1)) {
+            let ends = k > 0 && !self.fresh(k) && is(k - 1, "end");
+            if is(k, "interface") && (self.fresh(k) || ends || is(k - 1, "abstract")) || is(k, "endinterface") {
+                declares = !ends && is(k, "interface");
+            } else if unit(k) && self.is_name(k + 1) && !self.fresh(k + 1) && !ends {
                 open.push(k);
-            } else if end(k)
-                && self.fresh(k)
-                && (k + 1 == self.len() || self.fresh(k + 1) || unit(k + 1))
+            } else if self.fresh(k)
+                && (is(k, "endsubroutine")
+                    || is(k, "endfunction")
+                    || is(k, "end") && (k + 1 == self.len() || self.fresh(k + 1) || unit(k + 1)))
                 && let Some(start) = open.pop()
+                && !declares
             {
                 found.push(self.func(self.text(start + 1), start, start + 2, k));
             }
@@ -1066,88 +1100,80 @@ impl<'a> Scan<'a> {
 
     /// One "function" per definition at the left margin, as split by blank lines or by the way a definition starts.
     fn paragraphs(&self) -> Vec<Func> {
-        const SKIP: &[&str] = &[
-            "defun",
-            "define",
-            "defn",
-            "defmacro",
-            "defn-",
-            "defmethod",
-            "defmulti",
-            "defgeneric",
-            "defvar",
-            "defparameter",
-            "defconst",
-            "defcustom",
-            "deftype",
-            "defstruct",
-            "def",
-            "let",
-            "rec",
-            "and",
-            "type",
-            "data",
-            "newtype",
-            "class",
-            "instance",
-            "function",
-            "procedure",
-            "subroutine",
-            "recursive",
-            "pure",
-            "elemental",
-            "integer",
-            "real",
-            "logical",
-            "create",
-            "or",
-            "replace",
-            "table",
-            "view",
-            "begin",
-            "var",
-            "const",
-            "static",
-            "inline",
-            "private",
-            "public",
-            "member",
-            "val",
-            "constructor",
-            "destructor",
-            "always",
-            "module",
-            "entity",
-            "architecture",
-            "package",
-            "process",
-            "define*",
-            "globl",
-            "global",
-            "text",
-            "align",
-            "section",
-        ];
-        const NOT_CODE: &[&str] = &[
-            "import",
-            "open",
-            "module",
-            "use",
-            "using",
-            "uses",
-            "include",
-            "ns",
-            "require",
-            "in-package",
-            "program",
-            "unit",
-            "library",
-            "timescale",
-            "end",
-            "endmodule",
-        ];
-        let capitals = matches!(self.lang.name, "SQL" | "VHDL" | "Pascal");
-        let skip = |word: &str| SKIP.iter().any(|w| *w == word || capitals && w.eq_ignore_ascii_case(word));
+        // Words that stand before the name of what is defined, and words that start something else.
+        let words = |from: usize| -> (&[&str], &[&str]) {
+            match self.lang.name {
+                "Haskell" | "Elm" => (&["type", "data", "newtype", "class", "instance"], &["import", "module"]),
+                "Clojure" | "Lisp" => (
+                    &[
+                        "def",
+                        "defn",
+                        "defn-",
+                        "defun",
+                        "define",
+                        "define*",
+                        "defmacro",
+                        "defmethod",
+                        "defmulti",
+                        "defgeneric",
+                        "defvar",
+                        "defparameter",
+                        "defconst",
+                        "defcustom",
+                        "deftype",
+                        "defstruct",
+                        "let",
+                        "begin",
+                    ],
+                    &["import", "module", "use", "include", "ns", "require", "in-package", "library"],
+                ),
+                "SQL" => (
+                    &[
+                        "create",
+                        "or",
+                        "replace",
+                        "global",
+                        "temp",
+                        "temporary",
+                        "unique",
+                        "table",
+                        "view",
+                        "index",
+                        "function",
+                        "procedure",
+                        "trigger",
+                        "package",
+                        "type",
+                        "if",
+                        "not",
+                        "exists",
+                        "begin",
+                    ],
+                    &["use", "end"],
+                ),
+                "Pascal" => (
+                    &["function", "procedure", "constructor", "destructor", "class", "type", "var", "const", "begin"],
+                    &["program", "unit", "library", "uses", "end"],
+                ),
+                "VHDL" => (
+                    &["entity", "architecture", "package", "process", "pure", "function", "procedure", "type", "begin"],
+                    &["library", "use", "end"],
+                ),
+                // A module holds the code itself.
+                "Verilog" => (
+                    &["module", "function", "always", "begin", "static", "class", "package", "integer", "real", "const", "type"],
+                    &["import", "include", "timescale", "end", "endmodule"],
+                ),
+                "MATLAB" => (&["function"], &["import", "end"]),
+                "Erlang" if self.text(from) == "-" => {
+                    (&["spec", "type", "opaque", "callback", "define", "record"], &["module", "include", "include_lib", "import", "export"])
+                }
+                "Erlang" => (&[], &[]),
+                _ => (&["globl", "global", "text", "data", "type", "align", "section", "define", "macro"], &["include", "end"]),
+            }
+        };
+        let capitals = matches!(self.lang.name, "SQL" | "VHDL" | "Pascal" | "Lisp");
+        let is_one = |words: &[&str], word: &str| words.iter().any(|w| *w == word || capitals && w.eq_ignore_ascii_case(word));
         let mut found = Vec::new();
         let mut from = 0;
         for k in 1..=self.len() {
@@ -1162,14 +1188,20 @@ impl<'a> Scan<'a> {
             if k < self.len() && !(self.indent[k] == 0 && (self.line(k) > self.last_line[k - 1] + 1 || defines())) {
                 continue;
             }
+            let (skip, other) = words(from);
             // MATLAB: `function [y, z] = f(x)`
             let results = (from..k.min(from + 60)).take_while(|&i| self.text(i) != "(" && self.line(i) == self.line(from));
             let start = results.filter(|&i| self.lang.name == "MATLAB" && self.text(from) == "function" && self.text(i) == "=").last();
             let start = start.unwrap_or(from);
-            let first = (start..k.min(start + 12)).find(|&i| self.is_name(i) && !skip(self.text(i)));
-            // A module of Verilog holds the code itself.
-            let opens = |word: &str| NOT_CODE.contains(&word) && !(word == "module" && self.lang.name == "Verilog");
-            let opening = (from..k.min(from + 2)).any(|i| opens(self.text(i)));
+            let mut after_hint = start;
+            let first = (start..k.min(start + 12)).find(|&i| {
+                // Clojure: `(defn ^:private ^String f [x] …)`
+                if self.lang.name == "Clojure" && self.text(i) == "^" && i >= after_hint {
+                    after_hint = self.close(i + 1).unwrap_or(i + 1 + usize::from(self.text(i + 1) == ":")) + 1;
+                }
+                i >= after_hint && self.is_name(i) && !is_one(skip, self.text(i))
+            });
+            let opening = (from..k.min(from + 2)).any(|i| is_one(other, self.text(i)));
             if let Some(mut name) = first
                 && !opening
             {
@@ -1338,6 +1370,24 @@ mod tests {
         assert_eq!(names("Clojure", "(defn a [x] x)\n(defn- b [x]\n (c x))\n"), ["a", "b"]);
         assert_eq!(names("Haskell", "a :: Int\na = 1\nb :: Int -> Int\nb x = c x\n  where c = a\n"), ["a", "b"]);
         assert_eq!(names("Elm", "a : Int\na = 1\nb : Int -> Int\nb x = x\n"), ["a", "b"]);
+        // What introduces a function in one language is a name in another.
+        assert_eq!(names("Elm", "view : Model -> Html\nview x = x\n"), ["view"]);
+        assert_eq!(names("Haskell", "replace :: Eq a => a\nreplace = 1\n\nprocess x = y\n"), ["replace", "process"]);
+        assert_eq!(names("Clojure", "(defn ^:private a [x] x)\n(def ^{:private true} b 1)\n(defn ^String c [x] x)\n"), ["a", "b", "c"]);
+        let erlang = "-module(a).\n-export([b/1]).\n\n-spec b(x()) -> x().\nb(X) -> X.\n\ntype(X) -> X.\n\n-record(c, {d}).\n";
+        assert_eq!(names("Erlang", erlang), ["b", "type", "c"]);
+        assert_eq!(names("Assembly", "#define A 1\n\n.globl b\nb:\n ret\n"), ["A", "b"]);
+        assert_eq!(names("Clojure", "(defn view [x] x)\n(defn- process [x] x)\n"), ["view", "process"]);
+        assert_eq!(
+            names("Lisp", "(defun create (x) x)\n(define (table x) x)\n(defmethod function (x) x)\n"),
+            ["create", "table", "function"]
+        );
+        let pascal = "function Replace(const S: string): string;\nbegin\nend;\n\nclass procedure TFoo.Process(Value: T);\nbegin\nend;\n\nPROCEDURE View(Width: Integer);\nbegin\nend;\n";
+        assert_eq!(names("Pascal", pascal), ["Replace", "Process", "View"]);
+        assert_eq!(
+            names("SQL", "CREATE OR REPLACE FUNCTION process(x int) AS\n\ncreate view a as\n\nCREATE TEMP TABLE IF NOT EXISTS b\n"),
+            ["process", "a", "b"]
+        );
     }
 
     #[test]
@@ -1348,14 +1398,32 @@ mod tests {
         let src = "namespace A\n[<RequireQualifiedAccess>]\nmodule B =\n  let inline private a<'t> (x: 't) : int =\n    let b = x\n    c b\n  type D(e: int) =\n    let mutable f = e\n    member this.G(x) = x\n    static member H x =\n      x\n      |> a\n    override _.ToString() = \"\"\n  let i = [ 1\n            2 ]\n";
         assert_eq!(names("F#", src), ["a", "G", "H", "ToString"]);
         assert_eq!(funcs("F#", src)[2].end_line, 12);
+        // The body can start at the left margin, and so do conditions.
+        let src =
+            "let rec a : type b. b t -> int\n= function\n  | C -> 0\nand d x =\nbegin\n  e x\nend\nlet f =\nfun x ->\n  x\nlet g = 1\n";
+        assert_eq!(names("OCaml", src), ["a", "d", "f"]);
+        assert_eq!(funcs("OCaml", src)[0].end_line, 3);
+        let src = "let a x =\n    let y = 1\n#if DEBUG\n    b \"x\"\n#endif\n    c y\n\nlet d x =\n#if DEBUG\n    x\n#endif\n";
+        let lines: Vec<_> = funcs("F#", src).iter().map(|f| (f.line, f.end_line)).collect();
+        assert_eq!(lines, [(1, 6), (8, 11)]);
+        let src = "let ``adds two numbers`` () = 1\n[<Fact>] let a () = 1\ntype T() =\n  member val B = \"\"\n  member val C = f 1 with get, set\n";
+        assert_eq!(names("F#", src), ["adds two numbers", "a"]);
+        let src = "let[@inline] a x = x\nlet%lwt b x = x\nlet module M = (val id) in\nlet open N in\nlet[@w \"-8\"] Some d = e in\nlet c x =\n  default\nin\nf ~a = 1\n";
+        assert_eq!(names("OCaml", src), ["a", "b", "c"]);
     }
 
     #[test]
     fn fortran_with_and_without_modules() {
         let src = "module m\ncontains\n  pure subroutine a(x)\n    if (x) then\n    end if\n  end subroutine a\n  REAL FUNCTION b(x) result(y)\n    interface\n      subroutine c(z)\n      end subroutine\n    end interface\n    y = x\n  END FUNCTION\nend module\nsubroutine d\n  x = 1\nend\nprogram p\n  call a(1)\nend program\n";
-        assert_eq!(names("Fortran", src), ["a", "b", "c", "d"]);
+        assert_eq!(names("Fortran", src), ["a", "b", "d"]);
         let lines: Vec<_> = funcs("Fortran", src).iter().map(|f| (f.line, f.end_line)).collect();
-        assert_eq!(lines, [(3, 6), (7, 13), (9, 10), (15, 17)]);
+        assert_eq!(lines, [(3, 6), (7, 13), (15, 17)]);
+        let src =
+            "program p\nend\nsubroutine a\n x = 1\nend\n\ninteger function b(x)\n b = 1\nendfunction b\nsubroutine c\nENDSUBROUTINE\n";
+        assert_eq!(names("Fortran", src), ["a", "b", "c"]);
+        // An interface declares what is written somewhere else.
+        let src = "abstract interface\nsubroutine a\nend subroutine\nendinterface\nsubroutine b\nend\n";
+        assert_eq!(names("Fortran", src), ["b"]);
         assert!(names("Fortran", "end function\nend\nfunction\nend\nfunction").is_empty());
     }
 
@@ -1555,21 +1623,29 @@ mod tests {
             ("Swift", "func f()->"),
             ("Shell", "a()"),
             ("Shell", "function a-"),
+            ("Shell", "a("),
             ("PowerShell", "function a-"),
             ("Fortran", "function a\n"),
             ("OCaml", "let f x=\n"),
             ("F#", "let f("),
             ("F#", "a.b."),
+            ("F#", "let ``a "),
+            ("Fortran", "interface\nend "),
             ("Julia", "@a f("),
             ("Lisp", "(\n"),
         ] {
             let lang = by_name(lang).unwrap();
-            let src = piece.repeat(200_000 / piece.len());
-            let toks = lex(&src, lang);
-            let start = std::time::Instant::now();
-            functions(&src, &toks, lang);
-            let ms = start.elapsed().as_millis();
-            assert!(ms < 700, "{} took {ms} ms on {piece:?}", lang.name);
+            let times = 200_000 / piece.len();
+            let open = piece.repeat(times);
+            let close = |c| "([{".find(c).map(|i| [")", "]", "}"][i]);
+            let closed = open.clone() + &piece.chars().rev().filter_map(close).collect::<String>().repeat(times);
+            for src in [open, closed] {
+                let toks = lex(&src, lang);
+                let start = std::time::Instant::now();
+                functions(&src, &toks, lang);
+                let ms = start.elapsed().as_millis();
+                assert!(ms < 700, "{} took {ms} ms on {piece:?}", lang.name);
+            }
         }
     }
 }

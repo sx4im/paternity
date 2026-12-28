@@ -228,11 +228,11 @@ pub fn imports(rewrite: &Project, original: &Project) -> Option<(String, u32)> {
     // A copy that has kept the namespace of the original imports itself.
     let has_namespace = |line: &str, words: &[&str]| {
         let name = words.iter().find_map(|word| line.strip_prefix(word));
-        name.is_some_and(|n| is_original(n.trim_end_matches([' ', ';', '{'])))
+        name.is_some_and(|n| is_original(n.trim_end_matches([' ', ';', '{', '}'])))
     };
     let mut modules = rewrite.manifests.iter().filter(|m| m.0.ends_with("go.mod")).flat_map(|m| m.1.lines());
     if modules.any(|l| has_namespace(l, &["module "]))
-        || files.iter().any(|f| f.text.lines().any(|l| has_namespace(l, &["namespace ", "package "])))
+        || files.iter().any(|f| f.text.lines().any(|l| has_namespace(l, &["namespace ", "package ", "mod ", "pub mod "])))
     {
         return None;
     }
@@ -256,7 +256,7 @@ pub fn imports(rewrite: &Project, original: &Project) -> Option<(String, u32)> {
 
 /// If a line looks as if it imports something: where that starts, the package or the path to it, and what Python has after it.
 fn imported<'a>(line: &'a str, lang: &str) -> Option<(usize, &'a str, &'a str)> {
-    let mut code = line.trim();
+    let mut code = if lang == "Python" { line.split('#').next().unwrap_or("") } else { line }.trim();
     for word in ["pub ", "global ", "#[macro_use] "] {
         code = code.strip_prefix(word).unwrap_or(code);
     }
@@ -270,7 +270,10 @@ fn imported<'a>(line: &'a str, lang: &str) -> Option<(usize, &'a str, &'a str)> 
         "library" if lang == "R" => (0, rest),
         "#" => (0, rest.trim_start().strip_prefix("include")?),
         "extern" if rest.trim_start().starts_with("crate ") => (0, rest),
-        "}" | "export" if code.contains(" from ") => (0, rest),
+        "}" | "export" if code.contains(" from ") => {
+            let module = code.split(" from ").last().filter(|m| m.trim_start().starts_with(['"', '\'']))?;
+            (0, module)
+        }
         // One package on each line, with a name of its own if need be.
         _ if lang == "Go" && package_of_go(code) => {
             let quote = code.find('"')?;
@@ -974,6 +977,10 @@ mod tests {
             ("a.py", "import pdb, cProfile\n", "x/pdb"),
             ("a.swift", "import Combine\n", "x/Combine"),
             ("a.js", "export const a = b.from('mustache');\n", "janl/mustache.js"),
+            ("a.js", "export const name = 'mustache'; // from the package\n", "janl/mustache.js"),
+            ("a.js", "export default { name: 'mustache', about: 'made from scratch' };\n", "janl/mustache.js"),
+            ("a.py", "import os # a, certbot\n", "certbot/certbot"),
+            ("a.rs", "pub mod serde { }\npub use serde::X;\n", "serde-rs/serde"),
             // What imports in one language does something else in another.
             ("a.cpp", "using earcut = std::vector<int>;\nusing namespace earcut;\n", "mapbox/earcut"),
             ("a.c", "extern earcut *f();\n", "mapbox/earcut"),

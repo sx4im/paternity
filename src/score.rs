@@ -143,6 +143,22 @@ mod tests {
     }
 
     #[test]
+    fn the_gamma_function_is_right_to_ten_digits() {
+        // From scipy.special.gammaln.
+        for (x, want) in [
+            (0.3634, 0.8955798678020724),
+            (1.0, 0.0),
+            (2.5, 0.2846828704729192),
+            (11.9, 17.25847745059552),
+            (12.0, 17.502307845873887),
+            (57.25, 173.36191283062726),
+            (5110.2952, 38523.22858770438),
+        ] {
+            assert!((ln_gamma(x) - want).abs() < 1e-10 * f64::max(want, 1.0), "{x}: {}", ln_gamma(x));
+        }
+    }
+
+    #[test]
     fn a_port_scores_high_and_an_independent_project_low() {
         let port = score(&findings([(139, 162), (29, 36), (10, 16), (613, 845), (232, 556), (38, 40), (37, 37)]));
         assert!(port.value >= 95 && port.verdict == Verdict::Match, "{port:?}");
