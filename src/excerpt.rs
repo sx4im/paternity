@@ -216,6 +216,8 @@ mod tests {
     fn flattens_comments() {
         assert_eq!(flat("look for a slot\n * that is\t still free", 80), "look for a slot that is still free");
         assert_eq!(flat("one\n// two\n# three\n/// four", 80), "one two three four");
+        assert_eq!(flat("--fast is odd", 80), "--fast is odd");
+        assert_eq!([5, 4].map(|width| flat("a b c", width)), ["a b c", "a b…"]);
         for (width, want) in [(7, "one two"), (6, "one t…"), (5, "one …"), (4, "one…"), (3, "on…")] {
             assert_eq!(flat("one two", width), want, "{width}");
         }

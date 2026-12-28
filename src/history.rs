@@ -387,6 +387,34 @@ mod tests {
   v3.0.0    █████████████████████▎          49
 ";
         assert!(h.text(60).contains(bars), "{}", h.text(60));
+        assert!(h.markdown().contains("\n| `v1.0.0` | 30 | 99 |  |\n| `v2.0.0` | 60 | 99 | best fit |\n"), "{}", h.markdown());
+        let long = history(&[("v1", 0..30), (&"v2.".repeat(40), 0..60)]).text(60);
+        assert!(long.contains("\n  v2.v2.v2.v2.v2.v2.v2…  █████████████      60   best fit\n"), "{long}");
+    }
+
+    #[test]
+    fn counts_the_releases_that_were_tried() {
+        let mut h = history(&[("v1", 0..30), ("v2", 0..60)]);
+        h.unread = vec![("v3".into(), "It is too large.".into())];
+        assert_eq!(h.tried(&str::to_string), "3 of 40 releases were tried. v3 could not be read: It is too large.");
+        h.releases = 3;
+        assert_eq!(h.tried(&str::to_string), "v3 could not be read: It is too large.");
+        h.unread.push(("v4".into(), "It is gone.".into()));
+        h.releases = 4;
+        assert_eq!(h.tried(&str::to_string), "2 could not be read. The first is v3: It is too large.");
+    }
+
+    #[test]
+    fn examples_are_names_and_two_quotes() {
+        let mark = |kind: Kind, text: &str| Mark { hash: 0, bits: 11.0, kind, text: text.into() };
+        let marks = [
+            mark(Kind::Comment, "one odd thing"),
+            mark(Kind::Name, "odd_name"),
+            mark(Kind::Text, "another odd thing"),
+            mark(Kind::Comment, "a third"),
+            mark(Kind::Title, "odd_name"),
+        ];
+        assert_eq!(examples(&marks.iter().collect::<Vec<_>>()), ["odd_name", "“one odd thing”", "“another odd thing”"]);
     }
 
     #[test]
