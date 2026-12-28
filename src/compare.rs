@@ -1433,6 +1433,42 @@ def flushTail(pendingBuffer, drainLimit):
         assert_eq!(twins("x", "quorum_ledger + shard_epoch + lease_drift"), 1);
     }
 
+    /// A comment of ten words is several markers, and they all say the same.
+    #[test]
+    fn a_short_comment_makes_no_twins() {
+        let words = "herons wade through shallow marshes before dawn while kelp drifts slowly past rusty anchors under leaking \
+                     wooden piers and nobody counts lanterns swinging above tarred ropes until fishermen return carrying crates";
+        let twins = |n: usize| {
+            let comment = words.split(' ').take(n).collect::<Vec<_>>().join(" ");
+            let function = |name: &str| format!("int {name}(int x) {{\n  // {comment}\n  return x;\n}}\n");
+            let (a, b) = (project("a", &[("a.c", &function("raise_mast"))]), project("b", &[("b.c", &function("lower_keel"))]));
+            run(&a, &b).twins.len()
+        };
+        assert_eq!([twins(8), twins(12), twins(32)], [0, 0, 1]);
+    }
+
+    #[test]
+    fn functions_that_hold_too_little_are_not_counted() {
+        let code = format!("{LIST_C}\nint nil(void) {{\n  return 0;\n}}\n");
+        let (a, b) = (project("a", &[("buf.c", &code)]), project("b", &[("buf.cc", &code)]));
+        assert_eq!(all(&run(&a, &b), Locus::Twins), (2, 2));
+    }
+
+    #[test]
+    fn what_is_in_many_files_says_nothing_about_two_of_them() {
+        let names = "return tally_votes + quorum_ledger + shard_epoch + lease_drift + hop_budget + shore_line;";
+        let files = |ending: &str, count: usize| -> Vec<(String, String)> {
+            let one = |i: usize| (format!("{}.{ending}", letters(i)), format!("int {}_{ending}(int x) {{ {names} }}\n", letters(i + 40)));
+            (0..count).map(one).collect()
+        };
+        let pairs = |count: usize| {
+            let (a, b) = (files("c", count), files("h", count));
+            let [a, b] = [&a, &b].map(|f| project("p", &f.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect::<Vec<_>>()));
+            run(&a, &b).pairs.len()
+        };
+        assert_eq!([pairs(1), pairs(3)], [1, 0]);
+    }
+
     /// The files of a popular library or template are in many projects, so its functions prove nothing about two of them.
     #[test]
     fn functions_need_something_rare_in_common() {

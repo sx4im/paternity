@@ -241,15 +241,17 @@ pub fn by_path(path: &str) -> Role {
     Role::Code
 }
 
-/// `jquery-3.7.1.js` and `chart.v4.js` anywhere, and `jquery.js` among the files of a page.
+/// `jquery-3.7.1.js` and `d3.v3.js` anywhere, and `chart.v4.js` and `jquery.js` among the files of a page.
 fn is_for_pages(path: &str, stem: &str) -> bool {
     let library = stem.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
     let version = &stem[library.len()..];
-    let published = (library.ends_with('-') && version.contains('.')) || (library.ends_with(".v") && !version.is_empty());
+    let named = library.strip_suffix(".v").filter(|_| !version.is_empty());
     let known = ["", ".slim", "-umd", ".umd", ".common", ".global"]
         .iter()
         .any(|end| stem.strip_suffix(end).is_some_and(|s| FOR_PAGES.contains(&s)));
-    (published && library.len() > 2) || (known && folders(path).any(|folder| one_of(name(folder), PAGES)))
+    (library.len() > 2 && library.ends_with('-') && version.contains('.'))
+        || named.is_some_and(|n| FOR_PAGES.contains(&n))
+        || ((named.is_some() || known) && folders(path).any(|folder| one_of(name(folder), PAGES)))
 }
 
 /// The outermost folder that gives a file this role, if it is a folder that does.
@@ -482,6 +484,8 @@ mod tests {
             // A library that a page loads, as its authors publish it. In its own project it is code.
             ("js/jquery-3.7.1.js", Role::Vendored),
             ("static/lib/chart.v4.js", Role::Vendored),
+            ("d3.v3.js", Role::Vendored),
+            ("routes/engine.v2.js", Role::Code),
             ("static/js/jquery.js", Role::Vendored),
             ("src/main/resources/static/js/Bootstrap.js", Role::Vendored),
             ("public/js/underscore-umd.js", Role::Vendored),
@@ -496,6 +500,7 @@ mod tests {
             ("fw/drivers/cmsis/Include/core_cm3.h", Role::Vendored),
             ("Drivers/BSP/led.c", Role::Code),
             ("underscore.js", Role::Code),
+            ("src/kelp.pp", Role::Code),
             ("src/moment.js", Role::Code),
             ("js/jquery.cycle.js", Role::Code),
             ("js/app.js", Role::Code),

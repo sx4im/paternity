@@ -257,8 +257,8 @@ impl Report {
         };
         let credited = self.defence.credits[1].iter().any(|c| !c.denied);
         let but = match &self.defence.imported {
-            Some(place) if !matches!(self.score.verdict, Verdict::NoMatch | Verdict::TooSmall) => {
-                format!(" But the rewrite imports the original ({place}). A plugin or a client shares names with it without being a copy.")
+            Some(_) if !matches!(self.score.verdict, Verdict::NoMatch | Verdict::TooSmall) => {
+                " But the rewrite imports the original. A plugin or a client shares names with it without being a copy.".into()
             }
             _ if credited && self.score.verdict != Verdict::Match => {
                 " But the rewrite mentions the original, so read what it says about it.".into()
@@ -893,7 +893,7 @@ pub(crate) mod tests {
     fn says_when_the_rewrite_is_built_on_the_original() {
         let says = |of: &str, first: &str| {
             let r = report(&project("x/ring", &[("ring.py", of)]), &project("y/hoop", &[("hoop.py", &format!("{first}\n{REWRITE}"))]));
-            let but = " But the rewrite imports the original (hoop.py:1). A plugin or a client shares names with it without being a copy.";
+            let but = " But the rewrite imports the original. A plugin or a client shares names with it without being a copy.";
             let all = [
                 r.headline(),
                 crate::term::render(&r, crate::term::Style { color: false, width: 400, full: false }),

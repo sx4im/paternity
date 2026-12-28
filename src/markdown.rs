@@ -97,7 +97,9 @@ pub fn render(r: &Report) -> String {
             line(&format!("- {who} says about {whom}: {} ({})", code(&c.text), code(&format!("{}:{}", c.path, c.line))));
         }
     }
-    if d.credits[1].is_empty() && related {
+    if let Some(place) = d.imported.as_ref().filter(|_| related) {
+        line(&format!("- {} imports {} in {}.", code(&r.parties[1].name), code(&r.parties[0].name), code(place)));
+    } else if d.credits[1].is_empty() && related {
         let (who, whom) = (code(&r.parties[1].name), code(&r.parties[0].name));
         line(&match &d.named {
             Some(place) => {
@@ -228,6 +230,7 @@ pub mod tests {
         r.defence.credits[1][0].text = evil.into();
         r.defence.credits[1][0].path = evil.into();
         r.defence.copyrights[0].0 = evil.into();
+        r.defence.imported = Some(evil.into());
         r.defence.aside[0].examples = vec![evil.into()];
         r.parties[1].left_out.add(Why::Vendored, evil);
         let text = render(&r);
@@ -236,6 +239,7 @@ pub mod tests {
         for bad in ["@torvalds", "<img", "javascript", "#12"] {
             assert!(!bare.contains(bad), "{bad} in\n{bare}");
         }
+        assert!(bare.contains("imports"), "{bare}");
         // Each row of a table still has its number of cells.
         for line in text.lines().filter(|l| l.starts_with("| ``")) {
             assert_eq!(line.replace("\\|", "").matches('|').count(), 5, "{line}");

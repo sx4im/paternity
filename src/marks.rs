@@ -131,7 +131,8 @@ pub fn read(src: &str, lang: &Lang) -> Reading {
     }
     let funcs = functions(src, &toks, lang);
     let owner = owners(toks.len(), &funcs);
-    let mut reader = Reader { src, toks: &toks, owner: &owner, seen: HashSet::new(), out: Reading::default() };
+    let types = matches!(lang.name, "Flow" | "TypeScript");
+    let mut reader = Reader { src, toks: &toks, owner: &owner, types, seen: HashSet::new(), out: Reading::default() };
     reader.titles(&funcs);
     reader.names_and_texts();
     reader.numbers();
@@ -211,6 +212,8 @@ struct Reader<'a> {
     src: &'a str,
     toks: &'a [Tok],
     owner: &'a [u32],
+    /// Is this JavaScript with types?
+    types: bool,
     /// A marker counts once per function.
     seen: HashSet<(u32, u64)>,
     out: Reading,
@@ -232,7 +235,28 @@ impl Reader<'_> {
         let word = |t: &Tok| t.kind == lex::Kind::Ident;
         let (t, next) = (&self.toks[tok], self.toks.get(tok + 1));
         let before = tok.checked_sub(1).map(|i| &self.toks[i]).filter(|p| word(p) && p.line == t.line);
-        word(t) && next.is_some_and(|n| n.text(self.src) == "(") && before.is_none_or(|p| BEFORE_A_CALL.contains(&p.text(self.src)))
+        word(t)
+            && next.is_some_and(|n| n.text(self.src) == "(")
+            && before.is_none_or(|p| BEFORE_A_CALL.contains(&p.text(self.src)))
+            && !self.is_declared(tok)
+    }
+
+    /// `function TPool.f(x)` in Pascal, `function y = f(x)` in MATLAB, and `f(x: A): B` in an interface.
+    fn is_declared(&self, tok: usize) -> bool {
+        const FAR: usize = 200;
+        let text = |t: &Tok| if t.kind == lex::Kind::Str { "" } else { t.text(self.src) };
+        let line = self.toks[tok].line;
+        let mut before = self.toks[..tok].iter().rev().take_while(|t| t.line == line).map(text).take(FAR);
+        let first = before.clone().next().is_none();
+        if before.by_ref().take_while(|t| *t != "(").any(|t| ["function", "procedure"].iter().any(|w| t.eq_ignore_ascii_case(w))) {
+            return true;
+        }
+        let mut depth = 0;
+        let close = self.toks[tok + 1..].iter().take(FAR).position(|t| {
+            depth += i32::from(text(t) == "(") - i32::from(text(t) == ")");
+            depth == 0
+        });
+        first && self.types && close.is_some_and(|n| self.toks.get(tok + n + 2).is_some_and(|t| text(t) == ":"))
     }
 
     fn titles(&mut self, funcs: &[Func]) {
@@ -256,7 +280,7 @@ impl Reader<'_> {
             listed = matches!((before[1], text), ("import" | "require", "(")) || (listed && text != ")");
             let package = listed || matches!(before, [_, "from" | "import" | "require"] | ["import", _]);
             let package = package && !text.starts_with(['.', '/']);
-            before = [before[1], text];
+            before = [before[1], if self.toks[i].kind == lex::Kind::Str { "" } else { text }];
             match self.toks[i].kind {
                 lex::Kind::Ident => self.name(text, i),
                 lex::Kind::Str if text.len() <= MAX_TEXT && !package => self.string(text, i),
@@ -482,6 +506,8 @@ mod tests {
             ("JavaScript", "const y = window.swapSurfaces(3)"),
             ("Python", "assert not swap_surfaces(3)"),
             ("Java", "int f() { throw new SwapSurfaces(3); }"),
+            ("JavaScript", "function f(x) { x.swapSurfaces(3); }"),
+            ("TypeScript", "x = y\n  ? a\n  : swapSurfaces(b);\nswapSurfaces(3);"),
         ] {
             assert!(called(lang, src, "swap_surfaces"), "{src}");
         }
@@ -493,6 +519,10 @@ mod tests {
             ("Swift", "enum E { case swapSurfaces(Int) }"),
             ("Rust", "struct SwapSurfaces(u8);"),
             ("Go", "x := swapSurfaces"),
+            ("Pascal", "Function TPool.SwapSurfaces(x: integer): integer;"),
+            ("MATLAB", "function [y, z] = swap_surfaces(x)\n  y = x;\nend\n"),
+            ("Verilog", "function automatic [7:0] swap_surfaces(input x);"),
+            ("TypeScript", "interface A {\n  swapSurfaces(x: (y: B) => C): D;\n}"),
             ("JavaScript", "push('swap_surfaces')"),
         ] {
             assert!(!called(lang, src, "swap_surfaces"), "{src}");
@@ -533,6 +563,8 @@ mod tests {
             1
         );
         assert_eq!(set("Go", "import _ \"odd/path/one\"\nimport x \"odd/path/two\"\n", Kind::Text).len(), 0);
+        let help = "help = { \"import\", \"restore the odd words\", \"from\", \"write the other words\" }";
+        assert_eq!(set("Lua", help, Kind::Text).len(), 2);
     }
 
     #[test]

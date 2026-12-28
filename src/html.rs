@@ -379,9 +379,13 @@ fn sayings(out: &mut String, r: &Report) {
     let related = !matches!(r.score.verdict, Verdict::NoMatch | Verdict::TooSmall);
     if related || d.credits.iter().any(|c| !c.is_empty()) {
         out.push_str("<section>\n<h2>What the projects say about each other</h2>\n");
+        let imported = d.imported.as_ref().filter(|_| related);
+        if let Some(place) = imported {
+            let _ = writeln!(out, "<p>{} imports {} in <code>{}</code>.</p>", names[1], names[0], escape(place));
+        }
         for (n, about) in [(1, 0), (0, 1)] {
             if d.credits[n].is_empty() {
-                if n == 1 && related {
+                if n == 1 && related && imported.is_none() {
                     let _ = match &d.named {
                         Some(place) => writeln!(
                             out,
@@ -608,6 +612,7 @@ mod tests {
             paint(&mut c.path);
         }
         r.defence.copyrights = vec![(bad.into(), true)];
+        r.defence.imported = Some(bad.into());
         let page = render(&r);
         check(&page);
         assert!(!page.contains('\u{202e}') && !page.contains("<img") && !page.contains("]]>"));

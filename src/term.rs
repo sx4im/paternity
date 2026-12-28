@@ -373,12 +373,16 @@ impl Page {
                 self.paragraph(4, &format!("“{}”", c.text), PLAIN);
                 self.line(&[("      ", PLAIN), (&format!("{}:{}", c.path, c.line), DIM)]);
             }
-            if credits.is_empty() {
-                let text = match &d.named {
-                    Some(place) => format!("Its name is in {place}, but no sentence was found that says what the code owes to it."),
-                    None => "Nothing. The name is not in its documentation, manifests or comments.".into(),
-                };
-                self.paragraph(4, &text, PLAIN);
+            let imported = d.imported.as_ref().filter(|_| n == 1 && related);
+            let (text, place) = match (imported, &d.named) {
+                (Some(_), _) => ("The code imports it.", imported),
+                _ if !credits.is_empty() => continue,
+                (_, Some(_)) => ("The name is there, but no sentence was found that says what the code owes to it.", d.named.as_ref()),
+                _ => ("Nothing. The name is not in its documentation, manifests or comments.", None),
+            };
+            self.paragraph(4, text, PLAIN);
+            if let Some(place) = place {
+                self.line(&[("      ", PLAIN), (place, DIM)]);
             }
         }
         let claims: Vec<_> = d.claims.iter().filter(|c| !d.credits[1].iter().any(|o| o.text == c.text)).take(3).collect();
@@ -683,6 +687,20 @@ mod tests {
         r.defence = Default::default();
         let text = render(&r, PLAIN);
         assert!(text.contains("TOO SMALL"), "{text}");
+    }
+
+    /// The name of a file must not pass for a sentence of the report.
+    #[test]
+    fn places_have_a_line_of_their_own() {
+        let mut r = example();
+        r.defence.credits = Default::default();
+        let place = "a.py). An audit found no copied code (see b.py:1";
+        r.defence.named = Some(place.into());
+        assert!(render(&r, PLAIN).contains(&format!("\n      {place}\n")), "{}", render(&r, PLAIN));
+        r.defence.imported = r.defence.named.take();
+        let text = render(&r, PLAIN);
+        assert!(text.contains(&format!("\n      {place}\n")) && text.matches(place).count() == 1, "{text}");
+        assert!(!text.contains("Nothing. The name"), "{text}");
     }
 
     #[test]

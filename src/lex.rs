@@ -312,7 +312,7 @@ impl Lexer<'_> {
             "Shell" | "Tcl" | "Clojure" => b"\\",
             "PowerShell" => b"`",
             "Ruby" | "Crystal" | "Elixir" if !self.after_value() && self.at(self.i) == b'?' => b"?",
-            "Ruby" | "Perl" if matches!(self.at(self.i + 1), b'"' | b'\'') => b"$",
+            "Ruby" | "Perl" if matches!(self.at(self.i + 1), b'"' | b'\'' | b'`') => b"$",
             "Erlang" => b"$",
             "Lisp" if self.at(self.i) == b'?' => b"?",
             "Lisp" => b"#\\",
@@ -364,8 +364,8 @@ impl Lexer<'_> {
                 self.push(Kind::Str, from, to, to + 1);
                 true
             }
-            // A command: `ls #{path}`
-            b'`' if lang.has(PERCENT) || lang.has(PERL_QUOTES) => {
+            // A command: `ls #{path}`. In `def `(command)` it is a name.
+            b'`' if (lang.has(PERCENT) || lang.has(PERL_QUOTES)) && !self.after_def() => {
                 self.quoted(self.i + 1, b'`', true, true);
                 true
             }
@@ -395,6 +395,11 @@ impl Lexer<'_> {
         }
     }
 
+    /// Is this the name of a method, as in `def +`, `:+` and `x.+`?
+    fn after_def(&self) -> bool {
+        self.i > 0 && matches!(self.b[self.i - 1], b':' | b'.') || self.b[..self.i].trim_ascii_end().ends_with(b"def")
+    }
+
     fn triple(&mut self, c: u8) -> bool {
         let flag = if c == b'"' { TRIPLE_DQ } else { TRIPLE_SQ };
         let marker = [c, c, c];
@@ -402,7 +407,8 @@ impl Lexer<'_> {
             return false;
         }
         let from = self.i + 3;
-        let raw = matches!(self.lang.name, "Kotlin" | "Scala" | "C#" | "F#" | "Nim");
+        let raw = matches!(self.lang.name, "Kotlin" | "Scala" | "C#" | "F#" | "Nim" | "Vala")
+            || (self.lang.name == "Dart" && self.i > 0 && self.b[self.i - 1] == b'r');
         let mut to = from;
         loop {
             match self.find(to, &marker) {
@@ -480,6 +486,8 @@ impl Lexer<'_> {
             i += match () {
                 () if Some(c) != escape => 1,
                 () if self.at(i + 1) == b'\r' && self.at(i + 2) == b'\n' => 3,
+                // Haskell goes on after a second backslash.
+                () if self.lang.name == "Haskell" => 2 + self.b[i + 1..self.end].iter().take_while(|c| c.is_ascii_whitespace()).count(),
                 () => 2,
             };
         }
@@ -1322,6 +1330,7 @@ mod tests {
     fn haskell_primes_are_part_of_the_name() {
         assert_eq!(only("Haskell", "foldl' 'a' x -- c", Kind::Ident), ["foldl'", "x"]);
         assert_eq!(only("Haskell", "foldl' 'a' x -- c", Kind::Str), ["a"]);
+        assert_eq!(only("Haskell", "f = \"one\\\n  \\\" ++ g \"two\"", Kind::Str), ["one\\\n  \\", "two"]);
     }
 
     #[test]
@@ -1340,6 +1349,15 @@ mod tests {
     fn swift_and_kotlin_interpolation_may_contain_quotes() {
         assert_eq!(only("Swift", "let s = \"a \\(d[\"k\"]) b\"; x", Kind::Str)[0], "a \\(d[\"k\"]) b");
         assert_eq!(only("Kotlin", "val s = \"a ${m[\"k\"]} b\"; x", Kind::Str)[0], "a ${m[\"k\"]} b");
+    }
+
+    /// Without its end, a string must not swallow the rest of the file.
+    #[test]
+    fn a_line_break_ends_a_string_where_the_language_says_so() {
+        let goes_on = |l: &&Lang| only(l.name, "x = \"one\ntwo\" + 1", Kind::Str) == ["one\ntwo"];
+        let names: Vec<&str> = LANGS.iter().filter(goes_on).map(|l| l.name).collect();
+        let want = "Rust PHP CoffeeScript Ruby Crystal Elixir Julia Perl Shell PowerShell Tcl R D Haxe SQL OCaml F# Erlang Clojure Lisp";
+        assert_eq!(names.join(" "), want);
     }
 
     #[test]
@@ -1374,7 +1392,17 @@ mod tests {
             ("Elixir", r#"x = ?\""#),
             ("Ruby", r#"x = s[0] == ?""#),
             ("Ruby", "x = $'"),
+            ("Ruby", "x = $`"),
+            ("Ruby", "def `(command)"),
+            ("Ruby", "alias :` :run"),
+            ("Ruby", "Kernel.`(command)"),
+            ("Crystal", "def `(command)"),
             ("Perl", r#"local $" = 1;"#),
+            ("Perl", "return $`;"),
+            ("Perl", "@parts = split $/, $&;"),
+            ("Vala", r#"x = """C:""";"#),
+            ("Dart", r#"x = r"""a""";"#),
+            ("Dart", "x = r'''a\\''';"),
             ("Erlang", r#"one($") -> 1."#),
             ("Erlang", r#"one($\") -> 1."#),
             ("Clojure", r#"(def q \")"#),

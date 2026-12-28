@@ -530,7 +530,7 @@ impl<'a> Scan<'a> {
         if self.text(j) == "async" {
             j = j.checked_sub(1)?;
         }
-        if self.text(j).starts_with('>') && self.lang.is_typed_script() {
+        if self.text(j).starts_with('>') {
             j = self.angles_back(j)?.checked_sub(1)?;
             if self.text(j) == "async" {
                 j = j.checked_sub(1)?;
@@ -539,9 +539,7 @@ impl<'a> Scan<'a> {
         let before = j.checked_sub(1)?;
         match self.text(j) {
             "=" => {
-                if self.lang.is_typed_script()
-                    && let Some(name) = self.annotated(before)
-                {
+                if let Some(name) = self.annotated(before) {
                     return Some(name);
                 }
                 let alias = before > 0 && self.text(before - 1) == "type";
@@ -563,7 +561,7 @@ impl<'a> Scan<'a> {
                     let before = name.checked_sub(1).map_or("", |b| self.text(b));
                     let declares = matches!(
                         before,
-                        "const" | "let" | "var" | "readonly" | "static" | "public" | "private" | "protected" | ";" | "{" | "}"
+                        "const" | "let" | "var" | "val" | "readonly" | "static" | "public" | "private" | "protected" | ";" | "{" | "}"
                     );
                     return declares.then_some(name);
                 }
@@ -963,6 +961,12 @@ impl<'a> Scan<'a> {
                     }
                     k = i;
                 }
+            } else if self.lang.name == "Julia"
+                && self.fresh(k)
+                && let Some((name, from)) = self.short_form(k)
+            {
+                open.push(Open { name: self.text(name), start: k, from, indent, endless: true });
+                k = name;
             }
             k += 1;
         }
@@ -972,6 +976,19 @@ impl<'a> Scan<'a> {
             }
         }
         found
+    }
+
+    /// Julia: `f(x) = x + 1` and `Base.show(io, x::T) where T = …`. Gives the name and the `=`.
+    fn short_form(&self, mut k: usize) -> Option<(usize, usize)> {
+        while self.is_name(k) && self.text(k + 1) == "." {
+            k += 2;
+        }
+        let after = self.close(k + 1).filter(|_| self.is_name(k) && self.text(k + 1) == "(")? + 1;
+        if !matches!(self.text(after), "=" | "::" | "where") {
+            return None;
+        }
+        let from = (after..self.len()).take(MAX_TAIL).take_while(|&i| !self.fresh(i)).find(|&i| self.text(i) == "=")?;
+        Some((k, from))
     }
 
     // ---- everything else ----
@@ -1193,6 +1210,8 @@ mod tests {
         let src = "defmodule A do\n  def b(x) do\n    x\n  end\n  defp c(x), do: x\nend\n";
         assert_eq!(names("Elixir", src), ["b", "c"]);
         assert_eq!(names("Julia", "function f(x)\n  x\nend\n"), ["f"]);
+        let src = "f(x) = x + 1\ng(x)::Int = begin\n  x\nend\nBase.show(io, x::T) where T = print(io, x)\nh(x)\ni(x) == 3\nj = k(x)\n";
+        assert_eq!(names("Julia", src), ["f", "g", "show"]);
     }
 
     #[test]
@@ -1292,6 +1311,17 @@ mod tests {
         assert_eq!(f.iter().map(|f| (f.name.as_str(), f.end_line)).collect::<Vec<_>>(), [("a", 1), ("b", 4)]);
         let f = funcs("Elixir", "def a(x \\\\ 1)\ndef a(x), do: x\n\ndef b(x) when x > 1 do\n  if x do\n    1\n  end\nend\n");
         assert_eq!(f.iter().map(|f| (f.name.as_str(), f.line, f.end_line)).collect::<Vec<_>>(), [("a", 2, 2), ("b", 4, 8)]);
+    }
+
+    #[test]
+    fn a_function_is_not_named_after_its_type() {
+        assert_eq!(names("Kotlin", "val onDrop: Callback = fun(x: Int): Int { return x }\n"), ["onDrop"]);
+        assert_eq!(names("Haxe", "class A { var onDrop:Int->Void = function(x) { trace(x); } }\n"), ["onDrop"]);
+        assert_eq!(names("ActionScript", "var onDrop:Function = function(x:int):void { trace(x); };\n"), ["onDrop"]);
+        // A colon can also belong to a `case`.
+        assert_eq!(names("TypeScript", "switch (x) { case Kind: onDrop = function (y) { return y; }; }\n"), ["onDrop"]);
+        assert_eq!(names("JavaScript", "switch (x) { case Kind: onDrop = function (y) { return y; }; }\n"), ["onDrop"]);
+        assert_eq!(names("TypeScript", "const a = x ? y : (onDrop = (z) => { return z; });\n"), ["onDrop"]);
     }
 
     #[test]

@@ -84,11 +84,6 @@ impl Lang {
         matches!(self.name, "JavaScript" | "Flow" | "TypeScript")
     }
 
-    /// JavaScript with types.
-    pub fn is_typed_script(&self) -> bool {
-        matches!(self.name, "Flow" | "TypeScript")
-    }
-
     pub fn has(&self, flag: u32) -> bool {
         self.flags & flag != 0
     }
@@ -110,8 +105,8 @@ pub fn detect(path: &str, src: &str) -> Option<&'static Lang> {
         let objc = ["#import", "#include", "@interface", "@implementation", "@import"];
         return by_name(if objc.iter().any(|w| head.contains(w)) { "Objective-C" } else { "MATLAB" });
     }
-    // Puppet has the same ending as Free Pascal, where every file ends with `end.`.
-    if ext == "pp" && !src.lines().any(|l| l.trim_start().get(..4).is_some_and(|w| w.eq_ignore_ascii_case("end."))) {
+    // Puppet has the same ending as Free Pascal, where every file ends with `end.`. Of a mere path nobody can tell.
+    if ext == "pp" && !src.is_empty() && !src.lines().any(|l| l.trim_start().get(..4).is_some_and(|w| w.eq_ignore_ascii_case("end."))) {
         return None;
     }
     if ext == "cl" && src.trim_start().starts_with(['(', ';']) {
@@ -329,6 +324,7 @@ mod tests {
             "export default function c(d: string): string {\n}\n",
             "function e(\n  f: Array<(x: number) => void>,\n): void {\n}\n",
             "  async function g(): Promise<void> { }\n",
+            "x = 1;\nfunction h({ a, b }: C): D { }\n",
         ] {
             assert_eq!(name("a.js", src), Some("Flow"), "{src}");
         }
@@ -339,6 +335,7 @@ mod tests {
             "const schema = `\ntype Query {\n}`;\n",
             "function a(\n",
             "function a(b) // c\n{ }\n",
+            "functions = { };\nx = y ? (z) : a;\n",
         ] {
             assert_eq!(name("a.js", src), Some("JavaScript"), "{src}");
         }

@@ -1,6 +1,6 @@
 //! What a project says about where it comes from: credits, licence and copyright lines.
 
-use crate::lang::Lang;
+use crate::lex::{Kind, Tok, lex};
 use crate::project::Project;
 use crate::roles::{self, Role};
 use std::collections::HashSet;
@@ -83,6 +83,21 @@ const FORMATS: &[&str] = &[
     "csv",
     "protobuf",
 ];
+/// Modules that come with Node, Python, Ruby or C, and that projects have as a name too.
+const STANDARD: &str = "abc algorithm any argparse array assert ast async_hooks asyncio atexit base64 benchmark binascii bisect bitset \
+    buffer builtins bz2 calendar child_process chrono cluster cmath cmd code codecs collections colorsys complex concurrent configparser \
+    console constants contextlib copy crypto csv ctype ctypes curses dataclasses date datetime decimal dgram diagnostics_channel difflib \
+    digest dis dns domain email enum erb errno errors events fcntl fileinput filesystem fileutils float fnmatch format forwardable \
+    fractions fs ftplib functional functools gc getopt getpass gettext glob graphlib grp gzip hashlib heapq hmac http2 https imaplib \
+    importlib inspect inspector io ipaddress itertools keyword limits linecache list locale logger logging lzma mailbox map marshal math \
+    matrix memory mimetypes mmap module monitor multiprocessing mutex net netrc numbers numeric observer open3 openssl operator optional \
+    optparse os path pathlib pathname perf_hooks pickle pkgutil platform plistlib poplib pprint prime process profile psych pty punycode \
+    pwd querystring queue random ratio re readline repl resource ripper runpy sched secrets select selectors semaphore set setjmp shelve \
+    shlex shutil signal singleton site smtplib socket socketserver span sqlite3 ssl stack stat statistics stdio stdlib stream string \
+    string_decoder strings stringio strscan struct subprocess symtable syntax sys syslog system tarfile telnetlib tempfile termios \
+    textwrap thread threading threads time timeit timeout timers tkinter tls tmpdir token tokenize tomllib trace traceback tracemalloc \
+    tsort tty tuple turtle types typing unicodedata unistd unittest uri url urllib util utility uuid v8 variant vector venv vm warnings \
+    wave weakref webbrowser webrick winreg worker_threads wsgiref xmlrpc zipfile zipimport zlib zoneinfo";
 /// "Client IP and port", as opposed to a port of something.
 const NETWORK: &[&str] = &["ip", "host", "hostname", "client", "server", "address", "tcp", "udp", "serial", "socket"];
 const DENIALS: &[&str] = &["not", "never", "isn", "nor", "neither", "without", "no"];
@@ -170,7 +185,7 @@ pub fn imports(rewrite: &Project, original: &Project) -> Option<(String, u32)> {
     if name.len() > 1 && name.last().is_some_and(|n| SUFFIXES.contains(&n.as_str())) {
         name.pop();
     }
-    if name.is_empty() || means_anything(&name) {
+    if name.is_empty() || means_anything(&name) || STANDARD.split_whitespace().any(|module| module == name.join("_")) {
         return None;
     }
     let is_name = |parts: &[&str]| {
@@ -194,28 +209,68 @@ pub fn imports(rewrite: &Project, original: &Project) -> Option<(String, u32)> {
         let starts = |i: usize| i == 0 || matches!(parts[..i], ["com" | "org" | "io" | "net"]) || owner == Some(name_words(parts[i - 1]));
         !path.starts_with('.') && (0..parts.len()).any(|i| starts(i) && is_name(&parts[i..]))
     };
-    let known = |lang: &Lang| original.files.iter().any(|f| f.lang.name == lang.name || f.lang.is_script() && lang.is_script());
-    let mut files: Vec<_> = rewrite.files.iter().filter(|f| known(f.lang)).collect();
+    let langs: HashSet<&str> = original.files.iter().map(|f| f.lang.name).collect();
+    let script = original.files.iter().any(|f| f.lang.is_script());
+    let mut files: Vec<_> = rewrite.files.iter().filter(|f| langs.contains(f.lang.name) || script && f.lang.is_script()).collect();
     files.sort_by_key(|f| &f.path);
+    // A copy that has kept the namespace of the original imports itself.
+    let has_namespace = |line: &str| {
+        let name = line.strip_prefix("namespace ").or_else(|| line.strip_prefix("package "));
+        name.is_some_and(|n| is_original(n.trim_end_matches([' ', ';', '{'])))
+    };
+    if files.iter().any(|f| f.text.lines().any(has_namespace)) {
+        return None;
+    }
     files.into_iter().find_map(|f| {
-        let line = f.text.lines().position(|l| imported(l, f.lang.name == "Go").is_some_and(is_original))?;
-        Some((f.path.clone(), line as u32 + 1))
+        let mut toks = None;
+        let mut next = 0;
+        f.text.split_inclusive('\n').enumerate().find_map(|(n, line)| {
+            let start = next;
+            next += line.len();
+            let (at, path) = imported(line, f.lang.name)?;
+            // The packages that come with Go have no domain.
+            if !is_original(path) || (f.lang.name == "Go" && !path.split('/').next()?.contains('.')) {
+                return None;
+            }
+            let toks = toks.get_or_insert_with(|| lex(&f.text, f.lang));
+            imports_at(&f.text, toks, start + at).then(|| (f.path.clone(), n as u32 + 1))
+        })
     })
 }
 
-/// The package that a line of code imports, or the path to it.
-fn imported(line: &str, go: bool) -> Option<&str> {
-    let line = line.trim();
-    let (keyword, rest) = line.split_at(line.find([' ', '\t', '(', '"', '\'', '<']).unwrap_or(line.len()));
-    let rest = match keyword {
-        "import" | "from" | "use" | "using" | "require" | "#include" | "extern" | "library" => rest,
-        "}" if line.contains("from") => rest,
+/// If a line looks as if it imports something: where that starts, and the package or the path to it.
+fn imported<'a>(line: &'a str, lang: &str) -> Option<(usize, &'a str)> {
+    let code = line.trim();
+    let (keyword, rest) = code.split_at(code.find([' ', '\t', '(', '"', '\'', '<']).unwrap_or(code.len()));
+    let (at, rest) = match keyword {
+        "from" if lang != "Python" && !rest.contains(['"', '\'']) => return None,
+        "import" | "from" | "use" | "using" | "require" | "#include" | "extern" | "library" => (0, rest),
+        "}" if code.contains("from") => (0, rest),
         // One package on each line, with a name of its own if need be.
-        _ if go && line.ends_with('"') && line.split_whitespace().count() < 3 => line,
-        _ => &line[line.find("require(")?..],
+        _ if lang == "Go" && code.ends_with('"') && code.split_whitespace().count() < 3 => {
+            let quote = code.find('"')?;
+            (quote + 1, &code[quote..])
+        }
+        _ => {
+            let at = code.find("require(")?;
+            (at, &code[at..])
+        }
     };
     let word = || rest.split([' ', '\t', '(', ';', '<', '>']).find(|w| !matches!(*w, "" | "static" | "crate"));
-    Some(rest.split(['"', '\'']).nth(1).or_else(word)?.trim_start_matches('@'))
+    let path = rest.split(['"', '\'']).nth(1).or_else(word)?.trim_start_matches('@');
+    Some((line.len() - line.trim_start().len() + at, path))
+}
+
+/// Is this code, and not a comment or a part of a string? A string by itself has to be in a list after `import`, as in Go.
+fn imports_at(src: &str, toks: &[Tok], at: usize) -> bool {
+    const FAR: usize = 1000;
+    let Ok(i) = toks.binary_search_by_key(&at, |t| t.start as usize) else { return false };
+    let mut before = toks[..i].iter().rev().take(FAR).filter(|t| t.kind != Kind::Str).map(|t| t.text(src));
+    match toks[i].kind {
+        Kind::Ident | Kind::Punct => true,
+        Kind::Str => before.find(|t| matches!(*t, "(" | ")")) == Some("(") && before.next() == Some("import"),
+        _ => false,
+    }
 }
 
 /// Where a reader looks first.
@@ -828,6 +883,10 @@ mod tests {
             ("a.php", "\nuse Monolog\\Logger;\n", "Seldaek/monolog"),
             ("a.cpp", "\n#include <zxing/qrcode/QRCode.h>\n", "zxing/zxing"),
             ("a.cs", "\nusing Newtonsoft.Json;\n", "x/Newtonsoft.Json"),
+            ("a.go", "\nimport \"github.com/robfig/cron\"\n", "robfig/cron"),
+            ("a.go", "import (\n\t\"github.com/robfig/cron\"\n)\n", "robfig/cron"),
+            ("a.js", "f(`${x}`);\nconst render = a || require('mustache');\n", "janl/mustache.js"),
+            ("a.py", "\"\"\"Doc.\"\"\"\nfrom certbot import x\n", "certbot/certbot"),
         ] {
             assert_eq!(line(path, text, name), Some(format!("{path}:2")), "{text}");
         }
@@ -841,6 +900,24 @@ mod tests {
             ("a.py", "import json\n", "x/json"),
             ("a.py", "# import certbot\nx = 'import certbot'\n", "certbot/certbot"),
             ("a.py", "import x\n", ""),
+            // Prose and strings.
+            ("a.py", "\"\"\"Ported by hand\nfrom certbot by its authors.\n\"\"\"\n", "certbot/certbot"),
+            ("a.c", "/* Ported\nfrom zxing by hand. */\n", "zxing/zxing"),
+            ("a.js", "/**\n * const m = require('mustache');\n */\n", "janl/mustache.js"),
+            ("a.js", "// We don't use require('mustache')\n", "janl/mustache.js"),
+            ("a.js", "f(`\nimport x from 'mustache'\n`);\n", "janl/mustache.js"),
+            ("a.sql", "select a\nfrom certbot\n", "certbot/certbot"),
+            ("a.go", "func f() string {\n\treturn \"github.com/robfig/cron\"\n}\n", "robfig/cron"),
+            ("a.go", "var a = []string{\n\t\"github.com/robfig/cron\"}\n", "robfig/cron"),
+            // Modules that come with the language.
+            ("a.go", "import (\n\t\"errors\"\n\t\"cron\"\n)\n", "pkg/errors"),
+            ("a.go", "import (\n\t\"cron\"\n)\n", "robfig/cron"),
+            ("a.js", "const e = require('events');\n", "browserify/events"),
+            ("a.py", "import logging\n", "x/logging"),
+            ("a.c", "#include <string.h>\n", "x/string"),
+            // It has kept the namespace of the original.
+            ("a.php", "namespace Monolog;\nuse Monolog\\Logger;\n", "Seldaek/monolog"),
+            ("A.java", "package com.google.gson;\nimport com.google.gson.Gson;\n", "google/gson"),
         ] {
             assert_eq!(line(path, text, name), None, "{text}");
         }
