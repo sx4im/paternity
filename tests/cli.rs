@@ -273,6 +273,45 @@ fn colours_are_for_terminals() {
     assert!(colored("FORCE_COLOR", "1", &[]));
     assert!(colored("X", "", &["--color"]));
     assert!(!colored("FORCE_COLOR", "1", &["--no-color"]));
+    assert!(colored("CLICOLOR_FORCE", "1", &[]) && !colored("FORCE_COLOR", "0", &[]) && !colored("FORCE_COLOR", "", &[]));
+    let both = program(&[ORIGINAL, REWRITE]).env("FORCE_COLOR", "1").env("NO_COLOR", "1").output().unwrap();
+    assert!(!both.stdout.contains(&0x1b));
+}
+
+/// The length of the longest line, without colors.
+fn width(out: &[u8]) -> usize {
+    let text = String::from_utf8_lossy(out);
+    let plain = |line: &str| {
+        line.split('\x1b').enumerate().map(|(n, part)| if n == 0 { part } else { part.split_once('m').unwrap().1 }).collect::<String>()
+    };
+    text.lines().map(|line| plain(line).trim_end().chars().count()).max().unwrap()
+}
+
+#[test]
+fn a_report_fits_into_the_terminal() {
+    let of = |columns: &str| width(&program(&[ORIGINAL, REWRITE]).env("COLUMNS", columns).output().unwrap().stdout);
+    let usual = of("");
+    assert!((90..=100).contains(&usual), "{usual}");
+    assert!((60..=70).contains(&of("70")), "{}", of("70"));
+    assert!((101..=120).contains(&of("5000")), "{}", of("5000"));
+    assert_eq!((of("0"), of("wide")), (usual, usual));
+}
+
+/// `script` of Linux runs a program in a terminal of its own.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_real_terminal_gets_colors_and_its_width() {
+    let run = |term: &str| {
+        let command = format!("stty cols 70 rows 24; '{}' '{ORIGINAL}' '{REWRITE}'", env!("CARGO_BIN_EXE_paternity"));
+        let mut script = Command::new("script");
+        script.args(["-qec", &command, "/dev/null"]).env("TERM", term).env("SHELL", "/bin/sh").stdin(std::process::Stdio::null());
+        ["NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE", "COLUMNS"].iter().for_each(|name| drop(script.env_remove(name)));
+        script.output().ok().map(|o| o.stdout)
+    };
+    let Some(out) = run("xterm") else { return eprintln!("script is not installed") };
+    assert!(out.contains(&0x1b), "{}", String::from_utf8_lossy(&out));
+    assert!((60..=70).contains(&width(&out)), "{}: {}", width(&out), String::from_utf8_lossy(&out));
+    assert!(!run("dumb").unwrap().contains(&0x1b));
 }
 
 #[test]

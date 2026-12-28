@@ -1420,6 +1420,41 @@ mod tests {
         }
     }
 
+    /// A mark that opens a string in one language is an operator in another.
+    #[test]
+    fn the_strings_of_a_line() {
+        for (lang, src, strings) in [
+            ("C++", "[[nodiscard]] int f(); g(\"a\");", &["a"][..]),
+            ("C", "x = 1 <<N;\nf(\"a\");\nN\n", &["a"]),
+            ("C", "x = a %(b[\"c\"]) % d;", &["c"]),
+            ("Haskell", "x = a \\\\ b \"c\"", &["c"]),
+            ("Haskell", "x = a `div` b", &[]),
+            ("Haxe", "x = a / b[\"c\"] / d;", &["c"]),
+            ("Python", r#"x = "\(a)""#, &["\\(a)"]),
+            ("PowerShell", "x 'a`' 'b'", &["a`", "b"]),
+            ("Ruby", r##"x = "#{f "b"}" + "c""##, &["#{f \"b\"}", "b", "c"]),
+            ("Ruby", r##"x = "#{h["}"]} a" + "c""##, &["#{h[\"}\"]} a", "}", "c"]),
+            ("Ruby", r##"x = "#{'\'}'} a" + "c""##, &["#{'\\'}'} a", "\\'}", "c"]),
+            ("Ruby", "puts /it's/, 'a'", &["a"]),
+            ("JavaScript", "f(`$5 a`, `b`)", &["$5 a", "b"]),
+            ("JavaScript", "f(`${a ? `}` : b} c`, `d`)", &["${a ? `}` : b} c", "}", "d"]),
+            ("JavaScript", "// a\n/it's/.test('b')", &["b"]),
+            ("Python", r#"x = """a\\""", "b""#, &["a\\\\", "b"]),
+            ("Python", r#"x = """a\""" b""", "c""#, &["a\\\"\"\" b", "c"]),
+            ("Rust", "f('a','b','ü','結','🦀','c')", &["a", "b", "ü", "結", "🦀", "c"]),
+            ("Rust", r"f('\n','\u{1F600}','\'','c')", &["\\n", "\\u{1F600}", "\\'", "c"]),
+            ("C#", "f(@\"a\nb\", \"c\")", &["a\nb", "c"]),
+            ("Pascal", "x := 'a\ny := 'b';", &["a", "b"]),
+            ("SQL", "x = 'a\nb', 'c'", &["a\nb", "c"]),
+            ("Lua", "--x[ a\nf([[b]], [=[c]]]=])", &["b", "c]]"]),
+        ] {
+            assert_eq!(only(lang, src, Kind::Str), strings, "{lang}: {src}");
+        }
+        assert!(only("Python", r#""\(a)""#, Kind::Ident).is_empty(), "that is Swift");
+        // However often there is code in a string, it is read.
+        assert_eq!(only("Ruby", &"\"#{a}\"\n".repeat(100), Kind::Ident).len(), 100);
+    }
+
     #[test]
     fn a_question_mark_after_a_value_is_no_character() {
         assert_eq!(only("Ruby", "x = (a)?\"b\":\"c\"", Kind::Str), ["b", "c"]);
