@@ -1,6 +1,6 @@
 {
   "name": "paternity",
-  "owner": { "name": "OWNER" },
+  "owner": { "name": "sx4im" },
   "description": "A paternity test for code",
   "plugins": [
     {

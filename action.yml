@@ -1,6 +1,6 @@
 name: paternity
 description: Finds out whether this repository contains or derives from another project, even in another language.
-author: OWNER
+author: sx4im
 branding:
   icon: git-merge
   color: blue

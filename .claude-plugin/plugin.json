@@ -2,9 +2,9 @@
   "name": "paternity",
   "version": "0.1.0",
   "description": "A paternity test for code: find out whether a rewrite was derived from an original, even in another language",
-  "author": { "name": "OWNER" },
+  "author": { "name": "sx4im" },
   "license": "Apache-2.0",
-  "homepage": "https://github.com/OWNER/paternity",
-  "repository": "https://github.com/OWNER/paternity",
+  "homepage": "https://github.com/sx4im/paternity",
+  "repository": "https://github.com/sx4im/paternity",
   "keywords": ["provenance", "license", "clean-room", "port", "plagiarism"]
 }

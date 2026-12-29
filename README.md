@@ -15,7 +15,7 @@ npx paternity mapbox/earcut mapbox/earcut.hpp
 Each line is something rare that a project contains: a name, a message, the wording of a comment, the steps inside a function. Blue
 lines are in both projects.
 
-You can also try it [in the browser](https://OWNER.github.io/paternity/). It needs no account and no API key, it asks no AI, and
+You can also try it [in the browser](https://sx4im.github.io/paternity/). It needs no account and no API key, it asks no AI, and
 it uploads nothing.
 
 ## What it is for
@@ -53,7 +53,7 @@ It answers "v2.1.0 to v2.1.2". The README of that port says 2.1.1.
 |---|---|
 | Without installing | `npx paternity ORIGINAL REWRITE`, with Node 18 or later |
 | Native program, about 4 times faster | `cargo install paternity` |
-| Browser | [OWNER.github.io/paternity](https://OWNER.github.io/paternity/) |
+| Browser | [sx4im.github.io/paternity](https://sx4im.github.io/paternity/) |
 
 ## Use
 
@@ -79,7 +79,7 @@ Two options make a comparison stricter. What they contain no longer counts as ev
 In a workflow on GitHub, this step fails if your repository scores 80 or more against the other one:
 
 ```yaml
-- uses: OWNER/paternity@v0.1.0
+- uses: sx4im/paternity@v0.1.0
   with:
     original: other/project
     fail-at: 80
@@ -88,7 +88,7 @@ In a workflow on GitHub, this step fails if your repository scores 80 or more ag
 For coding agents there is a [skill](skills/paternity/SKILL.md). In Claude Code:
 
 ```
-/plugin marketplace add OWNER/paternity
+/plugin marketplace add sx4im/paternity
 /plugin install paternity@paternity
 ```
 

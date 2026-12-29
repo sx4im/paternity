@@ -16,7 +16,7 @@ const dist = join(web, "dist");
 const EXAMPLES = {
   port: { original: "mapbox/earcut", rewrite: "mapbox/earcut.hpp" },
   independent: { original: "markdown-it/markdown-it", rewrite: "yuin/goldmark" },
-  memory: { original: "robfig/cron", rewrite: "OWNER/paternity:bench/cleanroom/rewrites/cron", from: join(root, "bench/cleanroom/rewrites/cron") },
+  memory: { original: "robfig/cron", rewrite: "sx4im/paternity:bench/cleanroom/rewrites/cron", from: join(root, "bench/cleanroom/rewrites/cron") },
 };
 
 rmSync(dist, { recursive: true, force: true });
@@ -47,8 +47,8 @@ const scores = cut(reports.port, '<svg class="scores"', "</svg>").replace(/<(rec
 
 const verdict = /<h2>(Score .+?)<\/h2>/.exec(reports.port)[1];
 
-const REPOSITORY = "https://github.com/OWNER/paternity";
-const SITE = "https://OWNER.github.io/paternity/";
+const REPOSITORY = "https://github.com/sx4im/paternity";
+const SITE = "https://sx4im.github.io/paternity/";
 // What a search engine shows, and for all but the first what stands in the bar and the document that it is made from.
 const PAGES = {
   "": {

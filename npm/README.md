@@ -17,7 +17,7 @@ Start `npx` from a folder of your own. Inside somebody else's project it would r
 The engine is a WebAssembly module that imports nothing, so it can't open a file or a connection by itself. The few hundred lines of
 JavaScript in `lib/` do that, and there are no other dependencies.
 
-[The project page](https://github.com/OWNER/paternity#readme) says how it works, how often it is right and what it can't tell.
+[The project page](https://github.com/sx4im/paternity#readme) says how it works, how often it is right and what it can't tell.
 
 ## In JavaScript
 

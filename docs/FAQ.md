@@ -2,7 +2,7 @@
 
 ## How do I find out if a project is a rewrite of my code?
 
-Run `npx paternity your/project their/project`, or open [the web page](https://OWNER.github.io/paternity/). A score of 80 or more is a
+Run `npx paternity your/project their/project`, or open [the web page](https://sx4im.github.io/paternity/). A score of 80 or more is a
 match. Then look at the evidence yourself: each name, comment and function has a file and a line in both projects.
 
 If you don't know which project a piece of code comes from, `paternity who` compares it with several.
@@ -47,7 +47,7 @@ Look at the files that the report names. These are the usual reasons:
 - Both follow the same specification and use its words. Add the text with `--spec`.
 - An AI wrote a part of your project, and it remembers the other one.
 
-If none of these fits, please [open an issue](https://github.com/OWNER/paternity/issues/new?template=wrong-result.yml).
+If none of these fits, please [open an issue](https://github.com/sx4im/paternity/issues/new?template=wrong-result.yml).
 
 ## How is it different from JPlag, Dolos and other plagiarism checkers?
 

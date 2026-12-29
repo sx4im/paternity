@@ -9,8 +9,8 @@ authors:
   - name: The paternity contributors
 version: 0.1.0
 license: Apache-2.0
-repository-code: https://github.com/OWNER/paternity
-url: https://OWNER.github.io/paternity/
+repository-code: https://github.com/sx4im/paternity
+url: https://sx4im.github.io/paternity/
 keywords:
   - code similarity
   - software provenance

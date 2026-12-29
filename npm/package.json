@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "description": "A paternity test for code. Finds out whether a rewrite was derived from an original, even in another language.",
   "license": "Apache-2.0",
-  "homepage": "https://github.com/OWNER/paternity",
-  "repository": { "type": "git", "url": "git+https://github.com/OWNER/paternity.git", "directory": "npm" },
+  "homepage": "https://github.com/sx4im/paternity",
+  "repository": { "type": "git", "url": "git+https://github.com/sx4im/paternity.git", "directory": "npm" },
   "type": "module",
   "bin": { "paternity": "bin/paternity.js" },
   "exports": {

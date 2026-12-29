@@ -7,7 +7,7 @@
 | `npx paternity ORIGINAL REWRITE` | needs Node 18 or later, and nothing to install |
 | `npm install --global paternity` | the same program, kept on your computer |
 | `cargo install paternity` | the native program, about 4 times faster |
-| [OWNER.github.io/paternity](https://OWNER.github.io/paternity/) | the same engine in your browser |
+| [sx4im.github.io/paternity](https://sx4im.github.io/paternity/) | the same engine in your browser |
 
 To read repositories it needs git. Folders work without it. There is no account and no API key.
 
@@ -121,7 +121,7 @@ There is an action for GitHub:
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: OWNER/paternity@v0.1.0
+- uses: sx4im/paternity@v0.1.0
   id: paternity
   with:
     original: other/project
@@ -143,7 +143,7 @@ Its outputs are `score`, `verdict` and `report`. The report in Markdown goes int
 The [skill](../skills/paternity/SKILL.md) tells an agent when to run paternity and how to read the result. In Claude Code:
 
 ```
-/plugin marketplace add OWNER/paternity
+/plugin marketplace add sx4im/paternity
 /plugin install paternity@paternity
 ```
 

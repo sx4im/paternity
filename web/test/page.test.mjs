@@ -145,7 +145,7 @@ test("the engine reaches GitHub and nobody else", async () => {
 });
 
 test("every link of the site leads somewhere, and every page can be found", () => {
-  const home = "https://OWNER.github.io/paternity/";
+  const home = "https://sx4im.github.io/paternity/";
   const pages = readdirSync(dist).filter((f) => f.endsWith(".html"));
   assert.deepEqual(pages.sort(), ["clean-room.html", "guide.html", "index.html", "questions.html"]);
   const html = Object.fromEntries(pages.map((f) => [f, readFileSync(join(dist, f), "utf8")]));
@@ -157,7 +157,7 @@ test("every link of the site leads somewhere, and every page can be found", () =
   const [titles, descriptions, addresses] = [new Set(), new Set(), []];
   for (const [file, text] of Object.entries(html)) {
     for (const [, target] of text.matchAll(/<(?:a|link|script|meta)[^>]* (?:href|src|content)="((?:https:|[\w./#-])[^" ]*)"/g)) {
-      const repository = /^https:\/\/github\.com\/OWNER\/paternity(?:\/blob\/main\/([^#]+))?/.exec(target);
+      const repository = /^https:\/\/github\.com\/sx4im\/paternity(?:\/blob\/main\/([^#]+))?/.exec(target);
       if (repository) assert.ok(existsSync(join(here, "../..", repository[1] ?? "")), `${file}: ${target}`);
       if (!target.startsWith(home) && /^https:/.test(target)) continue;
       const [path, part] = target.replace(home, "").split("#");
@@ -173,12 +173,12 @@ test("every link of the site leads somewhere, and every page can be found", () =
     titles.add(title);
     descriptions.add(description);
     addresses.push(one(text, /<link rel="canonical" href="(.+?)">/g));
-    assert.ok(text.includes('<a href="https://github.com/OWNER/paternity"'), `${file} has no link to the repository`);
+    assert.ok(text.includes('<a href="https://github.com/sx4im/paternity"'), `${file} has no link to the repository`);
   }
   assert.deepEqual([titles.size, descriptions.size], [pages.length, pages.length]);
   assert.deepEqual(addresses, pages.map((f) => home + (f === "index.html" ? "" : f)));
   const facts = JSON.parse(one(html["index.html"], /<script type="application\/ld\+json">(.+?)<\/script>/gs));
-  assert.deepEqual([facts.url, facts.codeRepository], [home, "https://github.com/OWNER/paternity"]);
+  assert.deepEqual([facts.url, facts.codeRepository], [home, "https://github.com/sx4im/paternity"]);
   const listed = [...readFileSync(join(dist, "sitemap.xml"), "utf8").matchAll(/<loc>(.+?)<\/loc>/g)].map((m) => m[1]);
   assert.deepEqual(listed.sort(), addresses.sort());
 });
