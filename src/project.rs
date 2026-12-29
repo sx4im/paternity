@@ -604,6 +604,22 @@ mod tests {
     }
 
     #[test]
+    fn the_first_page_of_the_documentation_is_exact() {
+        let go = |file: &str, text: &'static str| overview(file, lang::by_name("Go").unwrap(), text);
+        assert_eq!(go("a.go", "// Copyright x\n\n// Package a\npackage a\n"), Some("// Package a\n"));
+        assert_eq!(go("a.go", "// Build\n\n/* Package a\n\nb */\npackage a\n"), Some("/* Package a\n\nb */\n"));
+        assert_eq!(go("x/doc.go", "// Copyright x\n\n// Package a\npackage a\n"), Some("// Copyright x\n\n// Package a\n"));
+        assert_eq!(go("a.go", "// Copyright x\n\npackage a\n"), None);
+        assert_eq!(without_tags("a<b>c</b>d < e<!-- f -->g"), "a c d < e g");
+    }
+
+    #[test]
+    fn packed_code_is_named_and_not_read() {
+        let packed = "function a(b){return b}var c=a(1);".repeat(300);
+        assert!(matches!(examine("lib/x.js", packed.as_bytes()).what, What::LeftOut(Why::Minified, path) if path == "lib/x.js"));
+    }
+
+    #[test]
     fn a_specification_is_text_whatever_its_name() {
         let mut p = Project::new("spec");
         p.add_spec("rfc.html", b"<p>The <code>sealed_frame_header</code> must be<br>sent before any other frame.</p>");

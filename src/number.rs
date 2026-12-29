@@ -3,7 +3,7 @@
 
 /// The value of a numeric literal, written one way.
 pub fn canonical(literal: &str) -> Option<String> {
-    if literal.is_empty() || literal.len() > 80 {
+    if literal.len() > 80 {
         return None;
     }
     let s: String = literal.chars().filter(|c| *c != '_' && *c != '\'').map(|c| c.to_ascii_lowercase()).collect();
@@ -17,7 +17,7 @@ pub fn canonical(literal: &str) -> Option<String> {
         return integer(&s[1..], 8);
     }
     let body = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
-    if body > 0 && is_suffix(&s[body..]) {
+    if is_suffix(&s[body..]) {
         return s[..body].parse::<u128>().ok().map(|n| n.to_string());
     }
     // A float: cut the suffix, keep the exponent.
@@ -29,8 +29,8 @@ pub fn canonical(literal: &str) -> Option<String> {
         let signed = matches!(bytes.get(end + 1), Some(b'+' | b'-')) && bytes.get(end + 2).is_some_and(u8::is_ascii_digit);
         match c {
             b'0'..=b'9' | b'.' => end += 1,
-            b'e' if end > 0 && digit => end += 1,
-            b'e' if end > 0 && signed => end += 2,
+            b'e' if digit => end += 1,
+            b'e' if signed => end += 2,
             _ => break,
         }
     }
@@ -41,10 +41,7 @@ pub fn canonical(literal: &str) -> Option<String> {
     if !v.is_finite() {
         return None;
     }
-    if v.fract() == 0.0 && v < 1e15 {
-        return Some(format!("{}", v as u64));
-    }
-    Some(if (1e-9..1e15).contains(&v) { format!("{v}") } else { format!("{v:e}") })
+    Some(if v == 0.0 || (1e-9..1e15).contains(&v) { format!("{v}") } else { format!("{v:e}") })
 }
 
 fn integer(s: &str, radix: u32) -> Option<String> {
@@ -142,6 +139,9 @@ mod tests {
             ("1e+3", "1000"),
             ("1.5e3f", "1500"),
             ("1e15", "1e15"),
+            ("1e16", "1e16"),
+            ("0.0", "0"),
+            ("12345678901234567890123ull", "12345678901234567890123"),
             ("1e-10", "1e-10"),
             ("999999999999999.0", "999999999999999"),
         ] {
@@ -159,7 +159,23 @@ mod tests {
 
     #[test]
     fn odd_values_are_distinctive() {
-        for a in ["3432918353", "258", "65521", "5552", "0.7071", "573", "32753", "1779033703", "101", "1899", "2101", "1230", "0.00123"] {
+        for a in [
+            "3432918353",
+            "258",
+            "65521",
+            "5552",
+            "0.7071",
+            "573",
+            "32753",
+            "1779033703",
+            "101",
+            "1899",
+            "2101",
+            "1230",
+            "0.00123",
+            "254",
+            "204",
+        ] {
             assert!(is_distinctive(a), "{a}");
         }
     }
@@ -178,6 +194,7 @@ mod tests {
             "1900",
             "2100",
             "1023",
+            "1025",
             "1200",
             "0.125",
             "0.012",

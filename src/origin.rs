@@ -82,6 +82,16 @@ const FORMATS: &[&str] = &[
     "semver",
     "csv",
     "protobuf",
+    "ldap",
+    "ical",
+    "ssh",
+    "smtp",
+    "mqtt",
+    "dns",
+    "svg",
+    "pdf",
+    "rss",
+    "websocket",
 ];
 /// Modules that come with a language, and that projects have as a name too.
 const STANDARD: &str = "abc accelerate algorithm android any app_kit argparse array assert ast async_hooks asyncio atexit atomic barrier base64 bdb benchmark \
@@ -450,7 +460,9 @@ fn credit(words: &[Word], text: &str, name: &[String], strict: bool) -> Option<(
         let from = i.saturating_sub(REACH);
         let between = |k: usize, link: &str| (k + 1..i).any(|j| at(j) == link);
         let before = |k: usize, n: usize, words: &[&str]| (k.saturating_sub(n)..k).any(|j| words.contains(&at(j)));
-        let source = (from..i).find(|&k| {
+        // "A port of our shapes to earcut"
+        let target = before(i - usize::from(before(i, 1, &["the"])), 1, &["to", "into"]);
+        let source = (from..i).filter(|_| !target).find(|&k| {
             (MOVED.contains(&at(k)) && between(k, "from"))
                 || (NOUNS.contains(&at(k)) && between(k, "of") && !before(k, 3, NETWORK))
                 || (at(k) == "implementation" && before(k, 1, &["re"]) && between(k, "of"))
@@ -896,6 +908,57 @@ mod tests {
         assert!(!credited("We ported the benchmark of earcut.", "mapbox/earcut"));
     }
 
+    /// How far a word may stand from the name, and what has to be between them.
+    #[test]
+    fn the_words_around_the_name_decide() {
+        for text in [
+            "A re-implementation of earcut in Go.",
+            "This is about porting the earcut library.",
+            "Inspired by earcut.",
+            "Here earcut has been carefully ported to Go.",
+            "While earcut is fast, this is a port of earcut.",
+            "A port of earcut that is faster than earcut.",
+        ] {
+            assert!(credited(text, "mapbox/earcut"), "{text}");
+        }
+        for text in [
+            "We want to port all of our old shapes over to earcut.",
+            "The port of our old shapes to the earcut library.",
+            "We want to port each and every old shape after earcut.",
+            "This is about porting our own old shapes to earcut.",
+            "We rewrote all shapes of ours after earcut.",
+            "We like earcut and other small libraries, all ported to Go.",
+            "Here earcut is used in a map.",
+            "Made by inspired earcut fans.",
+            "(_earcut port to Go)",
+        ] {
+            assert!(!credited(text, "mapbox/earcut"), "{text}");
+        }
+        assert!(!credited("A port of JSON to Go.", "x/json.js"), "that is a format");
+        assert!(!credited("A port of node to Go.", "npm/node-semver"));
+        assert!(!credited("Ported from it.", "--"), "a name without a word");
+        assert_eq!(found("README.md", "A port of earcut,\nlike the port of earcut in Go.", "mapbox/earcut")[0].0, 1);
+    }
+
+    #[test]
+    fn a_sentence_ends_with_its_block() {
+        let whole = |path: &str, text: &str| found(path, text, "madler/zlib");
+        assert_eq!(whole("a.js", "let x = 1;\n// Ported\n// from\n// zlib.\n"), [(4, "Ported from zlib.".to_string())]);
+        for (path, text) in [
+            ("a.js", "let port = of(\n  zlib)\n"),
+            ("a.js", "// A port of\nzlib.run()\n"),
+            ("a.js", "let port = of(\n// zlib\n"),
+            ("README.md", "# A port of\nzlib is here.\n"),
+            ("README.md", "A port of\n# zlib\n"),
+            ("README.md", "A port of\n\nzlib is here.\n"),
+            ("package.json", "{\n\"a\": \"port of\",\n\"b\": \"zlib\"\n}"),
+            // Data.
+            ("README.md", &("a ".repeat(2500) + "port of zlib")),
+        ] {
+            assert_eq!(whole(path, text), [], "{path}: {text}");
+        }
+    }
+
     #[test]
     fn knows_what_is_built_on_the_original() {
         let line = |path: &str, text: &str, name: &str| {
@@ -933,6 +996,7 @@ mod tests {
             ("a.py", "\"\"\"Doc.\"\"\"\nfrom certbot import x\n", "certbot/certbot"),
             ("a.py", "\nimport os, certbot as c\n", "certbot/certbot"),
             ("a.js", "\nexport * from 'mustache'\n", "janl/mustache.js"),
+            ("a.js", "if (a) {\n} else b = require('mustache');\n", "janl/mustache.js"),
             ("a.js", "\nconst m = await import(\"mustache\");\n", "janl/mustache.js"),
             ("a.rs", "\npub use serde::Serialize;\n", "serde-rs/serde"),
             ("a.rs", "\n#[macro_use] extern crate serde;\n", "serde-rs/serde"),
@@ -1072,6 +1136,9 @@ mod tests {
     fn a_format_is_not_a_project() {
         assert!(!credited("Uses a custom fork of the YAML Test Suite.", "go-yaml/yaml"));
         assert!(!credited("Ported from the JSON grammar.", "x/json"));
+        assert!(!credited("They are not sent to an LDAP server but are converted to a file.", "go-ldap/ldap:v3"));
+        assert!(!credited("Conversion between the formats of iCal and xCal.", "kewisch/ical.js"));
+        assert!(credited("Ported from ical.js.", "kewisch/ical.js"));
         assert!(credited("Ported from https://github.com/go-yaml/yaml.", "go-yaml/yaml"));
     }
 
