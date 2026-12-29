@@ -61,15 +61,13 @@ function drawFilm(report) {
 
 function fit() {
   const inside = frame.contentDocument?.documentElement;
-  // A part of a pixel too little, and the report gets a scrollbar of its own.
+  // The page scrolls, not the report in it. A part of a pixel too little would cut it.
   if (inside) frame.style.height = `${Math.ceil(inside.getBoundingClientRect().height)}px`;
 }
 frame.addEventListener("load", () => {
   const inside = frame.contentDocument;
   // The page shows the film already.
   for (const twice of inside.querySelectorAll("figure:has(> svg.gel)")) twice.hidden = true;
-  // The page scrolls, not the report in it, even while the height is on its way.
-  inside.documentElement.style.overflowY = "hidden";
   inside.body.style.margin = 0;
   new ResizeObserver(fit).observe(inside.documentElement);
   fit();
