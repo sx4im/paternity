@@ -216,13 +216,13 @@ impl History {
     }
 
     pub fn markdown(&self) -> String {
-        use crate::markdown::code;
+        use crate::markdown::{cell, code};
         let mut out = format!("<!-- {} -->\n## {}\n\n", crate::MADE_WITH, self.title(&code));
         out.push_str("| Version | Shared markers | Score | |\n|---|--:|--:|---|\n");
         for (i, v) in self.versions.iter().enumerate() {
             let best = if self.found() && (self.best.0..=self.best.1).contains(&i) { "best fit" } else { "" };
             let score = if v.verdict == Verdict::TooSmall { String::new() } else { v.score.to_string() };
-            let _ = writeln!(out, "| {} | {} | {score} | {best} |", code(&v.tag), number(v.shared));
+            let _ = writeln!(out, "| {} | {} | {score} | {best} |", cell(&v.tag), number(v.shared));
         }
         let _ = write!(out, "\n{}\n", self.sentence(&code));
         for (reason, examples) in self.reasons(&code) {

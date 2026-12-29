@@ -85,7 +85,7 @@ On the web page, GitHub limits how much a visitor may read in an hour. The comma
 
 ## How large can a project be?
 
-600 MB of code. The part of Linux that contains zstd against zstd itself takes about half a minute.
+600 MB of code, or 80 MB and 6,000 files on the web page. The part of Linux that contains zstd against zstd itself takes about half a minute.
 
 ## Is it safe to run on code that I don't trust?
 

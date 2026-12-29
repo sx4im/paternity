@@ -80,6 +80,10 @@ fn traps(n: usize) -> Vec<(&'static str, Memory)> {
             let files = |ending: &str| (0..n / 20).map(|i| (format!("src/{}.{ending}", word(i)), ORIGINAL.to_string())).collect::<Vec<_>>();
             both(files("c"), files("h"))
         }),
+        ("quotes in a template that never end", {
+            let text = format!("x = `${{'{}{}", "\\'".repeat(4 * n), "\n".repeat(n / 10));
+            both(one("a.js", text.clone() + "\nfunction a() {}"), one("b.ts", text + "\nfunction b() {}"))
+        }),
         ("deep nesting", both(one("a.js", "(function(){\n".repeat(n)), one("b.js", "[{a:\n".repeat(n)))),
         ("functions inside functions", nested("a.js", "function NAME(x) {", "}")),
         ("conditions inside conditions", nested("a.c", "if (x < NAME) {", "}")),

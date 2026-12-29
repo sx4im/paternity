@@ -1,4 +1,4 @@
-<!-- Made with paternity 0.1.0 -->
+<!-- Made with paternity 0.1.1 -->
 ## Which version of `a/ring` was `a/hole` made from?
 
 | Version | Shared markers | Score | |

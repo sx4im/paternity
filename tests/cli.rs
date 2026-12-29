@@ -234,6 +234,35 @@ fn no_program_of_the_project_is_started() {
     assert!(!folder.0.join("project/started").exists());
 }
 
+/// The terminal is asked for its width, and `script` makes a terminal.
+#[test]
+#[cfg(target_os = "linux")]
+fn no_program_of_the_project_measures_the_terminal() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new("stty");
+    folder.put("project/ring.c", include_str!("fixtures/original/ring.c"));
+    let planted = folder.put("project/stty", "#!/bin/sh\ntouch started\n");
+    std::fs::set_permissions(&planted, PermissionsExt::from_mode(0o755)).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    for path in [format!(".:{path}"), format!(":{path}")] {
+        let mut script = Command::new("script");
+        script.args(["-qec", &format!("'{}' . '{REWRITE}'", env!("CARGO_BIN_EXE_paternity")), "/dev/null"]);
+        script.current_dir(folder.0.join("project")).env("PATH", path).env("SHELL", "/bin/sh").env_remove("COLUMNS");
+        let Ok(run) = script.stdin(std::process::Stdio::null()).output() else { return eprintln!("There is no `script` here.") };
+        assert!(String::from_utf8_lossy(&run.stdout).contains("99 of 99"), "{run:?}");
+        assert!(!folder.0.join("project/started").exists());
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_full_disk_is_no_success() {
+    let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let run = program(&[ORIGINAL, REWRITE, "--json"]).stdout(full).output().unwrap();
+    assert_eq!(run.status.code(), Some(2));
+    assert!(String::from_utf8(run.stderr).unwrap().starts_with("The result can't be written: "));
+}
+
 #[test]
 #[cfg(unix)]
 fn a_folder_can_not_hide_its_name() {

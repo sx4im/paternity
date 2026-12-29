@@ -57,7 +57,7 @@ It answers "v2.1.0 to v2.1.2". The README of that port says 2.1.1.
 | | |
 |---|---|
 | Without installing | `npx paternity ORIGINAL REWRITE`, with Node 18 or later |
-| Native program, about 4 times faster | `cargo install paternity` |
+| Native program, about 3 times faster | `cargo install paternity` |
 | Browser | [sx4im.github.io/paternity](https://sx4im.github.io/paternity/) |
 
 ## Use
@@ -84,7 +84,7 @@ Two options make a comparison stricter. What they contain no longer counts as ev
 In a workflow on GitHub, this step fails if your repository scores 80 or more against the other one:
 
 ```yaml
-- uses: sx4im/paternity@v0.1.0
+- uses: sx4im/paternity@v0.1.1
   with:
     original: other/project
     fail-at: 80

@@ -126,9 +126,11 @@ function throughALink(file) {
 const reason = (error) => String(error.message).replace(/^[A-Z]+: /, "").replace(/,? '.*$/s, "");
 
 export class Host {
-  /** @param {{ fetching?: (name: string) => void, protocols?: string[] }} options */
-  constructor({ fetching = () => {}, protocols } = {}) {
+  /** @param {{ fetching?: (name: string) => void, temporary?: () => void, protocols?: string[] }} options */
+  constructor({ fetching = () => {}, temporary = () => {}, protocols } = {}) {
     this.fetching = fetching;
+    // Called before there is a temporary folder.
+    this.temporary = temporary;
     this.protocols = protocols;
   }
 
@@ -147,6 +149,7 @@ export class Host {
     }
     if (!url) throw new Error(`There is no folder ${text}.`);
     this.fetching(name);
+    this.temporary();
     const repository = await Repository.fetch({ url, reference, most }, this.protocols);
     this.last = repository;
     this.read = (indexes) => repository.read(indexes);
@@ -175,6 +178,7 @@ export class Host {
   }
 
   async tags({ url }) {
+    this.temporary();
     return tags(url, this.protocols);
   }
 

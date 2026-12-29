@@ -852,7 +852,7 @@ impl<'a> Scan<'a> {
     fn binding(&self, k: usize) -> Option<(&'a str, usize, usize)> {
         let mut i = k + usize::from(self.text(k) == "static");
         // `[<Fact>] let f () = …`
-        let starts = || self.fresh(k) || self.text(k - 1) == "]" && self.open(k - 1).is_some_and(|at| self.fresh(at));
+        let starts = || self.fresh(k) || k > 0 && self.text(k - 1) == "]" && self.open(k - 1).is_some_and(|at| self.fresh(at));
         let word = match self.text(i) {
             "let" | "and" => true,
             "member" | "override" | "default" => self.lang.name == "F#",
@@ -1071,7 +1071,7 @@ impl<'a> Scan<'a> {
         let mut declares = false;
         for k in 0..self.len() {
             let ends = k > 0 && !self.fresh(k) && is(k - 1, "end");
-            if is(k, "interface") && (self.fresh(k) || ends || is(k - 1, "abstract")) || is(k, "endinterface") {
+            if is(k, "interface") && (self.fresh(k) || ends || k > 0 && is(k - 1, "abstract")) || is(k, "endinterface") {
                 declares = !ends && is(k, "interface");
             } else if unit(k) && self.is_name(k + 1) && !self.fresh(k + 1) && !ends {
                 open.push(k);
@@ -1237,6 +1237,13 @@ mod tests {
         assert_eq!(f.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["add", "go"]);
         assert_eq!((f[0].line, f[0].end_line), (2, 7));
         assert_eq!((f[1].line, f[1].end_line), (8, 8));
+    }
+
+    /// Without optimisation, looking in front of the first token would be a panic.
+    #[test]
+    fn a_file_can_start_with_a_form_feed() {
+        assert_eq!(names("F#", "\u{c}member this.F(x) = 1\nlet g x = x\n"), ["g"]);
+        assert_eq!(names("Fortran", "\u{c}interface\nend interface\n"), [""; 0]);
     }
 
     #[test]

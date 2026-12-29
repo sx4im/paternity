@@ -26,7 +26,7 @@ These fields are in every answer:
 | `functions` | all pairs of functions that are counterparts, with a `likeness` from 0 to 1 |
 | `order` | of the neighbours among these functions, how many (`of`) there are and how many come in the same order (`kept`) |
 | `files` | up to 60 pairs of files that share most: the markers they share (`shared`) and those of the smaller one (`of`). `strong` pairs share enough to make a `partial`, and `same` ones hold the same text |
-| `same_files` | how many files of the rewrite are in the original too, word for word |
+| `same_files` | how many files of the rewrite are in the original too, word for word. Copies count once, and files under 200 bytes don't count |
 | `defence` | what speaks against a common origin, or explains it |
 
 An example or a pair of functions has the text on both sides (`original`, `rewrite`) and the places (`original_at`, `rewrite_at`), as

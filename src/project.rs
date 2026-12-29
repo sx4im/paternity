@@ -6,6 +6,7 @@ use crate::left_out::{LeftOut, Why};
 use crate::marks::{self, Kind, Reading};
 use crate::phrase;
 use crate::roles::{self, Role};
+use crate::session::STARTS;
 use crate::words;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -248,6 +249,11 @@ fn examine(path: &str, bytes: &[u8]) -> Examined {
     let text = String::from_utf8_lossy(bytes);
     let role = roles::by_path(path);
     if role == Role::Docs {
+        // A report of ours is full of the names and comments of the original, but it documents nothing.
+        if STARTS.iter().any(|s| text.starts_with(s)) {
+            e.what = What::LeftOut(Why::Generated, path.into());
+            return e;
+        }
         e.what = examine_docs(path, &text, &mut e.public_names);
         return e;
     }
@@ -530,6 +536,18 @@ mod tests {
             assert!(!code(unknown).is_empty() && p.mentions(&code(unknown)).is_empty(), "{unknown}");
         }
         assert!(p.mentions(&HashSet::new()).is_empty());
+    }
+
+    /// Somebody who writes a report into the original and compares again would get another score.
+    #[test]
+    fn reports_of_ours_are_no_documentation() {
+        for start in crate::session::STARTS {
+            for file in ["report.md", "report.html", "report.txt"] {
+                let p = project(&[("a.c", "int open_file(void) { return 1; }"), (file, &format!("{start}\n`splice_bridge_vertex`"))]);
+                assert_eq!(left_out(&p), format!("1 generated file ({file})"));
+                assert!(p.public_names.is_empty() && p.prose.is_empty() && p.public_words.trim().is_empty(), "{file}: {start}");
+            }
+        }
     }
 
     #[test]

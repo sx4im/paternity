@@ -17,10 +17,10 @@ project, `npx` would run a program that the project brings along if it has the r
 
 | Question | Command |
 |---|---|
-| Was B derived from A? | `npx -y paternity@0.1.0 A B --json` |
-| Which of these is the source of B? | `npx -y paternity@0.1.0 who B A1 A2 A3 --json` |
-| Which version of A was B made from? | `npx -y paternity@0.1.0 when B A --json` |
-| A report for people | `npx -y paternity@0.1.0 A B -o report.html` |
+| Was B derived from A? | `npx -y paternity@0.1.1 A B --json` |
+| Which of these is the source of B? | `npx -y paternity@0.1.1 who B A1 A2 A3 --json` |
+| Which version of A was B made from? | `npx -y paternity@0.1.1 when B A --json` |
+| A report for people | `npx -y paternity@0.1.1 A B -o report.html` |
 
 The original comes first when you compare two. With `who` and `when` the rewrite comes first.
 

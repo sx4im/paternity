@@ -137,6 +137,7 @@ impl Lineup {
         let partial = self.candidates.iter().any(|c| c.verdict == Verdict::Partial);
         match matching[..] {
             [] if partial => "None of them matches as a whole, but some share files with it. Compare those two alone to see which.".into(),
+            [] if self.candidates.iter().all(|c| c.verdict == Verdict::TooSmall) => "There is too little distinctive code to tell.".into(),
             [] => "None of them matches.".into(),
             [one] if self.candidates.len() == 1 => format!("{} matches.", name(&one.name)),
             [one] => format!("{} matches, and none of the others does.", name(&one.name)),
@@ -170,7 +171,7 @@ impl Lineup {
     pub fn text(&self, width: usize) -> String {
         let width = width.clamp(60, 160);
         let mut out = format!("\n  Paternity test: where does {} come from?\n\n", fit(&self.rewrite, width.saturating_sub(40)));
-        let name = self.candidates.iter().map(|c| columns(&c.name)).max().unwrap_or(0).min(width / 2);
+        let name = self.candidates.iter().map(|c| columns(&c.name)).max().unwrap_or(0).clamp("Candidate".len(), width / 2);
         let _ =
             writeln!(out, "  {}{}{}{}only with this one", pad("Candidate", name + 3), pad("Score", 23), pad("Twins", 8), pad("Shared", 9));
         for c in &self.candidates {
@@ -202,14 +203,14 @@ impl Lineup {
     }
 
     pub fn markdown(&self) -> String {
-        use crate::markdown::code;
+        use crate::markdown::{cell, code};
         let mut out = format!("<!-- {} -->\n## Where does {} come from?\n\n", crate::MADE_WITH, code(&self.rewrite));
         out.push_str("| Candidate | Score | Verdict | Twins | Shared markers | Only with this one |\n|---|--:|---|--:|--:|--:|\n");
         for c in &self.candidates {
             let _ = writeln!(
                 out,
                 "| {} | {} | {} | {} | {} | {} |",
-                code(&c.name),
+                cell(&c.name),
                 if c.verdict == Verdict::TooSmall { String::new() } else { c.score.to_string() },
                 c.verdict.title().to_lowercase(),
                 number(c.twins),
@@ -337,6 +338,21 @@ mod tests {
         }
         assert!(l.text(80).lines().all(|line| columns(line) <= 80), "{}", l.text(80));
         assert!(l.markdown().contains("closest is `a/parent`: it has 24 of the 24 markers that `the/rewrite` shares"), "{}", l.markdown());
+    }
+
+    #[test]
+    fn short_names_leave_room_for_the_heading() {
+        let text = lineup(&[("a", 99, 0..12)]).text(80);
+        assert!(text.contains("\n  Candidate   Score "), "{text}");
+    }
+
+    #[test]
+    fn too_little_to_compare_is_no_answer() {
+        let mut l = lineup(&[("a/one", 1, 0..1), ("a/two", 1, 0..0)]);
+        l.candidates[0].verdict = Verdict::TooSmall;
+        assert_eq!(l.headline(), "None of them matches.");
+        l.candidates[1].verdict = Verdict::TooSmall;
+        assert_eq!(l.headline(), "There is too little distinctive code to tell.");
     }
 
     #[test]

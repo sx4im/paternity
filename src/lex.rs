@@ -773,6 +773,8 @@ impl Lexer<'_> {
                     }
                     b'}' => *depth -= 1,
                     b'`' => stack.push(None),
+                    // As inside the string below. Otherwise each quote of `'\'\'\'…` looks for the end again.
+                    b'\\' => i += 1,
                     b'"' | b'\'' => {
                         // Skip a plain string, which may contain braces.
                         let mut j = i + 1;

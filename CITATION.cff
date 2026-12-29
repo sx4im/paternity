@@ -7,7 +7,7 @@ abstract: >-
   language, and shows the evidence.
 authors:
   - name: The paternity contributors
-version: 0.1.0
+version: 0.1.1
 license: Apache-2.0
 repository-code: https://github.com/sx4im/paternity
 url: https://sx4im.github.io/paternity/

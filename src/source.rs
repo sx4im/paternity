@@ -54,7 +54,7 @@ impl Remote {
         if says("remote ref") || says("not our ref") || says("unadvertised object") {
             let reference = self.reference.as_deref().unwrap_or("HEAD");
             format!("{url} has no branch, tag or full commit hash {reference}.")
-        } else if says("username") || says("authentication") || says("not found") || says("prompts disabled") {
+        } else if says("username") || says("get password") || says("authentication") || says("not found") || says("prompts disabled") {
             format!("{url} does not exist, or it is private. Clone a private repository and give the folder instead.")
         } else if says("far too many files") {
             format!("{url} lists far too many files.")
@@ -142,6 +142,7 @@ fn link(text: &str) -> Result<Remote, String> {
     };
     let (branch, inside) = match rest {
         ["tree" | "blob", branch, inside @ ..] => (Some(*branch), inside),
+        ["commit", at] | ["releases", "tag", at] => (Some(*at), &[][..]),
         ["src", "branch" | "tag" | "commit", branch, inside @ ..] => (Some(*branch), inside),
         ["src", branch, inside @ ..] if host == "bitbucket.org" => (Some(*branch), inside),
         _ => (None, &[][..]),
@@ -213,6 +214,11 @@ mod tests {
         assert_eq!(remote("https://github.com/a/b.git"), parts("https://github.com/a/b.git", "", "", "a/b"));
         assert_eq!(remote("github.com/a/b/"), parts("https://github.com/a/b", "", "", "a/b"));
         assert_eq!(remote("https://github.com/a/b/tree/v2/src/core"), parts("https://github.com/a/b", "v2", "src/core", "a/b@v2:src/core"));
+        for page in ["releases/tag", "commit"] {
+            assert_eq!(remote(&format!("https://github.com/a/b/{page}/v2")), parts("https://github.com/a/b", "v2", "", "a/b@v2"));
+        }
+        assert_eq!(remote("https://gitlab.com/a/b/-/commit/v2"), parts("https://gitlab.com/a/b", "v2", "", "a/b@v2"));
+        assert_eq!(remote("https://github.com/a/b/releases"), parts("https://github.com/a/b", "", "", "a/b"));
         assert_eq!(remote("https://github.com/a/b?tab=readme#top"), parts("https://github.com/a/b", "", "", "a/b"));
         assert_eq!(remote("https://github.com/a/b/issues/3"), parts("https://github.com/a/b", "", "", "a/b"));
         assert_eq!(
@@ -314,6 +320,7 @@ mod tests {
             ("fatal: remote error: upload-pack: not our ref 123", "has no branch, tag or full commit hash v9."),
             ("error: Server does not allow request for unadvertised object 123", "has no branch, tag or full commit hash v9."),
             ("fatal: could not read Username for 'https://github.com'", "does not exist, or it is private."),
+            ("fatal: unable to get password from user", "does not exist, or it is private."),
             ("fatal: Authentication failed for 'https://github.com/a/b/'", "does not exist, or it is private."),
             ("remote: Repository not found.", "does not exist, or it is private."),
             ("fatal: terminal prompts disabled", "does not exist, or it is private."),

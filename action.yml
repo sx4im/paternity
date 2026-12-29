@@ -48,7 +48,7 @@ runs:
       run: |
         # Not npx, which starts a program that the checkout brings along and obeys its .npmrc.
         tool=$(mktemp -d "$RUNNER_TEMP/paternity-XXXXXX")
-        (cd "$tool" && npm install --prefix . --ignore-scripts --no-audit --no-fund --silent paternity@0.1.0)
+        (cd "$tool" && npm install --prefix . --ignore-scripts --no-audit --no-fund --loglevel=error paternity@0.1.1) || exit 2
         args=("$ORIGINAL" "$REWRITE" --json --out "$REPORT" --out "$tool/report.md")
         if [ -n "$FAIL_AT" ]; then args+=(--fail-at "$FAIL_AT"); fi
         if [ -n "$CONTROL" ]; then args+=(--control "$CONTROL"); fi

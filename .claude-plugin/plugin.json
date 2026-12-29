@@ -1,6 +1,6 @@
 {
   "name": "paternity",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A paternity test for code: find out whether a rewrite was derived from an original, even in another language",
   "author": { "name": "sx4im" },
   "license": "Apache-2.0",

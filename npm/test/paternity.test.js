@@ -36,13 +36,30 @@ const git = (dir, ...args) =>
   }).trim();
 
 test("every file names the same version", () => {
-  const files = ["Cargo.toml", "wasm/Cargo.toml", "npm/package.json", ".claude-plugin/plugin.json", "action.yml", "skills/paternity/SKILL.md", "README.md"];
+  const files = ["Cargo.toml", "wasm/Cargo.toml", "npm/package.json", ".claude-plugin/plugin.json", "action.yml", "skills/paternity/SKILL.md", "README.md", "docs/USAGE.md", "CITATION.cff"];
   const named = files.map((path) => {
     const text = readFileSync(join(here, "../..", path), "utf8");
-    return [path, ...new Set([...text.matchAll(/(?:version\W+|paternity@v?)(\d+\.\d+\.\d+)/g)].map((m) => m[1]))].join(" ");
+    return [path, ...new Set([...text.matchAll(/(?:(?<!cff-)version\W+|paternity@v?)(\d+\.\d+\.\d+)/g)].map((m) => m[1]))].join(" ");
   });
   const { version } = JSON.parse(readFileSync(join(here, "../package.json"), "utf8"));
   assert.deepEqual(named, files.map((path) => `${path} ${version}`));
+});
+
+test("the package brings the licence of its typeface", () => {
+  // The engine holds the fonts, because they are part of the reports.
+  const { files } = JSON.parse(readFileSync(join(here, "../package.json"), "utf8"));
+  assert.ok(files.includes("OFL.txt"));
+  assert.equal(readFileSync(join(here, "../OFL.txt"), "utf8"), readFileSync(join(here, "../../assets/OFL.txt"), "utf8"));
+});
+
+test("a signal ends a comparison of folders at once", async () => {
+  // Enough for some seconds. While the engine works, no listener in JavaScript gets a turn.
+  for (const side of ["long/a", "long/b"]) for (let i = 0; i < 60; i++) put(`${side}/f${i}.c`, RING.replaceAll("ring", `ring${i}`).repeat(120));
+  const child = spawn(process.execPath, [program, join(place, "long/a"), join(place, "long/b")], { stdio: "ignore" });
+  const ended = new Promise((done) => child.on("exit", (code, signal) => done({ code, signal })));
+  await new Promise((go) => setTimeout(go, 500));
+  child.kill("SIGINT");
+  assert.deepEqual(await ended, { code: null, signal: "SIGINT" });
 });
 
 test("the engine can't reach anything", () => {

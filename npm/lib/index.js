@@ -10,7 +10,7 @@ let engine;
  * Runs paternity as on the command line.
  *
  * @param {string[]} args
- * @param {{ color?: boolean, width?: number, fetching?: (name: string) => void, protocols?: string[] }} options
+ * @param {{ color?: boolean, width?: number, fetching?: (name: string) => void, temporary?: () => void, protocols?: string[] }} options
  * @returns {Promise<{ code: number, out: string, err: string }>}
  */
 export async function paternity(args, options = {}) {

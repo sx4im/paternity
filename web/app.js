@@ -197,6 +197,9 @@ for (const button of document.querySelectorAll("[data-example]")) {
   });
 }
 
+// Another link to a comparison, opened in the same tab, changes only what stands behind the `#`.
+addEventListener("hashchange", () => location.reload());
+
 const linked = new URLSearchParams(location.hash.slice(1));
 if (linked.get("original") && linked.get("rewrite")) {
   [$("original").value, $("rewrite").value] = [linked.get("original"), linked.get("rewrite")];

@@ -243,9 +243,8 @@ test("nothing in a repository becomes a part of the page", async () => {
   assert.equal(await frame.locator("script, img, [onerror], [onload]").count(), 0);
   assert.equal(await page.locator("main img, main script, main [onerror], main [onload]").count(), 0);
   assert.deepEqual(trouble, []);
-  // Whoever opens a link decides nothing but the two names.
+  // Whoever opens a link decides nothing but the two names. The page is open already, so it starts again by itself.
   await page.goto(`${address}#original=${encodeURIComponent(nasty)}&rewrite=%2E%2E%2Fsecret`);
-  await page.reload();
   await page.waitForFunction(() => document.getElementById("status").className === "wrong");
   assert.match(await page.textContent("#status"), /is not a repository/);
   assert.deepEqual(trouble, []);
@@ -314,6 +313,10 @@ test("a link to a comparison starts it", async () => {
   await page.goto(address + link);
   await page.waitForFunction(() => document.getElementById("status").className === "result", undefined, { timeout: 20_000 });
   assert.equal(await page.inputValue("#rewrite"), "holes/hole");
+  // Another one in the same tab changes only what stands behind the `#`.
+  await page.evaluate(() => (location.hash = "original=holes/hole&rewrite=holes/ring"));
+  await page.waitForFunction(() => document.getElementById("rewrite").value === "holes/ring", undefined, { timeout: 5_000 });
+  await page.waitForFunction(() => document.getElementById("status").className === "result", undefined, { timeout: 20_000 });
 });
 
 test("shows every example, on any screen", async () => {

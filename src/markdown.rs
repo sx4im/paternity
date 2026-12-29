@@ -54,6 +54,7 @@ pub fn render(r: &Report) -> String {
         line("\n</details>\n");
     };
     let place = |s: &Spot| code(&format!("{}:{}", s.path, s.line));
+    let spot = |s: &Spot| cell(&format!("{}:{}", s.path, s.line));
     let table = |heads: &str| vec![heads.to_string(), "|---|---|---|---|".to_string()];
 
     let strong: Vec<_> = r.files.iter().filter(|f| f.strong).take(ROWS).collect();
@@ -71,7 +72,7 @@ pub fn render(r: &Report) -> String {
             Topic::Names | Topic::Numbers => {
                 let mut rows = table("| Original | Rewrite | Where in the original | Where in the rewrite |");
                 rows.extend(
-                    items.map(|i| format!("| {} | {} | {} | {} |", code(&i.text[0]), code(&i.text[1]), place(&i.at[0]), place(&i.at[1]))),
+                    items.map(|i| format!("| {} | {} | {} | {} |", cell(&i.text[0]), cell(&i.text[1]), spot(&i.at[0]), spot(&i.at[1]))),
                 );
                 rows
             }
@@ -81,9 +82,9 @@ pub fn render(r: &Report) -> String {
     }
     if r.matches.len() > 1 {
         let mut rows = table("| Original | Rewrite | Where in the original | Where in the rewrite |");
-        let at = |n: usize, m: &Match| code(&format!("{}:{}", r.tracks[n][m.files[n] as usize].path, m.lines[n]));
+        let at = |n: usize, m: &Match| cell(&format!("{}:{}", r.tracks[n][m.files[n] as usize].path, m.lines[n]));
         rows.extend(
-            r.matches.iter().take(ROWS).map(|m| format!("| {} | {} | {} | {} |", code(&m.names[0]), code(&m.names[1]), at(0, m), at(1, m))),
+            r.matches.iter().take(ROWS).map(|m| format!("| {} | {} | {} | {} |", cell(&m.names[0]), cell(&m.names[1]), at(0, m), at(1, m))),
         );
         folded(&mut line, "The same functions, in the order of the original", r.matches.len(), r.matches.len().min(ROWS), rows);
     }
@@ -137,9 +138,14 @@ fn describe(p: &Party) -> String {
     format!("({}, {}{commit})", languages.join(", "), some(lines, "line"))
 }
 
-/// A code span that shows a text as it is, also in a table.
+/// A code span in a table. Only there GitHub takes the backslash away again.
+pub fn cell(text: &str) -> String {
+    code(text).replace('|', "\\|")
+}
+
+/// A code span that shows a text as it is.
 pub fn code(text: &str) -> String {
-    let mut text = text.replace(['\n', '\r'], " ").replace('|', "\\|");
+    let mut text = text.replace(['\n', '\r'], " ");
     if text.trim().is_empty() {
         return String::new();
     }
@@ -188,7 +194,8 @@ pub mod tests {
         assert_eq!(code("a_b"), "`a_b`");
         assert_eq!(code("a`b"), "``a`b``");
         assert_eq!(code("`x``"), "``` `x`` ```");
-        assert_eq!(code("a|b"), "`a\\|b`");
+        assert_eq!(code("a|b"), "`a|b`");
+        assert_eq!(cell("a|b"), "`a\\|b`");
         assert_eq!(code("two\nlines"), "`two lines`");
         assert_eq!(code(&("`".repeat(80) + "x")), format!("`{}x`", "'".repeat(80)));
         assert_eq!(code(""), "");

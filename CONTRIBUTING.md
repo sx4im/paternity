@@ -23,7 +23,7 @@ The npm package and the web page run the same engine as a WebAssembly module:
 cargo build --release
 sh npm/build.sh                                            # makes npm/paternity.wasm
 cd npm && PATERNITY=../target/release/paternity npm test   # also compares it with the native program
-cd .. && node web/build.mjs                                # makes web/dist, reads three projects from GitHub
+cd .. && node web/build.mjs                                # makes web/dist, reads five projects from GitHub
 node --test web/test/page.test.mjs                         # needs Playwright with Chromium
 ```
 
@@ -50,6 +50,6 @@ node --test web/test/page.test.mjs                         # needs Playwright wi
 ## A new version
 
 1. Change the version in `Cargo.toml`, `wasm/Cargo.toml`, `npm/package.json`, `.claude-plugin/plugin.json`, `action.yml`,
-   `skills/paternity/SKILL.md` and the example in `README.md`, and add it to `CHANGELOG.md`.
+   `skills/paternity/SKILL.md`, `CITATION.cff` and the examples in `README.md` and `docs/USAGE.md`, and add it to `CHANGELOG.md`.
 2. Make a release on GitHub. The workflows publish the npm package and the web page from it.
 3. `cargo publish`.

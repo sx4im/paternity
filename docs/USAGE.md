@@ -6,7 +6,7 @@
 |---|---|
 | `npx paternity ORIGINAL REWRITE` | needs Node 18 or later, and nothing to install |
 | `npm install --global paternity` | the same program, kept on your computer |
-| `cargo install paternity` | the native program, about 4 times faster |
+| `cargo install paternity` | the native program, about 3 times faster |
 | [sx4im.github.io/paternity](https://sx4im.github.io/paternity/) | the same engine in your browser |
 
 To read repositories it needs git. Folders work without it. There is no account and no API key.
@@ -24,7 +24,7 @@ To read repositories it needs git. Folders work without it. There is no account 
 
 `some/folder` could be a folder here or a repository on GitHub. If there is such a folder, paternity stops and asks which one you mean.
 
-Private repositories don't open by name. Clone one and give its folder.
+A private repository opens by name only if git knows your login already. Otherwise clone it and give the folder.
 
 ## Compare two projects
 
@@ -121,7 +121,7 @@ There is an action for GitHub:
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: sx4im/paternity@v0.1.0
+- uses: sx4im/paternity@v0.1.1
   id: paternity
   with:
     original: other/project
@@ -133,7 +133,7 @@ There is an action for GitHub:
 | `original` | the project to compare with (required) |
 | `rewrite` | the project to test. Without it, the current checkout |
 | `fail-at` | the score at which the step fails. Without it, the step only reports |
-| `spec`, `control` | the same as the options above |
+| `spec`, `control` | the same as the options above, but only one of each |
 | `report` | where to write the HTML report. Without it, `paternity.html` |
 
 Its outputs are `score`, `verdict` and `report`. The report in Markdown goes into the summary of the job.
@@ -162,8 +162,9 @@ if (code < 2) console.log(JSON.parse(out).score);
 
 Tests, bundled libraries, submodules, generated and minified files, files over 1.5 MB, and files and folders whose names start with a dot.
 Every report names them. If the code in question could be in one of these places, compare it on its own, as `owner/repo:vendor/thing`.
+Links to other files and folders are not followed, and the reports don't mention them.
 
 ## Colours and width
 
 Colours are off if the output goes to a file. `--color` and `--no-color` decide it, and so do the variables `FORCE_COLOR` and `NO_COLOR`.
-`--width` sets the number of columns.
+`--width` sets the number of columns. The text report uses at least 60 and at most 160.
