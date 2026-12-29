@@ -230,15 +230,18 @@ fn no_piece_of_code_gets_expensive_when_it_repeats() {
             let took = time(SIZE);
             let more = peak().saturating_sub(before);
             // Most are done in no time. The others have to prove that four times the text takes four times as long.
-            // The best of three counts, because this machine has other things to do as well.
+            // The best of three counts, because this machine has other things to do as well. Quadratic work would take
+            // 16 times as long, so whatever stays below 6 at once needs no closer look. That saves most of the time.
             let best = |size: usize| (0..3).map(|_| time(size)).fold(f64::MAX, f64::min);
-            let slow = || Some(best(SIZE)).is_some_and(|t| t > 0.15 && t > 9.0 * best(SIZE / 4));
+            let slow = || took > 6.0 * best(SIZE / 4) && Some(best(SIZE)).is_some_and(|t| t > 0.15 && t > 9.0 * best(SIZE / 4));
             if more > 300 || took > 0.15 && slow() {
                 costly.lock().unwrap().push(format!("{piece:?} in .{ending}: {took:.2} s, {more} MB"));
             }
         }
     };
-    std::thread::scope(|s| (0..4).for_each(|_| drop(s.spawn(work))));
+    // More threads than processors would only make each of them look slow.
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    std::thread::scope(|s| (0..workers).for_each(|_| drop(s.spawn(work))));
     let costly = costly.into_inner().unwrap();
     assert!(costly.is_empty(), "{costly:#?}");
 }

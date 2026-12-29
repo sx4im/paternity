@@ -20,6 +20,7 @@ use crate::source::Source;
 use crate::term::{self, Style};
 use crate::versions;
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 use std::task::{Context, Poll, Waker};
 
 /// A project that the host has found.
@@ -129,7 +130,7 @@ async fn compare_two<H: Host>(
     let controls = load_all(host, &request.controls).await?;
     let specs = load_specs(host, &request.specs).await?;
     let rules = Rules { controls: &controls, specs: &specs };
-    let comparison = compare(&Sample::new(&original, &table), &Sample::new(&rewrite, &table), &rules);
+    let comparison = compare(&Sample::new(&original, table), &Sample::new(&rewrite, table), &rules);
     let report = Report::new(&original, &rewrite, &comparison, table.families());
 
     let style =
@@ -178,7 +179,7 @@ async fn history<H: Host>(
     let controls = load_all(host, &request.controls).await?;
     let specs = load_specs(host, &request.specs).await?;
     let rules = Rules { controls: &controls, specs: &specs };
-    let sample = Sample::new(&rewrite, &table);
+    let sample = Sample::new(&rewrite, table);
     let mut seen: BTreeMap<usize, Seen> = BTreeMap::new();
     let mut counts: BTreeMap<usize, usize> = BTreeMap::new();
     let mut unread: BTreeMap<usize, String> = BTreeMap::new();
@@ -194,7 +195,7 @@ async fn history<H: Host>(
             };
             let count = match project {
                 Ok(original) => {
-                    let comparison = compare(&Sample::new(&original, &table), &sample, &rules);
+                    let comparison = compare(&Sample::new(&original, table), &sample, &rules);
                     let new = Seen::new(&Report::new(&original, &rewrite, &comparison, table.families()), &comparison, &original, true);
                     let count = new.marks.len();
                     seen.insert(i, new);
@@ -253,11 +254,11 @@ async fn line_up<H: Host>(
     let controls = load_all(host, &request.controls).await?;
     let specs = load_specs(host, &request.specs).await?;
     let rules = Rules { controls: &controls, specs: &specs };
-    let sample = Sample::new(&rewrite, &table);
+    let sample = Sample::new(&rewrite, table);
     let mut seen = Vec::new();
     for source in candidates {
         let original = load(host, source).await?;
-        let comparison = compare(&Sample::new(&original, &table), &sample, &rules);
+        let comparison = compare(&Sample::new(&original, table), &sample, &rules);
         seen.push(Seen::new(&Report::new(&original, &rewrite, &comparison, table.families()), &comparison, &original, false));
     }
     let lineup = Lineup::new(&rewrite, seen);
@@ -274,8 +275,11 @@ async fn line_up<H: Host>(
     Ok(())
 }
 
-fn table() -> Result<Table, String> {
-    Table::parse(include_bytes!("../data/rarity.bin")).ok_or_else(|| "The built-in table of names is damaged.".into())
+/// Unpacking it takes longer than comparing two small projects, so it happens once.
+fn table() -> Result<&'static Table, String> {
+    static TABLE: OnceLock<Option<Table>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| Table::parse(include_bytes!("../data/rarity.bin")));
+    table.as_ref().ok_or_else(|| "The built-in table of names is damaged.".into())
 }
 
 fn render(report: &Report, format: Format, style: Style) -> String {
