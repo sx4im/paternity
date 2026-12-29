@@ -320,7 +320,7 @@ test("a link to a comparison starts it", async () => {
 });
 
 test("shows every example, on any screen", async () => {
-  for (const [width, colorScheme] of [[1240, "light"], [390, "dark"]]) {
+  for (const [width, colorScheme] of [[1240, "light"], [770, "light"], [390, "dark"]]) {
     await page.setViewportSize({ width, height: 844 });
     await page.emulateMedia({ colorScheme });
     await page.goto(address);
@@ -340,6 +340,12 @@ test("shows every example, on any screen", async () => {
         return innerWidth - inside.documentElement.clientWidth;
       });
       assert.equal(bar, 0, `the report has a scrollbar of its own: ${name} at ${width}`);
+      const [outside, inside] = await page.evaluate(() => {
+        const left = (e) => e.getBoundingClientRect().left;
+        const frame = document.getElementById("frame");
+        return [left(document.getElementById("save")), left(frame) + left(frame.contentDocument.querySelector("h1"))];
+      });
+      assert.equal(inside, outside, `the report is out of line with the page: ${name} at ${width}`);
     }
   }
   assert.deepEqual([trouble, asked], [[], []]);

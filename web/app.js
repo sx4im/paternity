@@ -70,6 +70,7 @@ frame.addEventListener("load", () => {
   for (const twice of inside.querySelectorAll("figure:has(> svg.gel)")) twice.hidden = true;
   // The page scrolls, not the report in it, even while the height is on its way.
   inside.documentElement.style.overflowY = "hidden";
+  inside.body.style.margin = 0;
   new ResizeObserver(fit).observe(inside.documentElement);
   fit();
 });
