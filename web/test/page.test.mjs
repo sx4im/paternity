@@ -37,7 +37,7 @@ before(async () => {
   });
   await new Promise((go) => server.listen(0, "127.0.0.1", go));
   address = `http://127.0.0.1:${server.address().port}/paternity/`;
-  browser = await chromium.launch();
+  browser = await chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] });
 });
 after(async () => {
   await browser?.close();
@@ -335,6 +335,11 @@ test("shows every example, on any screen", async () => {
         return inside && Math.abs(inside.getBoundingClientRect().height - document.getElementById("frame").clientHeight) < 2;
       });
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} at ${width}`);
+      const bar = await page.evaluate(() => {
+        const { innerWidth, document: inside } = document.getElementById("frame").contentWindow;
+        return innerWidth - inside.documentElement.clientWidth;
+      });
+      assert.equal(bar, 0, `the report has a scrollbar of its own: ${name} at ${width}`);
     }
   }
   assert.deepEqual([trouble, asked], [[], []]);
