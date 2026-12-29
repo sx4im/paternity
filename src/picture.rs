@@ -328,7 +328,7 @@ pub(crate) mod tests {
             rest = rest[end..].trim_start();
             let mut attributes = Vec::new();
             while !rest.starts_with(['>', '/']) {
-                let (key, value) = rest.split_once('=').map_or((rest, ""), |x| x);
+                let (key, value) = rest.split_once('=').unwrap_or((rest, ""));
                 if key.contains('>') || key.contains(' ') {
                     // An attribute without a value.
                     let end = rest.find([' ', '>']).unwrap();

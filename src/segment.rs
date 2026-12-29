@@ -736,7 +736,7 @@ impl<'a> Scan<'a> {
                     ends[k] = k;
                     continue;
                 }
-                "(" | "[" | "{" => self.close(k).map_or(k, |c| c) + 1,
+                "(" | "[" | "{" => self.close(k).unwrap_or(k) + 1,
                 _ => k + 1,
             };
             let operand = |i: usize| !matches!(self.toks[self.code[i]].kind, Kind::Punct);

@@ -14,7 +14,7 @@ fn main() -> std::io::Result<()> {
     // Each record is a kind, the low 32 bits of the hash, and a count. The hash already depends on the kind.
     let mut counts: Vec<(u64, u32)> = Vec::new();
     for part in parts {
-        for r in std::fs::read(part)?.chunks_exact(7) {
+        for r in std::fs::read(part)?.as_chunks::<7>().0 {
             counts.push((u64::from(u32::from_le_bytes([r[1], r[2], r[3], r[4]])), u32::from(u16::from_le_bytes([r[5], r[6]]))));
         }
     }

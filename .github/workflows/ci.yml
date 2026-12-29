@@ -27,8 +27,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: cargo fmt --all --check
-      - run: cargo clippy --release --workspace --all-targets -- -D warnings
+      # A fixed version, because each new one adds rules that code from before it can break.
+      - run: rustup toolchain install 1.100.0 --profile minimal --component clippy,rustfmt
+      - run: cargo +1.100.0 fmt --all --check
+      - run: cargo +1.100.0 clippy --release --workspace --all-targets -- -D warnings
       # The oldest version that Cargo.toml promises.
       - run: rustup toolchain install 1.88.0 --profile minimal
       - run: cargo +1.88.0 check --workspace --all-targets

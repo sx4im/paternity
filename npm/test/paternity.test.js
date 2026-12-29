@@ -134,7 +134,8 @@ test("writes nothing through a link that the project brought along", { skip: pro
 
 test("does not guess what a name means", async () => {
   put("shadow/some/project/a.c", RING);
-  put("shadow/https:/127.0.0.1:9/some/project/a.c", RING);
+  // Windows has no such names.
+  if (process.platform !== "win32") put("shadow/https:/127.0.0.1:9/some/project/a.c", RING);
   const open = (name) => inside(join(place, "shadow"), [name, both[1]]);
   const { code, err } = await open("some/project");
   assert.equal(code, 2);
