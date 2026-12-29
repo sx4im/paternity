@@ -1,4 +1,9 @@
-# paternity
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.svg">
+    <img src="docs/img/logo.svg" alt="paternity" height="72">
+  </picture>
+</h1>
 
 A paternity test for code. It finds out whether a project was derived from another one, even if a person or an AI rewrote it in a different
 programming language, and shows the evidence.
